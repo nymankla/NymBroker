@@ -11,7 +11,7 @@ using Microsoft.Extensions.Logging;
 
 namespace NymBroker.Core.Impl;
 
-public sealed class ConsumerDispatcher(IServiceScopeFactory scopeFactory, ILogger<ConsumerDispatcher> logger)
+internal sealed class ConsumerDispatcher(IServiceScopeFactory scopeFactory, ILogger<ConsumerDispatcher> logger)
 {
     private ImmutableDictionary<Type, (string ServiceKey, Func<IMessageConsumer, object, IMessageContext, CancellationToken, Task>? Dispatcher)> _consumers = ImmutableDictionary<Type, (string, Func<IMessageConsumer, object, IMessageContext, CancellationToken, Task>?)>.Empty;
 

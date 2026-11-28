@@ -12,6 +12,10 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 - Copies to several wire taps are sent at the same time (#142): a message now waits for the slowest tap instead of each tap in turn. Taps still receive every copy before the message is processed. A wire tap stopped by the broker's own cancellation no longer logs an error.
 
+### Removed
+
+- **Breaking:** `ConsumerDispatcher` and `MessageTypeRegistry` (namespace `NymBroker.Core.Impl`) are now internal (#141). They are the broker's implementation, were public by accident, and nothing outside the broker needed them. Migration: register consumers with `AddConsumer<TConsumer>()` / `AddConsumer<TConsumer, TMessage>()` and name message types with `[MessageName]`; neither type needs to be constructed or called.
+
 ### Fixed
 
 - A filter that returned a context of another type than the one it was given (for example a new `MessageContext<T>`) got the message completed and lost, with only a warning in the log (#139). It is now treated like a filter that throws: logged at `Error`, and the message is retried. Return the context (changed in place), a `RawMessageContext`, or `null` to discard.

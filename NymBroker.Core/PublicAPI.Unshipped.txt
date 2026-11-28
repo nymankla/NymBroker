@@ -6,3 +6,11 @@ NymBroker.Core.Factory.WireTapOptions.BackgroundCapacity.set -> void
 NymBroker.Core.Factory.WireTapOptions.SendInBackground.get -> bool
 NymBroker.Core.Factory.WireTapOptions.SendInBackground.set -> void
 NymBroker.Core.Factory.WireTapOptions.WireTapOptions() -> void
+*REMOVED*NymBroker.Core.Impl.ConsumerDispatcher
+*REMOVED*NymBroker.Core.Impl.ConsumerDispatcher.ConsumerDispatcher(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory! scopeFactory, Microsoft.Extensions.Logging.ILogger<NymBroker.Core.Impl.ConsumerDispatcher!>! logger) -> void
+*REMOVED*NymBroker.Core.Impl.ConsumerDispatcher.DispatchAsync(System.Type! messageType, object! message, NymBroker.Core.Message.IMessageContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+*REMOVED*NymBroker.Core.Impl.ConsumerDispatcher.RegisterConsumer(System.Type! messageType, string! serviceKey) -> void
+*REMOVED*NymBroker.Core.Impl.MessageTypeRegistry
+*REMOVED*NymBroker.Core.Impl.MessageTypeRegistry.MessageTypeRegistry() -> void
+*REMOVED*NymBroker.Core.Impl.MessageTypeRegistry.Register(System.Type! messageType) -> void
+*REMOVED*NymBroker.Core.Impl.MessageTypeRegistry.Resolve(string? messageType) -> System.Type?
