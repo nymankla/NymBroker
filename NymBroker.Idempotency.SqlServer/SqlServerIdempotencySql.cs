@@ -13,10 +13,10 @@ internal static class SqlServerIdempotencySql
     internal const int InProgress = 1;
     internal const int Completed = 2;
 
-    // Values returned by Claim.
-    internal const int ClaimedResult = 0;
-    internal const int DuplicateResult = 1;
-    internal const int InProgressResult = 2;
+    // Values returned by Claim (IdempotencyDialect.FromCode).
+    internal const int ClaimedResult = IdempotencyDialect.ClaimedCode;
+    internal const int DuplicateResult = IdempotencyDialect.DuplicateCode;
+    internal const int InProgressResult = IdempotencyDialect.InProgressCode;
 
     internal static string QuoteQualifiedIdentifier(string identifier) => SqlServerIdentifier.QuoteQualified(identifier);
 

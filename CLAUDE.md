@@ -36,7 +36,7 @@ Local Docker infrastructure for integration tests (ports, per-service setup scri
 
 | Project | Role |
 |---|---|
-| `NymBroker.Idempotency.Sqlite` / `.Postgres` / `.SqlServer` / `.MySql` | Durable `IExpiringIdempotencyStore`s (`AddSqliteIdempotency` …) registered through Core's `AddIdempotencyStore`; independent of the endpoint packages. SQLite is restart-safe on one host only |
+| `NymBroker.Idempotency.Sqlite` / `.Postgres` / `.SqlServer` / `.MySql` | Durable `IExpiringIdempotencyStore`s (`AddSqliteIdempotency` …) registered through Core's `AddIdempotencyStore`; independent of the endpoint packages. SQLite is restart-safe on one host only. The packages share `shared/Idempotency` (`IdempotencyStoreCore`, `IdempotencyDialect`): each adds its SQL, id type and claim |
 | `NymBroker.Scheduling.Sqlite` / `.Postgres` / `.SqlServer` / `.MySql` | Durable `IScheduleStore`s (`AddSqliteScheduleStore` …) registered through Core's `AddScheduleStore`: named scheduled actions run once per cluster and catch up missed runs. One row per action name (`name`, `last_run_utc`), atomic forward-only claim; no cleanup |
 | `NymBroker.Outbox.Sqlite` / `.Postgres` / `.SqlServer` / `.MySql` | Durable `IOutboxStore`s (`AddSqlServerOutbox` …) registered through Core's `AddOutboxStore`, which adds `IOutbox` and the hosted `OutboxDispatcher`. A row is inserted in the caller's `DbTransaction`, claimed with a lease (`READPAST` / `SKIP LOCKED`), sent through the broker and deleted; failures retry with backoff, then stay as failed. The packages share `shared/Outbox` (`OutboxStoreCore`, `OutboxDialect`): each adds only its SQL and parameter types |
 | `NymBroker.Dashboard` | Read-only live web dashboard (`AddNymBrokerDashboard` / `MapNymBrokerDashboard`) |

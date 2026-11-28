@@ -35,7 +35,7 @@ public sealed class SqlServerOutboxStore : IOutboxStore
     public Task MarkFailedAsync(long id, Guid claimId, string error, CancellationToken ct = default) => _core.MarkFailedAsync(id, claimId, error, ct);
     public Task ReleaseAsync(long id, Guid claimId, CancellationToken ct = default) => _core.ReleaseAsync(id, claimId, ct);
 
-    private async Task<OutboxConnection> OpenAsync(CancellationToken ct)
+    private async Task<StoreConnection> OpenAsync(CancellationToken ct)
         => new(await PooledConnection.OpenAsync(new SqlConnection(_settings.ConnectionString), ct));
 
     private Task EnsureSchemaAsync(CancellationToken ct)

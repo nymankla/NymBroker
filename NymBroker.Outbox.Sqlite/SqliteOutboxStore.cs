@@ -37,10 +37,10 @@ public sealed class SqliteOutboxStore : IOutboxStore, IAsyncDisposable
 
     public ValueTask DisposeAsync() => _db.DisposeAsync();
 
-    private async Task<OutboxConnection> OpenAsync(CancellationToken ct)
+    private async Task<StoreConnection> OpenAsync(CancellationToken ct)
     {
         var lease = await _db.AcquireAsync(ct);
-        return new OutboxConnection(lease.Connection, lease);
+        return new StoreConnection(lease.Connection, lease);
     }
 
     private sealed class Dialect(OutboxStatements sql) : OutboxDialect(sql)

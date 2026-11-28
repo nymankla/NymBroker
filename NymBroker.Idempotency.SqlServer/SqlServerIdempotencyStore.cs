@@ -1,6 +1,6 @@
-using System.Globalization;
 using System.Data;
 using System.Data.Common;
+using System.Globalization;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using NymBroker.Core.Endpoint;
@@ -12,15 +12,13 @@ namespace NymBroker.Idempotency.SqlServer;
 /// <summary>
 /// Durable <see cref="IIdempotencyStore"/> in a SQL Server table: duplicates are detected across restarts and across
 /// every broker instance that uses the same table. One pooled <see cref="SqlConnection"/> per operation (not thread-safe).
+/// The operations are the shared <c>IdempotencyStoreCore</c>; this class adds the SQL, the id type and the claim.
 /// </summary>
 public sealed class SqlServerIdempotencyStore : IExpiringIdempotencyStore, ITransactionalIdempotencyStore
 {
     private readonly SqlServerIdempotencySettings _settings;
     private readonly ILogger<SqlServerIdempotencyStore> _logger;
-    private readonly string _claimSql;
-    private readonly string _completeSql;
-    private readonly string _releaseSql;
-    private readonly string _deleteExpiredSql;
+    private readonly IdempotencyStoreCore<SqlConnection> _core;
     private readonly AsyncOnce _schema = new();
 
     public SqlServerIdempotencyStore(SqlServerIdempotencySettings settings, ILogger<SqlServerIdempotencyStore> logger)
@@ -29,66 +27,29 @@ public sealed class SqlServerIdempotencyStore : IExpiringIdempotencyStore, ITran
         settings.Validate();
         _settings = settings;
         _logger = logger;
-        _claimSql = SqlServerIdempotencySql.Claim(settings.TableName);
-        _completeSql = SqlServerIdempotencySql.Complete(settings.TableName);
-        _releaseSql = SqlServerIdempotencySql.Release(settings.TableName);
-        _deleteExpiredSql = SqlServerIdempotencySql.DeleteExpired(settings.TableName);
+        var sql = new IdempotencyStatements(
+            SqlServerIdempotencySql.Complete(settings.TableName),
+            SqlServerIdempotencySql.Release(settings.TableName),
+            SqlServerIdempotencySql.DeleteExpired(settings.TableName));
+        _core = new IdempotencyStoreCore<SqlConnection>(new Dialect(sql, SqlServerIdempotencySql.Claim(settings.TableName)),
+            new ExpiringStoreTimes(settings.LeaseSeconds, settings.TtlSeconds, settings.CleanupBatchSize), OpenAsync, EnsureSchemaAsync);
     }
 
-    public async ValueTask<IdempotencyClaimResult> TryClaimAsync(Guid messageId, CancellationToken ct = default)
-    {
-        await EnsureSchemaAsync(ct);
-        await using var connection = await OpenAsync(ct);
-        await using var command = Command(connection, _claimSql, messageId);
-        command.Parameters.Add("@leaseSeconds", SqlDbType.Int).Value = _settings.LeaseSeconds;
+    public ValueTask<IdempotencyClaimResult> TryClaimAsync(Guid messageId, CancellationToken ct = default) => _core.TryClaimAsync(messageId, ct);
 
-        return await command.ExecuteScalarAsync(ct) switch
-        {
-            SqlServerIdempotencySql.ClaimedResult => IdempotencyClaimResult.Claimed,
-            SqlServerIdempotencySql.DuplicateResult => IdempotencyClaimResult.Duplicate,
-            // InProgressResult, or no row: the conflicting row vanished in between — let the transport retry.
-            _ => IdempotencyClaimResult.InProgress
-        };
-    }
-
-    public async ValueTask CompleteAsync(Guid messageId, CancellationToken ct = default)
-    {
-        await EnsureSchemaAsync(ct);
-        await using var connection = await OpenAsync(ct);
-        await using var command = Command(connection, _completeSql, messageId);
-        command.Parameters.Add("@ttlSeconds", SqlDbType.Int).Value = _settings.TtlSeconds;
-        await command.ExecuteNonQueryAsync(ct);
-    }
+    public ValueTask CompleteAsync(Guid messageId, CancellationToken ct = default) => _core.CompleteAsync(messageId, ct);
 
     /// <summary>Marks the message handled in the caller's <see cref="SqlTransaction"/>, on a table in that database (<see cref="IInbox"/>).</summary>
-    public async Task CompleteInTransactionAsync(Guid messageId, DbTransaction transaction, CancellationToken ct = default)
-    {
-        await EnsureSchemaAsync(ct);
-        await TransactionalCompletion.ExecuteAsync<SqlConnection>(transaction, _completeSql, (DbType.Guid, messageId), _settings.TtlSeconds, ct);
-    }
+    public Task CompleteInTransactionAsync(Guid messageId, DbTransaction transaction, CancellationToken ct = default)
+        => _core.CompleteInTransactionAsync(messageId, transaction, ct);
 
-    public async ValueTask ReleaseAsync(Guid messageId, CancellationToken ct = default)
-    {
-        await EnsureSchemaAsync(ct);
-        await using var connection = await OpenAsync(ct);
-        await using var command = Command(connection, _releaseSql, messageId);
-        await command.ExecuteNonQueryAsync(ct);
-    }
+    public ValueTask ReleaseAsync(Guid messageId, CancellationToken ct = default) => _core.ReleaseAsync(messageId, ct);
 
     /// <summary>Deletes all expired rows, in batches of <see cref="SqlServerIdempotencySettings.CleanupBatchSize"/>. Returns the number deleted.</summary>
-    public async Task<int> DeleteExpiredAsync(CancellationToken ct = default)
-    {
-        await EnsureSchemaAsync(ct);
-        return await ExpiringStore.DeleteAllAsync(DeleteBatchAsync, _settings.CleanupBatchSize, ct);
-    }
+    public Task<int> DeleteExpiredAsync(CancellationToken ct = default) => _core.DeleteExpiredAsync(ct);
 
-    private async Task<int> DeleteBatchAsync(CancellationToken ct)
-    {
-        await using var connection = await OpenAsync(ct);
-        await using var command = new SqlCommand(_deleteExpiredSql, connection);
-        command.Parameters.Add("@batchSize", SqlDbType.Int).Value = _settings.CleanupBatchSize;
-        return Convert.ToInt32(await command.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
-    }
+    private async Task<StoreConnection> OpenAsync(CancellationToken ct)
+        => new(await PooledConnection.OpenAsync(new SqlConnection(_settings.ConnectionString), ct));
 
     private Task EnsureSchemaAsync(CancellationToken ct)
         => _settings.AutoCreateTable ? _schema.RunAsync(this, static (self, ct) => self.CreateSchemaAsync(ct), ct) : Task.CompletedTask;
@@ -96,18 +57,25 @@ public sealed class SqlServerIdempotencyStore : IExpiringIdempotencyStore, ITran
     private async Task CreateSchemaAsync(CancellationToken ct)
     {
         await using var connection = await OpenAsync(ct);
-        await using var command = new SqlCommand(SqlServerIdempotencySql.CreateSchema(_settings.TableName), connection);
+        await using var command = StoreCommand.Create(connection.Connection, SqlServerIdempotencySql.CreateSchema(_settings.TableName));
         await command.ExecuteNonQueryAsync(ct);
         _logger.LogDebug("Idempotency table {Table} is ready", _settings.TableName);
     }
 
-    private Task<SqlConnection> OpenAsync(CancellationToken ct)
-        => PooledConnection.OpenAsync(new SqlConnection(_settings.ConnectionString), ct);
-
-    private static SqlCommand Command(SqlConnection connection, string sql, Guid messageId)
+    private sealed class Dialect(IdempotencyStatements sql, string claimSql) : IdempotencyDialect(sql)
     {
-        var command = new SqlCommand(sql, connection);
-        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = messageId;
-        return command;
+        public override (DbType Type, object Value) Id(Guid messageId) => (DbType.Guid, messageId);
+
+        /// <summary>One batch that returns the outcome code (see <c>SqlServerIdempotencySql.Claim</c>).</summary>
+        public override async Task<IdempotencyClaimResult> ClaimAsync(DbConnection connection, Guid messageId, int leaseSeconds, CancellationToken ct)
+        {
+            await using var command = Command(connection, claimSql, messageId);
+            StoreCommand.Add(command, "@leaseSeconds", DbType.Int32, leaseSeconds);
+            return FromCode(await command.ExecuteScalarAsync(ct));
+        }
+
+        /// <summary>The statement runs with NOCOUNT ON and selects the number deleted.</summary>
+        public override async Task<int> DeleteBatchAsync(DbCommand command, CancellationToken ct)
+            => Convert.ToInt32(await command.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
     }
 }

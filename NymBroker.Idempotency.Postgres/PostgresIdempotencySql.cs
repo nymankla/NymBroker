@@ -33,10 +33,10 @@ internal static class PostgresIdempotencySql
             """;
     }
 
-    // Claim outcomes, the single column the Claim statement returns.
-    internal const int ClaimedResult = 0;
-    internal const int DuplicateResult = 1;
-    internal const int InProgressResult = 2;
+    // Claim outcomes, the single column the Claim statement returns (IdempotencyDialect.FromCode).
+    private const int ClaimedResult = IdempotencyDialect.ClaimedCode;
+    private const int DuplicateResult = IdempotencyDialect.DuplicateCode;
+    private const int InProgressResult = IdempotencyDialect.InProgressCode;
 
     /// <summary>
     /// Claims in one statement (#150): the upsert takes a new or expired row; when it takes nothing, the live row's status

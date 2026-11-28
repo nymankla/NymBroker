@@ -39,7 +39,7 @@ public sealed class PostgresOutboxStore : IOutboxStore, IAsyncDisposable
 
     public ValueTask DisposeAsync() => _dataSource.DisposeAsync();
 
-    private async Task<OutboxConnection> OpenAsync(CancellationToken ct) => new(await _dataSource.OpenConnectionAsync(ct));
+    private async Task<StoreConnection> OpenAsync(CancellationToken ct) => new(await _dataSource.OpenConnectionAsync(ct));
 
     private Task EnsureSchemaAsync(CancellationToken ct)
         => _settings.AutoCreateTable ? _schema.RunAsync(this, static (self, ct) => self.CreateSchemaAsync(ct), ct) : Task.CompletedTask;

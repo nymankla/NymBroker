@@ -67,19 +67,7 @@ internal abstract class OutboxDialect(OutboxStatements sql)
         Convert.ToInt32(reader.GetValue(4), CultureInfo.InvariantCulture));
 
     public static DbCommand Command(DbConnection connection, string sql, DbTransaction? transaction = null)
-    {
-        var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.Transaction = transaction;
-        return command;
-    }
+        => StoreCommand.Create(connection, sql, transaction);
 
-    public static void Add(DbCommand command, string name, DbType type, object? value)
-    {
-        var parameter = command.CreateParameter();
-        parameter.ParameterName = name;
-        parameter.DbType = type;
-        parameter.Value = value ?? DBNull.Value;
-        command.Parameters.Add(parameter);
-    }
+    public static void Add(DbCommand command, string name, DbType type, object? value) => StoreCommand.Add(command, name, type, value);
 }
