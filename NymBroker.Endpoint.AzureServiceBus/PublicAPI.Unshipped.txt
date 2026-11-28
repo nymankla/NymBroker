@@ -1,4 +1,1 @@
 #nullable enable
-NymBroker.Endpoint.AzureServiceBus.NymBrokerBuilderAzureServiceBusExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
-NymBroker.Endpoint.AzureServiceBus.NymBrokerBuilderAzureServiceBusExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddAzureServiceBusEndPoint(string! name, NymBroker.Endpoint.AzureServiceBus.AzureServiceBusSettings! settings, NymBroker.Core.Endpoint.EndpointMode mode = NymBroker.Core.Endpoint.EndpointMode.ReadWrite) -> NymBroker.Core.Factory.NymBrokerBuilder!
-NymBroker.Endpoint.AzureServiceBus.NymBrokerBuilderAzureServiceBusExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).WithAzureServiceBus() -> NymBroker.Core.Factory.NymBrokerBuilder!

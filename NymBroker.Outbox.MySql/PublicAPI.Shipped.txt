@@ -17,4 +17,6 @@ NymBroker.Outbox.MySql.MySqlOutboxStore.MySqlOutboxStore(NymBroker.Outbox.MySql.
 NymBroker.Outbox.MySql.MySqlOutboxStore.ReleaseAsync(long id, System.Guid claimId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 NymBroker.Outbox.MySql.MySqlOutboxStore.RetryLaterAsync(long id, System.Guid claimId, System.TimeSpan delay, string! error, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 NymBroker.Outbox.MySql.NymBrokerBuilderMySqlOutboxExtensions
+NymBroker.Outbox.MySql.NymBrokerBuilderMySqlOutboxExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
+NymBroker.Outbox.MySql.NymBrokerBuilderMySqlOutboxExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddMySqlOutbox(NymBroker.Outbox.MySql.MySqlOutboxSettings? settings = null, System.Action<NymBroker.Core.Outbox.OutboxOptions!>? configure = null) -> NymBroker.Core.Factory.NymBrokerBuilder!
 static NymBroker.Outbox.MySql.NymBrokerBuilderMySqlOutboxExtensions.AddMySqlOutbox(this NymBroker.Core.Factory.NymBrokerBuilder! builder, NymBroker.Outbox.MySql.MySqlOutboxSettings? settings = null, System.Action<NymBroker.Core.Outbox.OutboxOptions!>? configure = null) -> NymBroker.Core.Factory.NymBrokerBuilder!

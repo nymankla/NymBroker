@@ -1,3 +1,1 @@
 #nullable enable
-NymBroker.Idempotency.Sqlite.NymBrokerBuilderSqliteIdempotencyExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
-NymBroker.Idempotency.Sqlite.NymBrokerBuilderSqliteIdempotencyExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddSqliteIdempotency(NymBroker.Idempotency.Sqlite.SqliteIdempotencySettings? settings = null) -> NymBroker.Core.Factory.NymBrokerBuilder!

@@ -40,3 +40,6 @@ static NymBroker.Endpoint.AwsSqs.NymBrokerBuilderAwsSqsExtensions.AddAwsSqsEndPo
 static NymBroker.Endpoint.AwsSqs.NymBrokerBuilderAwsSqsExtensions.WithAwsSqs(this NymBroker.Core.Factory.NymBrokerBuilder! builder) -> NymBroker.Core.Factory.NymBrokerBuilder!
 NymBroker.Endpoint.AwsSqs.AwsSqsEndPoint.HealthCheckAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NymBroker.Core.Endpoint.HealthCheck.IHealthCheckResult!>!
 NymBroker.Endpoint.AwsSqs.AwsSqsEndPoint.PostDeferredAsync(byte[]! message, System.DateTimeOffset deliverAt, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+NymBroker.Endpoint.AwsSqs.NymBrokerBuilderAwsSqsExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
+NymBroker.Endpoint.AwsSqs.NymBrokerBuilderAwsSqsExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddAwsSqsEndPoint(string! name, NymBroker.Endpoint.AwsSqs.AwsSqsSettings! settings, NymBroker.Core.Endpoint.EndpointMode mode = NymBroker.Core.Endpoint.EndpointMode.ReadWrite) -> NymBroker.Core.Factory.NymBrokerBuilder!
+NymBroker.Endpoint.AwsSqs.NymBrokerBuilderAwsSqsExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).WithAwsSqs() -> NymBroker.Core.Factory.NymBrokerBuilder!

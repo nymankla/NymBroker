@@ -1,4 +1,1 @@
 #nullable enable
-NymBroker.Endpoint.SqlServer.NymBrokerBuilderSqlServerExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
-NymBroker.Endpoint.SqlServer.NymBrokerBuilderSqlServerExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddSqlServerEndPoint(string! name, NymBroker.Endpoint.SqlServer.SqlServerSettings? settings = null, NymBroker.Core.Endpoint.EndpointMode mode = NymBroker.Core.Endpoint.EndpointMode.ReadWrite) -> NymBroker.Core.Factory.NymBrokerBuilder!
-NymBroker.Endpoint.SqlServer.NymBrokerBuilderSqlServerExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).WithSqlServer() -> NymBroker.Core.Factory.NymBrokerBuilder!

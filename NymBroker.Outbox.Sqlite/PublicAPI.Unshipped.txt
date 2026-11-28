@@ -1,3 +1,1 @@
 #nullable enable
-NymBroker.Outbox.Sqlite.NymBrokerBuilderSqliteOutboxExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
-NymBroker.Outbox.Sqlite.NymBrokerBuilderSqliteOutboxExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddSqliteOutbox(NymBroker.Outbox.Sqlite.SqliteOutboxSettings! settings, System.Action<NymBroker.Core.Outbox.OutboxOptions!>? configure = null) -> NymBroker.Core.Factory.NymBrokerBuilder!

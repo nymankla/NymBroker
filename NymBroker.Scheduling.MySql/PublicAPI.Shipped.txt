@@ -13,4 +13,6 @@ NymBroker.Scheduling.MySql.MySqlScheduleStoreSettings.TableName.get -> string!
 NymBroker.Scheduling.MySql.MySqlScheduleStoreSettings.TableName.set -> void
 NymBroker.Scheduling.MySql.MySqlScheduleStoreSettings.Validate() -> void
 NymBroker.Scheduling.MySql.NymBrokerBuilderMySqlScheduleExtensions
+NymBroker.Scheduling.MySql.NymBrokerBuilderMySqlScheduleExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
+NymBroker.Scheduling.MySql.NymBrokerBuilderMySqlScheduleExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddMySqlScheduleStore(NymBroker.Scheduling.MySql.MySqlScheduleStoreSettings? settings = null) -> NymBroker.Core.Factory.NymBrokerBuilder!
 static NymBroker.Scheduling.MySql.NymBrokerBuilderMySqlScheduleExtensions.AddMySqlScheduleStore(this NymBroker.Core.Factory.NymBrokerBuilder! builder, NymBroker.Scheduling.MySql.MySqlScheduleStoreSettings? settings = null) -> NymBroker.Core.Factory.NymBrokerBuilder!

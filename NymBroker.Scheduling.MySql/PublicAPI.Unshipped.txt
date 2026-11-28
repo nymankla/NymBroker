@@ -1,3 +1,1 @@
 #nullable enable
-NymBroker.Scheduling.MySql.NymBrokerBuilderMySqlScheduleExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
-NymBroker.Scheduling.MySql.NymBrokerBuilderMySqlScheduleExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddMySqlScheduleStore(NymBroker.Scheduling.MySql.MySqlScheduleStoreSettings? settings = null) -> NymBroker.Core.Factory.NymBrokerBuilder!

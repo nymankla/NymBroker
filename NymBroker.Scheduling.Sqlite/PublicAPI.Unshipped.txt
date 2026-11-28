@@ -1,3 +1,1 @@
 #nullable enable
-NymBroker.Scheduling.Sqlite.NymBrokerBuilderSqliteScheduleExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
-NymBroker.Scheduling.Sqlite.NymBrokerBuilderSqliteScheduleExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddSqliteScheduleStore(NymBroker.Scheduling.Sqlite.SqliteScheduleStoreSettings? settings = null) -> NymBroker.Core.Factory.NymBrokerBuilder!

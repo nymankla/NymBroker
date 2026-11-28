@@ -1,4 +1,1 @@
 #nullable enable
-NymBroker.Endpoint.Sqlite.NymBrokerBuilderSqliteExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
-NymBroker.Endpoint.Sqlite.NymBrokerBuilderSqliteExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddSqliteEndPoint(string! name, NymBroker.Endpoint.Sqlite.SqliteSettings? settings = null, NymBroker.Core.Endpoint.EndpointMode mode = NymBroker.Core.Endpoint.EndpointMode.ReadWrite) -> NymBroker.Core.Factory.NymBrokerBuilder!
-NymBroker.Endpoint.Sqlite.NymBrokerBuilderSqliteExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).WithSql() -> NymBroker.Core.Factory.NymBrokerBuilder!

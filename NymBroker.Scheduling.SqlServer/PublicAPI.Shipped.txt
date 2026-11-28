@@ -1,5 +1,7 @@
 #nullable enable
 NymBroker.Scheduling.SqlServer.NymBrokerBuilderSqlServerScheduleExtensions
+NymBroker.Scheduling.SqlServer.NymBrokerBuilderSqlServerScheduleExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
+NymBroker.Scheduling.SqlServer.NymBrokerBuilderSqlServerScheduleExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddSqlServerScheduleStore(NymBroker.Scheduling.SqlServer.SqlServerScheduleStoreSettings? settings = null) -> NymBroker.Core.Factory.NymBrokerBuilder!
 NymBroker.Scheduling.SqlServer.SqlServerScheduleStore
 NymBroker.Scheduling.SqlServer.SqlServerScheduleStore.GetLastRunAsync(string! name, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.DateTimeOffset?>
 NymBroker.Scheduling.SqlServer.SqlServerScheduleStore.SqlServerScheduleStore(NymBroker.Scheduling.SqlServer.SqlServerScheduleStoreSettings! settings, Microsoft.Extensions.Logging.ILogger<NymBroker.Scheduling.SqlServer.SqlServerScheduleStore!>! logger) -> void

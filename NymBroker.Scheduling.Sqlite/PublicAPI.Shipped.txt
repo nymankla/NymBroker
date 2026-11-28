@@ -1,5 +1,7 @@
 #nullable enable
 NymBroker.Scheduling.Sqlite.NymBrokerBuilderSqliteScheduleExtensions
+NymBroker.Scheduling.Sqlite.NymBrokerBuilderSqliteScheduleExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
+NymBroker.Scheduling.Sqlite.NymBrokerBuilderSqliteScheduleExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddSqliteScheduleStore(NymBroker.Scheduling.Sqlite.SqliteScheduleStoreSettings? settings = null) -> NymBroker.Core.Factory.NymBrokerBuilder!
 NymBroker.Scheduling.Sqlite.SqliteScheduleStore
 NymBroker.Scheduling.Sqlite.SqliteScheduleStore.DisposeAsync() -> System.Threading.Tasks.ValueTask
 NymBroker.Scheduling.Sqlite.SqliteScheduleStore.GetLastRunAsync(string! name, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.DateTimeOffset?>

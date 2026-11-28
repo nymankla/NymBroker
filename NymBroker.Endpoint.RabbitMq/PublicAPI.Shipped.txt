@@ -48,3 +48,7 @@ NymBroker.Endpoint.RabbitMq.RabbitMqSettings.PrefetchCount.set -> void
 NymBroker.Endpoint.RabbitMq.RabbitMqSettings.DurablePublish.get -> bool
 NymBroker.Endpoint.RabbitMq.RabbitMqSettings.DurablePublish.set -> void
 NymBroker.Endpoint.RabbitMq.RabbitMqEndPoint.PostBatchAsync(System.Collections.Generic.IReadOnlyList<byte[]!>! messages, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+NymBroker.Endpoint.RabbitMq.RabbitMqEndPoint.HealthCheckAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NymBroker.Core.Endpoint.HealthCheck.IHealthCheckResult!>!
+NymBroker.Endpoint.RabbitMq.NymBrokerBuilderRabbitMqExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
+NymBroker.Endpoint.RabbitMq.NymBrokerBuilderRabbitMqExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddRabbitMqEndPoint(string! name, NymBroker.Endpoint.RabbitMq.RabbitMqSettings? settings = null, NymBroker.Core.Endpoint.EndpointMode mode = NymBroker.Core.Endpoint.EndpointMode.ReadWrite) -> NymBroker.Core.Factory.NymBrokerBuilder!
+NymBroker.Endpoint.RabbitMq.NymBrokerBuilderRabbitMqExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).WithRabbitMq() -> NymBroker.Core.Factory.NymBrokerBuilder!

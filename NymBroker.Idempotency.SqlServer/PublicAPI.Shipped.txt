@@ -1,5 +1,7 @@
 #nullable enable
 NymBroker.Idempotency.SqlServer.NymBrokerBuilderSqlServerIdempotencyExtensions
+NymBroker.Idempotency.SqlServer.NymBrokerBuilderSqlServerIdempotencyExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
+NymBroker.Idempotency.SqlServer.NymBrokerBuilderSqlServerIdempotencyExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddSqlServerIdempotency(NymBroker.Idempotency.SqlServer.SqlServerIdempotencySettings? settings = null) -> NymBroker.Core.Factory.NymBrokerBuilder!
 NymBroker.Idempotency.SqlServer.SqlServerIdempotencySettings
 NymBroker.Idempotency.SqlServer.SqlServerIdempotencySettings.AutoCreateTable.get -> bool
 NymBroker.Idempotency.SqlServer.SqlServerIdempotencySettings.AutoCreateTable.set -> void

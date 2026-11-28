@@ -24,4 +24,6 @@ NymBroker.Idempotency.MySql.MySqlIdempotencyStore.MySqlIdempotencyStore(NymBroke
 NymBroker.Idempotency.MySql.MySqlIdempotencyStore.ReleaseAsync(System.Guid messageId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 NymBroker.Idempotency.MySql.MySqlIdempotencyStore.TryClaimAsync(System.Guid messageId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<NymBroker.Core.Idempotency.IdempotencyClaimResult>
 NymBroker.Idempotency.MySql.NymBrokerBuilderMySqlIdempotencyExtensions
+NymBroker.Idempotency.MySql.NymBrokerBuilderMySqlIdempotencyExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
+NymBroker.Idempotency.MySql.NymBrokerBuilderMySqlIdempotencyExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddMySqlIdempotency(NymBroker.Idempotency.MySql.MySqlIdempotencySettings? settings = null) -> NymBroker.Core.Factory.NymBrokerBuilder!
 static NymBroker.Idempotency.MySql.NymBrokerBuilderMySqlIdempotencyExtensions.AddMySqlIdempotency(this NymBroker.Core.Factory.NymBrokerBuilder! builder, NymBroker.Idempotency.MySql.MySqlIdempotencySettings? settings = null) -> NymBroker.Core.Factory.NymBrokerBuilder!

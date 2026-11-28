@@ -4,6 +4,8 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-11-28
+
 ### Added
 
 - `params ReadOnlySpan<string>` overloads of `BrokerHealthCheckOptions.NonCritical`, `PayloadProtectionOptions.ForEndpoints` and `RequireOnReceive` (#151): a call with a list of names no longer allocates an array. The `params string[]` overloads remain. The builder extension classes are declared as C# 14 extension blocks; calls and the compiled methods are unchanged.
