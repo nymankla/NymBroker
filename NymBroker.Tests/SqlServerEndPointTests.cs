@@ -38,7 +38,7 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
             new SqlServerSettings { ConnectionString = "Server=127.0.0.1,1;Database=nymbroker;User Id=sa;Password=x;Connect Timeout=1;TrustServerCertificate=True" },
             logger);
 
-        var result = ep.HealthCheck();
+        var result = (await ep.HealthCheckAsync(TestContext.Current.CancellationToken));
 
         Assert.False(result.IsHealthy);
         Assert.False(string.IsNullOrEmpty(result.Message));

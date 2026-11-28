@@ -143,7 +143,7 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
         await using var ep = new AzureServiceBusEndPoint("Sb",
             new AzureServiceBusSettings { ConnectionString = UnreachableConnectionString, QueueName = "q" }, logger);
 
-        var result = ep.HealthCheck();
+        var result = (await ep.HealthCheckAsync(TestContext.Current.CancellationToken));
 
         Assert.False(result.IsHealthy);
         Assert.Contains(logger.Entries, e => e.Level == LogLevel.Error);
@@ -429,8 +429,8 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
         await sender.PostAsync("via-topic"u8.ToArray(), TestContext.Current.CancellationToken);
 
         Assert.Equal("via-topic", await received.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken));
-        Assert.True(sender.HealthCheck().IsHealthy);
-        Assert.True(receiver.HealthCheck().IsHealthy);
+        Assert.True((await sender.HealthCheckAsync(TestContext.Current.CancellationToken)).IsHealthy);
+        Assert.True((await receiver.HealthCheckAsync(TestContext.Current.CancellationToken)).IsHealthy);
         await receiver.StopListeningAsync();
     }
 

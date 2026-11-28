@@ -90,7 +90,7 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
         var logger = new CapturingLogger<MySqlEndPoint>();
         await using var ep = new MySqlEndPoint("Unreachable", new MySqlSettings { ConnectionString = Unreachable }, logger);
 
-        var result = ep.HealthCheck();
+        var result = (await ep.HealthCheckAsync(TestContext.Current.CancellationToken));
 
         Assert.False(result.IsHealthy);
         Assert.False(string.IsNullOrEmpty(result.Message));

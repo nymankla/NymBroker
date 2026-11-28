@@ -25,10 +25,12 @@ public interface IEndPoint
 {
     EndpointMode Mode => EndpointMode.ReadWrite;          // ReadWrite | ReadOnly | WriteOnly
     Task PostAsync(byte[] message, CancellationToken ct = default);
-    IHealthCheckResult HealthCheck();
 
-    // Optional: check without blocking a thread. The broker calls this; the default runs HealthCheck().
+    // Reports whether the transport is usable, without blocking a thread. The broker calls this.
     Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default);
+
+    // Obsolete: the blocking form; its default waits for HealthCheckAsync. Don't implement it.
+    IHealthCheckResult HealthCheck();
 
     // Optional: send several envelopes, in order. The default calls PostAsync for each.
     Task PostBatchAsync(IReadOnlyList<byte[]> messages, CancellationToken ct = default);
@@ -56,7 +58,7 @@ public readonly record struct ProcessResult(ProcessOutcome Outcome, string? Reas
 | A route, topic, wire tap, dead-letter or `PostAsync` targets the endpoint | `PostAsync(bytes, ct)` | Deliver the bytes durably (or throw). |
 | `StartAsync` (host start), if the endpoint is `IEndPointEventDriven` and not `WriteOnly` | `StartListeningAsync(handler, ct)` | Start receiving **in the background** and return quickly. Call `handler(bytes, ct)` once per received message and **settle the message by the `ProcessResult` it returns**. |
 | `StopAsync` (host stop) | `StopListeningAsync()` | Stop receiving. Let in-flight messages finish. If it throws, the broker logs the error, still stops the other endpoints, and rethrows it from `StopAsync`. |
-| `CheckHealthAsync` / `/health` probes | `HealthCheckAsync(ct)` | Report whether the transport is usable. Never throw. Override it when the check contacts a server; a check of in-memory state can stay in `HealthCheck()`. |
+| `CheckHealthAsync` / `/health` probes | `HealthCheckAsync(ct)` | Report whether the transport is usable. Never throw, never block. A check that contacts a server returns `HealthCheckResult.FromProbeAsync(...)`; a check of in-memory state returns `Task.FromResult(...)`. |
 | `broker.PostBatchAsync` / topic fan-out of `PublishBatchAsync` | `PostBatchAsync(envelopes, ct)` | Optional override: send all envelopes in order, in as few round trips as the transport allows. Each is still received on its own. |
 | `broker.PostDeferredAsync` | `PostDeferredAsync(bytes, deliverAt, ct)`, if the endpoint implements `IDeferredEndPoint` | Optional interface: store the bytes durably and don't deliver them before `deliverAt`; a time in the past means now. Never deliver early. Without the interface, or if you throw `NotSupportedException` because the transport can't honour this message or time, the broker holds the message in memory, which is not durable, and sends it with `PostAsync` when it is due. Any other exception reaches the caller. The broker logs a warning when an endpoint without the interface is added; if you throw `NotSupportedException`, log your own warning when the endpoint is created. |
 
@@ -154,7 +156,8 @@ public sealed class ConsoleSinkEndPoint : IEndPoint
         }
     }
 
-    public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+    public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default)
+        => Task.FromResult(HealthCheckResult.Healthy());
 }
 ```
 
@@ -263,10 +266,10 @@ public sealed class UdpEndPoint : IEndPointEventDriven, IAsyncDisposable
         _listener = null;
     }
 
-    public IHealthCheckResult HealthCheck()
-        => _listeningCts is { IsCancellationRequested: false } && _loop is { IsCompleted: true }
+    public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default)
+        => Task.FromResult(_listeningCts is { IsCancellationRequested: false } && _loop is { IsCompleted: true }
             ? HealthCheckResult.Unhealthy($"Listener loop for '{_name}' has stopped")
-            : HealthCheckResult.Healthy();
+            : HealthCheckResult.Healthy());
 
     public async ValueTask DisposeAsync()
     {
@@ -448,9 +451,6 @@ public sealed class BrokeredQueueEndPoint : IEndPointEventDriven
     public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken cancellationToken = default)
         => HealthCheckResult.FromProbeAsync("Brokered queue", _name, _logger, ct => _client.PingAsync(ct),
             cancellationToken: cancellationToken);
-
-    // Only for callers of the synchronous API; the broker calls HealthCheckAsync.
-    public IHealthCheckResult HealthCheck() => HealthCheckAsync().GetAwaiter().GetResult();
 }
 ```
 
@@ -460,7 +460,7 @@ What this sample adds beyond Sample B:
 - **Separate poll errors from message errors.** A failed `ReceiveBatchAsync` is a transport problem: log it, back off, retry. A `Retry` or `DeadLetter` result is a message problem: settle that message and continue with the batch.
 - **Handle poison messages.** Repeated `Retry`s should eventually stop. Rely on the queue's max-delivery-count / dead-letter feature if it has one. Otherwise, check `DeliveryCount` and mark the message failed yourself, the way the SQL endpoints use `MaxRetryCount`, and log at `Warning` when you do.
 - **Retry with `RetryPolicy`.** Use `RetryPolicy` (`NymBroker.Core.Resilience`) for transient send and reconnect failures. Build one policy per endpoint and reuse it; `OnRetry` must log. Don't add Polly. See [Retry policy](resilience.md) for every option. If the client SDK already retries transient faults (the Azure SDKs do, as in `AzureServiceBusEndPoint`), don't wrap it in a second retry loop. To stop calling a failing server, use Core's `CircuitBreaker` rather than one of your own.
-- **Keep the health check bounded and asynchronous.** A probe that contacts the server belongs in `HealthCheckAsync`, through `HealthCheckResult.FromProbeAsync`: it adds the 5 s timeout and logs and reports a failure; cancellation of the caller's token propagates. Implement `HealthCheck()` by waiting for it.
+- **Keep the health check bounded and asynchronous.** A probe that contacts the server belongs in `HealthCheckAsync`, through `HealthCheckResult.FromProbeAsync`: it adds the 5 s timeout and logs and reports a failure; cancellation of the caller's token propagates. Don't implement the obsolete `HealthCheck()`: its default waits for `HealthCheckAsync`. A check that never finishes is reported timed out, and the broker reports on that same check until it finishes instead of starting another.
 - **Drain back to back.** Wait `PollInterval` only after a poll that returned nothing. Waiting after every batch caps throughput at `BatchSize / PollInterval`: about 100 msg/s with the defaults.
 - **For a database-backed queue, batch the round trips.** The SQL endpoints in this repo (`SqliteEndPoint`, `PostgresEndPoint`, `SqlServerEndPoint`, `MySqlEndPoint`) all use the same patterns:
   - claim a batch in one statement;

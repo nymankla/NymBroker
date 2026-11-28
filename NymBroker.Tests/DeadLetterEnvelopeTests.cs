@@ -264,8 +264,8 @@ public sealed class DeadLetterEnvelopeTests
     {
         public EndpointMode Mode => EndpointMode.WriteOnly;
         public Task PostAsync(byte[] message, CancellationToken ct = default) => throw new IOException("down");
-        public NymBroker.Core.Endpoint.HealthCheck.IHealthCheckResult HealthCheck()
-            => NymBroker.Core.Endpoint.HealthCheck.HealthCheckResult.Healthy();
+        public System.Threading.Tasks.Task<NymBroker.Core.Endpoint.HealthCheck.IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default)
+            => System.Threading.Tasks.Task.FromResult<NymBroker.Core.Endpoint.HealthCheck.IHealthCheckResult>(NymBroker.Core.Endpoint.HealthCheck.HealthCheckResult.Healthy());
     }
 
     [Fact]

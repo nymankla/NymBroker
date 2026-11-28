@@ -27,7 +27,7 @@ public sealed class BrokerHealthCheckTests
     {
         public EndpointMode Mode => mode;
         public Task PostAsync(byte[] message, CancellationToken ct = default) => Task.CompletedTask;
-        public IHealthCheckResult HealthCheck() => check();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(check());
 
         public static FakeEndPoint Healthy(EndpointMode mode = EndpointMode.ReadWrite) => new(CoreHealthCheckResult.Healthy, mode);
         public static FakeEndPoint Unhealthy(string message) => new(() => CoreHealthCheckResult.Unhealthy(message));
@@ -333,14 +333,54 @@ public sealed class BrokerHealthCheckTests
     }
 
     [Fact]
-    public async Task HealthCheckAsync_Default_RunsTheSyncCheck()
+    public void HealthCheck_ObsoleteDefault_WaitsForTheAsyncCheck()
     {
         IEndPoint endpoint = FakeEndPoint.Unhealthy("disk full");
 
-        var result = await endpoint.HealthCheckAsync(Ct);
+#pragma warning disable CS0618 // the obsolete blocking form is what this test covers
+        var result = endpoint.HealthCheck();
+#pragma warning restore CS0618
 
         Assert.False(result.IsHealthy);
         Assert.Equal("disk full", result.Message);
+    }
+
+    [Fact]
+    public async Task EndpointCheckThatNeverFinishes_IsNotStartedAgainByTheNextHealthCheck()
+    {
+        // #140: a check that outlived its timeout kept running, and every probe started another one.
+        var calls = 0;
+        var endpoint = new AsyncOnlyEndPoint(_ =>
+        {
+            Interlocked.Increment(ref calls);
+            return new TaskCompletionSource<IHealthCheckResult>().Task;   // never completes, ignores cancellation
+        });
+        var broker = await StartedBrokerAsync(("Hung", endpoint));
+        broker.ConfigureHealthCheck(new BrokerHealthCheckOptions { Timeout = TimeSpan.FromMilliseconds(50) });
+
+        var first = await broker.CheckHealthAsync(Ct);
+        var second = await broker.CheckHealthAsync(Ct);
+        var third = await broker.CheckHealthAsync(Ct);
+
+        Assert.Equal(1, calls);
+        Assert.All([first, second, third], r => Assert.Contains("timed out", Assert.Single(r.Endpoints).Message));
+    }
+
+    [Fact]
+    public async Task EndpointCheckThatFinished_IsStartedAgainByTheNextHealthCheck()
+    {
+        var calls = 0;
+        var endpoint = new AsyncOnlyEndPoint(_ =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult(CoreHealthCheckResult.Healthy());
+        });
+        var broker = await StartedBrokerAsync(("Db", endpoint));
+
+        await broker.CheckHealthAsync(Ct);
+        await broker.CheckHealthAsync(Ct);
+
+        Assert.Equal(2, calls);
     }
 
     [Fact]

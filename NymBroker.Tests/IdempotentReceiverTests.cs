@@ -48,7 +48,7 @@ public sealed class IdempotentReceiverTests
         public EndpointMode Mode => EndpointMode.ReadWrite;
         public bool UsesNativeDeadLetter => true;
         public Task PostAsync(byte[] message, CancellationToken ct = default) => Task.CompletedTask;
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
         public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct) => Task.CompletedTask;
         public Task StopListeningAsync() => Task.CompletedTask;
     }
@@ -196,7 +196,7 @@ public sealed class IdempotentReceiverTests
         private int _failuresLeft = failures;
         public int Delivered;
         public EndpointMode Mode => EndpointMode.WriteOnly;
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
 
         public Task PostAsync(byte[] message, CancellationToken ct = default)
         {

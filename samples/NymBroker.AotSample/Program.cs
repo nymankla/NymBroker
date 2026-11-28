@@ -90,5 +90,5 @@ public sealed class CapturingEndPoint : IEndPoint
         return Task.CompletedTask;
     }
 
-    public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+    public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult(HealthCheckResult.Healthy());
 }

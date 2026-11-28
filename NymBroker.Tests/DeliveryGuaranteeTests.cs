@@ -27,13 +27,13 @@ public sealed class DeliveryGuaranteeTests
         public Task PostAsync(byte[] message, CancellationToken ct = default) { Posted.Enqueue(message); return Task.CompletedTask; }
         public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct) => Task.CompletedTask;
         public Task StopListeningAsync() => Task.CompletedTask;
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     private sealed class ThrowingEndPoint : IEndPoint
     {
         public Task PostAsync(byte[] message, CancellationToken ct = default) => throw new IOException("DLQ down");
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     private sealed class FlakyConsumer : IMessageConsumer, IConsume<Big>

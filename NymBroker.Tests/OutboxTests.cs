@@ -48,7 +48,7 @@ public sealed class OutboxTests : IAsyncDisposable
             Posts.Enqueue(message);
         }
 
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     private sealed class FixedTransformer(byte[] output) : IOutputTransformer
@@ -329,6 +329,6 @@ internal static class RecordingEndPointExtensions
     {
         public EndpointMode Mode => mode;
         public Task PostAsync(byte[] message, CancellationToken ct = default) => inner.PostAsync(message, ct);
-        public IHealthCheckResult HealthCheck() => inner.HealthCheck();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => inner.HealthCheckAsync(ct);
     }
 }

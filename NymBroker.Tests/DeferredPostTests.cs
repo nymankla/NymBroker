@@ -85,7 +85,7 @@ public sealed class DeferredPostTests : IAsyncDisposable
             return Task.CompletedTask;
         }
 
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     private sealed class RecordingEndPoint(EndpointMode mode = EndpointMode.ReadWrite) : IDeferredEndPoint
@@ -106,7 +106,7 @@ public sealed class DeferredPostTests : IAsyncDisposable
             return Task.CompletedTask;
         }
 
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     private sealed class RefusingEndPoint(Exception refusal) : IDeferredEndPoint
@@ -121,7 +121,7 @@ public sealed class DeferredPostTests : IAsyncDisposable
 
         public Task PostDeferredAsync(byte[] message, DateTimeOffset deliverAt, CancellationToken ct = default) => throw refusal;
 
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     private sealed class FixedTransformer(byte[]? output) : IOutputTransformer

@@ -109,9 +109,9 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
     }
 
     [Fact]
-    public void HealthCheck_ReturnsHealthy()
+    public async Task HealthCheck_ReturnsHealthy()
     {
-        var result = _ep.HealthCheck();
+        var result = (await _ep.HealthCheckAsync(TestContext.Current.CancellationToken));
         Assert.True(result.IsHealthy);
     }
 

@@ -20,7 +20,7 @@ public sealed class SinkEndPoint(CompletionTracker tracker, bool signal) : IEndP
         return Task.CompletedTask;
     }
 
-    public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+    public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
 }
 
 /// <summary>A Memory queue without <see cref="IDeferredEndPoint"/>, so deferred posts wait in the broker, as on RabbitMQ.</summary>
@@ -35,7 +35,7 @@ public sealed class NonDeferringEndPoint(string name) : IEndPointEventDriven
 
     public Task StopListeningAsync() => _queue.StopListeningAsync();
 
-    public IHealthCheckResult HealthCheck() => _queue.HealthCheck();
+    public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => _queue.HealthCheckAsync(ct);
 }
 
 /// <summary>Answers every request at once, so the HTTP scenario measures the endpoint and client, not a server or a network.</summary>

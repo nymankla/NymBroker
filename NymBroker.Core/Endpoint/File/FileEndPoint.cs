@@ -282,7 +282,13 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         }
     }
 
-    public IHealthCheckResult HealthCheck()
+    /// <summary>Healthy when both directories exist; the check only reads directory metadata.</summary>
+    public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult(CheckDirectories());
+
+    [Obsolete("Call HealthCheckAsync. HealthCheck blocks the calling thread until the check finishes.")]
+    public IHealthCheckResult HealthCheck() => CheckDirectories();
+
+    private IHealthCheckResult CheckDirectories()
     {
         try
         {
@@ -292,6 +298,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         }
         catch (Exception ex)
         {
+            _logger.LogError(ex, "File endpoint health check failed (read={ReadPath}, post={PostPath})", _readDir.FullName, _postDir.FullName);
             return HealthCheckResult.Unhealthy(ex.Message);
         }
     }

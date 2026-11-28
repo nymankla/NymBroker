@@ -62,7 +62,7 @@ public sealed class InboxTests : IAsyncDisposable
         public EndpointMode Mode => EndpointMode.ReadWrite;
         public bool UsesNativeDeadLetter => true;
         public Task PostAsync(byte[] message, CancellationToken ct = default) => Task.CompletedTask;
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
         public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct) => Task.CompletedTask;
         public Task StopListeningAsync() => Task.CompletedTask;
     }

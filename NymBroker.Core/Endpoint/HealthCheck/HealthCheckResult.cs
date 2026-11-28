@@ -42,9 +42,10 @@ public sealed class HealthCheckResult : IHealthCheckResult
     }
 
     /// <summary>
-    /// The blocking form of <see cref="FromProbeAsync"/> for a synchronous <see cref="IEndPoint.HealthCheck"/>. It holds
-    /// the calling thread until the probe finishes; prefer implementing <see cref="IEndPoint.HealthCheckAsync"/>.
+    /// The blocking form of <see cref="FromProbeAsync"/>. It holds the calling thread until the probe finishes;
+    /// implement <see cref="IEndPoint.HealthCheckAsync"/> with <see cref="FromProbeAsync"/> instead.
     /// </summary>
+    [Obsolete("Implement IEndPoint.HealthCheckAsync with FromProbeAsync. FromProbe blocks the calling thread until the probe finishes.")]
     public static IHealthCheckResult FromProbe(string endpointKind, string endpointName, ILogger logger,
         Func<CancellationToken, Task> probe, TimeSpan? timeout = null)
         => FromProbeAsync(endpointKind, endpointName, logger, probe, timeout).GetAwaiter().GetResult();

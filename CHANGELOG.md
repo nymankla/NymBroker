@@ -10,6 +10,8 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ### Changed
 
+- **Breaking:** health checks are async-first (#140). `IEndPoint.HealthCheckAsync` is now the member an endpoint must implement; the synchronous `IEndPoint.HealthCheck()` is an `[Obsolete]` default that waits for it, and `HealthCheckResult.FromProbe` is `[Obsolete]`. The built-in endpoints' public `HealthCheck()` methods remain, marked `[Obsolete]`. Migration for a custom endpoint: rename `IHealthCheckResult HealthCheck() => …` to `Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult(…)`, or return `HealthCheckResult.FromProbeAsync(…)` when the check contacts a server, and delete a `HealthCheck()` that only waited for `HealthCheckAsync`. Callers of `HealthCheck()` get a warning: call `await HealthCheckAsync()`.
+- An endpoint health check that does not finish within the timeout is no longer started again by every later health check (#140): the broker reports on the running check (timed out) until it finishes, so a hanging check holds one task instead of one per probe.
 - Copies to several wire taps are sent at the same time (#142): a message now waits for the slowest tap instead of each tap in turn. Taps still receive every copy before the message is processed. A wire tap stopped by the broker's own cancellation no longer logs an error.
 
 ### Removed

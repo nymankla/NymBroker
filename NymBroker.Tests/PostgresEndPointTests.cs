@@ -37,7 +37,7 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
             new PostgresSettings { ConnectionString = "Host=127.0.0.1;Port=1;Database=nymbroker;Username=x;Password=x;Timeout=1" },
             logger);
 
-        var result = ep.HealthCheck();
+        var result = (await ep.HealthCheckAsync(TestContext.Current.CancellationToken));
 
         Assert.False(result.IsHealthy);
         Assert.False(string.IsNullOrEmpty(result.Message));

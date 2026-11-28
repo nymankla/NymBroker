@@ -7,10 +7,10 @@ namespace NymBroker.Tests;
 public sealed class MemoryEndPointAdditionalTests
 {
     [Fact]
-    public void HealthCheck_ReturnsHealthy()
+    public async Task HealthCheck_ReturnsHealthy()
     {
         var ep = new MemoryQueueEndPoint("health-test");
-        var result = ep.HealthCheck();
+        var result = (await ep.HealthCheckAsync(TestContext.Current.CancellationToken));
         Assert.True(result.IsHealthy);
     }
 

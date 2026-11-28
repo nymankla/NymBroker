@@ -72,7 +72,7 @@ public sealed class TracePropagationTests : IAsyncDisposable
         public EndpointMode Mode => EndpointMode.WriteOnly;
         public ConcurrentQueue<byte[]> Posts { get; } = new();
         public Task PostAsync(byte[] message, CancellationToken ct = default) { Posts.Enqueue(message); return Task.CompletedTask; }
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     public async ValueTask DisposeAsync()

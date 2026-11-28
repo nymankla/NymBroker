@@ -6,14 +6,17 @@ public interface IEndPoint
 {
     EndpointMode Mode => EndpointMode.ReadWrite;
     Task PostAsync(byte[] message, CancellationToken ct = default);
-    IHealthCheckResult HealthCheck();
 
     /// <summary>
-    /// Checks the endpoint without blocking a thread; the broker's <c>CheckHealthAsync</c> calls this. The default runs
-    /// <see cref="HealthCheck"/>. Endpoints that contact a server override it, typically with
-    /// <see cref="HealthCheckResult.FromProbeAsync"/>, and implement <see cref="HealthCheck"/> by waiting for it.
+    /// Checks the endpoint; the broker's <c>CheckHealthAsync</c> calls this. Must not block the calling thread: an endpoint
+    /// that contacts a server typically returns <see cref="HealthCheckResult.FromProbeAsync"/>, and one with nothing to
+    /// contact returns <c>Task.FromResult(HealthCheckResult.Healthy())</c>.
     /// </summary>
-    Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult(HealthCheck());
+    Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default);
+
+    /// <summary>The blocking form of <see cref="HealthCheckAsync"/>; it holds the calling thread until the check finishes.</summary>
+    [Obsolete("Call HealthCheckAsync. HealthCheck blocks the calling thread until the check finishes.")]
+    IHealthCheckResult HealthCheck() => HealthCheckAsync().GetAwaiter().GetResult();
 
     /// <summary>
     /// Sends several envelopes, in order. The default posts them one by one; transports that can send many messages

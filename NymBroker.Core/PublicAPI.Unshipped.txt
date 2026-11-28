@@ -14,3 +14,5 @@ NymBroker.Core.Factory.WireTapOptions.WireTapOptions() -> void
 *REMOVED*NymBroker.Core.Impl.MessageTypeRegistry.MessageTypeRegistry() -> void
 *REMOVED*NymBroker.Core.Impl.MessageTypeRegistry.Register(System.Type! messageType) -> void
 *REMOVED*NymBroker.Core.Impl.MessageTypeRegistry.Resolve(string? messageType) -> System.Type?
+NymBroker.Core.Endpoint.File.FileEndPoint.HealthCheckAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NymBroker.Core.Endpoint.HealthCheck.IHealthCheckResult!>!
+NymBroker.Core.Endpoint.Memory.MemoryQueueEndPoint.HealthCheckAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NymBroker.Core.Endpoint.HealthCheck.IHealthCheckResult!>!

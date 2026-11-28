@@ -173,6 +173,9 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
         }
     }
 
+    public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult(HealthCheckResult.Healthy());
+
+    [Obsolete("Call HealthCheckAsync. HealthCheck blocks the calling thread until the check finishes.")]
     public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
 
     /// <summary>Direct enqueue without a Stream — convenient for tests.</summary>

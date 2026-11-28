@@ -27,7 +27,7 @@ public sealed class QueueMonitoringTests
         public Exception? Failure { get; set; }
 
         public Task PostAsync(byte[] message, CancellationToken ct = default) => Task.CompletedTask;
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
 
         public Task<QueueCounts> GetCountsAsync(CancellationToken ct = default)
             => Failure is null ? Task.FromResult(Counts) : Task.FromException<QueueCounts>(Failure);
@@ -46,7 +46,7 @@ public sealed class QueueMonitoringTests
     private sealed class PlainEndpoint : IEndPoint
     {
         public Task PostAsync(byte[] message, CancellationToken ct = default) => Task.CompletedTask;
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     private static (NymBrokerImpl Broker, FakeTimeProvider Time) CreateBroker(Action<QueueMonitoringOptions>? configure,
@@ -271,7 +271,7 @@ public sealed class QueueMonitoringTests
     private sealed class UnreachableQueue(FakeQueue inner) : IEndPoint, IQueueInspector
     {
         public Task PostAsync(byte[] message, CancellationToken ct = default) => Task.CompletedTask;
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Unhealthy("down");
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Unhealthy("down"));
         public Task<QueueCounts> GetCountsAsync(CancellationToken ct = default) => inner.GetCountsAsync(ct);
         public Task<QueuePage> GetMessagesAsync(QueueInspectionState state, int limit = 100, string? cursor = null,
             DateTimeOffset? failedSince = null, CancellationToken ct = default) => inner.GetMessagesAsync(state, limit, cursor, failedSince, ct);

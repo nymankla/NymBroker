@@ -21,7 +21,7 @@ public sealed class RouteConditionChainingTests
     {
         public ConcurrentQueue<byte[]> Posted { get; } = new();
         public Task PostAsync(byte[] message, CancellationToken ct = default) { Posted.Enqueue(message); return Task.CompletedTask; }
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     private sealed class ConditionedRouteContext : RouteContext

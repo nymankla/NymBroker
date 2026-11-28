@@ -152,7 +152,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) => Task.FromResult(ProcessResult.Completed), TestContext.Current.CancellationToken);
         await WaitUntilAsync(() => ReconnectWarnings(logger) > 0);
 
-        Assert.False(ep.HealthCheck().IsHealthy);
+        Assert.False((await ep.HealthCheckAsync(TestContext.Current.CancellationToken)).IsHealthy);
         Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("connected to"));
     }
 

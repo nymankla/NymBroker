@@ -130,7 +130,7 @@ public sealed class WireTapTests
 
         public void Release() => _release.TrySetResult();
 
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     private static (NymBrokerImpl Broker, EventConsumer Consumer, MessageSerializerJson Serializer) BuildBroker(

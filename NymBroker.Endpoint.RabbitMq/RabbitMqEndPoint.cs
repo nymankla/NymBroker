@@ -332,12 +332,16 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         _pendingAcks = 0;
     }
 
-    public IHealthCheckResult HealthCheck()
-    {
-        return _connection?.IsOpen == true
+    /// <summary>Healthy while the connection is open; reads the connection state only, without a round trip.</summary>
+    public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult(CheckConnection());
+
+    [Obsolete("Call HealthCheckAsync. HealthCheck blocks the calling thread until the check finishes.")]
+    public IHealthCheckResult HealthCheck() => CheckConnection();
+
+    private IHealthCheckResult CheckConnection()
+        => _connection?.IsOpen == true
             ? HealthCheckResult.Healthy()
             : HealthCheckResult.Unhealthy($"RabbitMQ [{_name}] not connected");
-    }
 
     public async ValueTask DisposeAsync()
     {

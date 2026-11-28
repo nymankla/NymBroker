@@ -248,7 +248,7 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
         var logger = new CapturingLogger<AwsSqsEndPoint>();
         await using var ep = new AwsSqsEndPoint("Sqs", UnreachableSettings(), logger);
 
-        var result = ep.HealthCheck();
+        var result = (await ep.HealthCheckAsync(TestContext.Current.CancellationToken));
 
         Assert.False(result.IsHealthy);
         Assert.Contains(logger.Entries, e => e.Level == LogLevel.Error);
