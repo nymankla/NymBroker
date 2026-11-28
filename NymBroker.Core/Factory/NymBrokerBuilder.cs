@@ -81,7 +81,7 @@ public sealed partial class NymBrokerBuilder
 
     // --- Consumer registration ---
 
-    public NymBrokerBuilder AddConsumer<TConsumer>() where TConsumer : class, IMessageConsumer
+    public NymBrokerBuilder AddConsumer<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.Interfaces)] TConsumer>() where TConsumer : class, IMessageConsumer
         => AddConsumer<TConsumer>(new ConsumerOptions());
 
     /// <summary>Registers a consumer for one known message type without runtime interface discovery.</summary>
@@ -106,7 +106,7 @@ public sealed partial class NymBrokerBuilder
     /// Registers a consumer with options, e.g. <c>o =&gt; o.RetryOnFailure = false</c> to dead-letter a message at once
     /// when the consumer throws. The options apply to every message type the consumer handles.
     /// </summary>
-    public NymBrokerBuilder AddConsumer<TConsumer>(Action<ConsumerOptions> configure) where TConsumer : class, IMessageConsumer
+    public NymBrokerBuilder AddConsumer<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.Interfaces)] TConsumer>(Action<ConsumerOptions> configure) where TConsumer : class, IMessageConsumer
     {
         ArgumentNullException.ThrowIfNull(configure);
         var options = new ConsumerOptions();
@@ -115,7 +115,7 @@ public sealed partial class NymBrokerBuilder
         return AddConsumer<TConsumer>(options);
     }
 
-    private NymBrokerBuilder AddConsumer<TConsumer>(ConsumerOptions options) where TConsumer : class, IMessageConsumer
+    private NymBrokerBuilder AddConsumer<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.Interfaces)] TConsumer>(ConsumerOptions options) where TConsumer : class, IMessageConsumer
     {
         var messageTypes = typeof(TConsumer).GetInterfaces()
             .Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IConsume<>))
@@ -207,7 +207,7 @@ public sealed partial class NymBrokerBuilder
         => new TopicBuilder<T>(topicName, ctx => _topicContexts.Add(ctx), this);
 
     /// <summary>Registers an <see cref="ISubscribe{T}"/> implementation as a keyed DI service.</summary>
-    public NymBrokerBuilder AddSubscriber<TSubscriber>() where TSubscriber : class, IMessageSubscriber
+    public NymBrokerBuilder AddSubscriber<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TSubscriber>() where TSubscriber : class, IMessageSubscriber
     {
         _services.AddKeyedTransient<IMessageSubscriber, TSubscriber>(typeof(TSubscriber).Name);
         return this;
@@ -215,7 +215,7 @@ public sealed partial class NymBrokerBuilder
 
     // --- Input transformer registration ---
 
-    public NymBrokerBuilder AddInputTransformer<TTransformer>(string? endpoint = null)
+    public NymBrokerBuilder AddInputTransformer<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TTransformer>(string? endpoint = null)
         where TTransformer : class, IInputTransformer
     {
         _services.TryAddTransient<TTransformer>();
@@ -224,7 +224,7 @@ public sealed partial class NymBrokerBuilder
     }
 
     /// <summary>Transform every message sent to <paramref name="endpoint"/> into the destination's own format, e.g. XML.</summary>
-    public NymBrokerBuilder AddOutputTransformer<TTransformer>(string endpoint)
+    public NymBrokerBuilder AddOutputTransformer<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TTransformer>(string endpoint)
         where TTransformer : class, IOutputTransformer
     {
         ArgumentException.ThrowIfNullOrEmpty(endpoint);
@@ -270,7 +270,7 @@ public sealed partial class NymBrokerBuilder
     }
 
     /// <summary>Run a filter resolved from DI (a singleton) for every received message.</summary>
-    public NymBrokerBuilder AddFilter<TFilter>() where TFilter : class, IMessageFilter
+    public NymBrokerBuilder AddFilter<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TFilter>() where TFilter : class, IMessageFilter
     {
         _services.TryAddSingleton<TFilter>();
         _builderFilterTypes.Add(typeof(TFilter));

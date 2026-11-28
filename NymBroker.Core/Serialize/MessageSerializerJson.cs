@@ -19,6 +19,10 @@ public sealed class MessageSerializerJson : IMessageSerializer
 
     public MessageSerializerJson() : this([]) { }
 
+    // The reflection resolver is added only while reflection-based serialization is enabled (the default): a trimmed or
+    // Native AOT app turns that feature switch off, so this branch is removed and its types come from the contexts.
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Guarded by JsonSerializer.IsReflectionEnabledByDefault.")]
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Guarded by JsonSerializer.IsReflectionEnabledByDefault.")]
     private static JsonSerializerOptions CreateOptions(IEnumerable<JsonSerializerContext> contexts)
     {
         var resolvers = new List<IJsonTypeInfoResolver> { CoreJsonContext.Default };

@@ -25,5 +25,5 @@ public static class NymBrokerBuilderMySqlExtensions
     /// </summary>
     public static NymBrokerBuilder WithMySql(this NymBrokerBuilder builder)
         => builder.AddConfiguredEndPoints(MySqlEndPointType.MySql,
-            ep => builder.AddMySqlEndPoint(ep.Name, ep.GetSettings<MySqlSettings>(), ep.Mode));
+            ep => builder.AddMySqlEndPoint(ep.Name, ep.GetSettings(MySqlJsonContext.Default.MySqlSettings), ep.Mode));
 }

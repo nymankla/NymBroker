@@ -24,5 +24,5 @@ public static class NymBrokerBuilderSqlServerExtensions
     /// </summary>
     public static NymBrokerBuilder WithSqlServer(this NymBrokerBuilder builder)
         => builder.AddConfiguredEndPoints(SqlServerEndPointType.SqlServer,
-            ep => builder.AddSqlServerEndPoint(ep.Name, ep.GetSettings<SqlServerSettings>(), ep.Mode));
+            ep => builder.AddSqlServerEndPoint(ep.Name, ep.GetSettings(SqlServerJsonContext.Default.SqlServerSettings), ep.Mode));
 }

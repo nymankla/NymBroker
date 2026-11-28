@@ -73,7 +73,7 @@ services.AddNymBroker()
     .Build();
 ```
 
-Generate metadata for every message type that the broker serializes or deserializes, and configure the context with camel-case naming and case-insensitive reads to match the default envelope conventions. The opt-in path currently covers envelope payloads and explicitly typed consumers; reflection-discovered consumers, topic subscribers, and JSON-bound endpoint settings are not AOT-safe yet. The [AOT sample](samples.md) verifies Core configuration reading, message delivery, and dead-letter serialization; it does not establish AOT compatibility for third-party transport packages, which must be validated independently.
+Generate metadata for every message type that the broker serializes or deserializes, and configure the context with camel-case naming and case-insensitive reads to match the default envelope conventions. The opt-in path covers envelope payloads, explicitly typed consumers, and endpoint settings read from a configuration file: every `With…()` extension reads them with generated metadata (#147). Reflection-discovered consumers (`AddConsumer<T>()`) and topic subscribers are not AOT-safe. Every NymBroker package is built with the trim and AOT analyzers on (`IsAotCompatible`), and APIs that need reflection are marked `[RequiresUnreferencedCode]` / `[RequiresDynamicCode]`, so the compiler warns where an AOT app uses them. The [AOT sample](samples.md) verifies Core configuration reading, message delivery, and dead-letter serialization; it does not establish AOT compatibility for third-party transport packages, which must be validated independently.
 
 ## Minimal example
 

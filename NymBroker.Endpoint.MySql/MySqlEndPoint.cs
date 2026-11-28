@@ -20,8 +20,6 @@ namespace NymBroker.Endpoint.MySql;
 /// </summary>
 public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPoint, IAsyncDisposable, IQueueInspector, IQueueReplayer, IQueueFailedRemover
 {
-    private static readonly JsonSerializerOptions FinalizeJsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-
     private readonly MySqlSettings _settings;
     private readonly ILogger<MySqlEndPoint> _logger;
     private readonly AsyncOnce _schema = new();
@@ -222,8 +220,8 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
         var items = outcomes.Count == 0
             ? (object)DBNull.Value
             : JsonSerializer.Serialize(
-                outcomes.Select(static o => new FinalizeItem(o.Message.QueueId, o.Message.AttemptCount, (int)o.Status, o.Error)),
-                FinalizeJsonOptions);
+                [.. outcomes.Select(static o => new FinalizeItem(o.Message.QueueId, o.Message.AttemptCount, (int)o.Status, o.Error))],
+                MySqlFinalizeJsonContext.Default.FinalizeItemArray);
         cmd.Parameters.AddWithValue("@items", items);
     }
 
@@ -282,5 +280,5 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
         }
     }
 
-    private sealed record FinalizeItem(long Id, int Attempt, int Status, string? Error);
+    internal sealed record FinalizeItem(long Id, int Attempt, int Status, string? Error);
 }

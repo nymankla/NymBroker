@@ -78,6 +78,7 @@ public sealed class SubscriberDispatcher(IServiceScopeFactory scopeFactory, ILog
     }
 
     [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "This reflection fallback is used only when dynamic code is supported; Native AOT subscriber dispatch is explicitly rejected.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "The ISubscribe<T> interface found on the subscriber keeps ReceiveAsync: the subscriber implements it. Only reached when dynamic code is supported.")]
     private static Func<IMessageSubscriber, object, IMessageContext, CancellationToken, Task> BuildDispatcher(Type subscriberType)
         => DispatchDelegate.Compile<IMessageSubscriber>(
             subscriberType.GetInterfaces().First(static i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ISubscribe<>)),

@@ -38,5 +38,5 @@ public static class NymBrokerBuilderRabbitMqExtensions
     /// </summary>
     public static NymBrokerBuilder WithRabbitMq(this NymBrokerBuilder builder)
         => builder.AddConfiguredEndPoints(EndPointType.RabbitMq,
-            ep => builder.AddRabbitMqEndPoint(ep.Name, ep.GetSettings<RabbitMqSettings>(), ep.Mode));
+            ep => builder.AddRabbitMqEndPoint(ep.Name, ep.GetSettings(RabbitMqJsonContext.Default.RabbitMqSettings), ep.Mode));
 }

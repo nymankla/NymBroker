@@ -32,5 +32,5 @@ public static class NymBrokerBuilderAzureServiceBusExtensions
     /// </summary>
     public static NymBrokerBuilder WithAzureServiceBus(this NymBrokerBuilder builder)
         => builder.AddConfiguredEndPoints(AzureServiceBusEndPointType.AzureServiceBus,
-            ep => builder.AddAzureServiceBusEndPoint(ep.Name, ep.GetSettings<AzureServiceBusSettings>(), ep.Mode));
+            ep => builder.AddAzureServiceBusEndPoint(ep.Name, ep.GetSettings(AzureServiceBusJsonContext.Default.AzureServiceBusSettings), ep.Mode));
 }

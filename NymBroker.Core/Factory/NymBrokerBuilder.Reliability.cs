@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using NymBroker.Core.Filter;
 using NymBroker.Core.Idempotency;
 using Microsoft.Extensions.DependencyInjection;
@@ -90,7 +91,7 @@ public sealed partial class NymBrokerBuilder
     }
 
     /// <summary>Register an idempotent receiver backed by a store resolved from DI (e.g. registered by an extension package).</summary>
-    public NymBrokerBuilder AddIdempotentReceiver<TStore>() where TStore : class, IIdempotencyStore
+    public NymBrokerBuilder AddIdempotentReceiver<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>() where TStore : class, IIdempotencyStore
     {
         _services.TryAddSingleton<TStore>();
         return AddIdempotentReceiver(sp => sp.GetRequiredService<TStore>());

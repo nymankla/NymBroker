@@ -24,5 +24,5 @@ public static class NymBrokerBuilderSqliteExtensions
     /// </summary>
     public static NymBrokerBuilder WithSql(this NymBrokerBuilder builder)
         => builder.AddConfiguredEndPoints(EndPointType.Sql,
-            ep => builder.AddSqliteEndPoint(ep.Name, ep.GetSettings<SqliteSettings>(), ep.Mode));
+            ep => builder.AddSqliteEndPoint(ep.Name, ep.GetSettings(SqliteJsonContext.Default.SqliteSettings), ep.Mode));
 }

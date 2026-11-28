@@ -572,7 +572,7 @@ The hosted service starts the broker, and the broker starts your listener. You d
 
 ## 7. Loading from `queuesettings.json`
 
-Config-driven endpoints follow a `With<Transport>()` pattern. It reads the matching entries from `builder.LoadedConfiguration` and calls your `Add…EndPoint`; `AddConfiguredEndPoints` does the loop and `GetSettings<T>()` deserializes the entry's `Config` (camelCase, case-insensitive; a missing `Config` gives the defaults).
+Config-driven endpoints follow a `With<Transport>()` pattern. It reads the matching entries from `builder.LoadedConfiguration` and calls your `Add…EndPoint`; `AddConfiguredEndPoints` does the loop and `GetSettings(typeInfo)` deserializes the entry's `Config` with your package's generated `JsonSerializerContext` (camelCase, case-insensitive; a missing `Config` gives the defaults), so configuration files also work in trimmed and Native AOT apps. `GetSettings<T>()` without metadata uses reflection and is marked `[RequiresUnreferencedCode]`.
 
 `Type` is an open string, so your package defines its own type name; Core needs no changes:
 
@@ -584,7 +584,11 @@ public static class UdpEndPointType
 
 public static NymBrokerBuilder WithUdp(this NymBrokerBuilder builder)
     => builder.AddConfiguredEndPoints(UdpEndPointType.Udp,   // case-insensitive
-        ep => builder.AddUdpEndPoint(ep.Name, ep.GetSettings<UdpSettings>(), ep.Mode));
+        ep => builder.AddUdpEndPoint(ep.Name, ep.GetSettings(UdpJsonContext.Default.UdpSettings), ep.Mode));
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true)]
+[JsonSerializable(typeof(UdpSettings))]
+internal sealed partial class UdpJsonContext : JsonSerializerContext;
 ```
 
 ```json

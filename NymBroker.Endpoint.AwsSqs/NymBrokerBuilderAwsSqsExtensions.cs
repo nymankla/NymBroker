@@ -25,5 +25,5 @@ public static class NymBrokerBuilderAwsSqsExtensions
     /// </summary>
     public static NymBrokerBuilder WithAwsSqs(this NymBrokerBuilder builder)
         => builder.AddConfiguredEndPoints(AwsSqsEndPointType.AwsSqs,
-            ep => builder.AddAwsSqsEndPoint(ep.Name, ep.GetSettings<AwsSqsSettings>(), ep.Mode));
+            ep => builder.AddAwsSqsEndPoint(ep.Name, ep.GetSettings(AwsSqsJsonContext.Default.AwsSqsSettings), ep.Mode));
 }

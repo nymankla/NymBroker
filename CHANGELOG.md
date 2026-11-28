@@ -6,6 +6,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ### Added
 
+- `EndPointConfiguration.GetSettings<T>(JsonTypeInfo<T>)` (#147): reads an endpoint's settings with generated metadata. Every `With…()` extension uses it with a generated context, so endpoints loaded from a configuration file work in trimmed and Native AOT applications. The overload without metadata is now marked `[RequiresUnreferencedCode]` / `[RequiresDynamicCode]`.
 - Shared connections (#138). The endpoints and stores the builder registers no longer open a pool or connection each:
   - **PostgreSQL:** one `NpgsqlDataSource` per connection string for all endpoints, idempotency, outbox and schedule stores. An app with three queues and the three stores went from six pools of up to 100 connections to one. New overloads take the application's own data source: `AddPostgresEndPoint(name, settings, sp => …)`, `AddPostgresIdempotency(settings, sp => …)`, `AddPostgresOutbox(settings, sp => …, configure)`, `AddPostgresScheduleStore(settings, sp => …)`, and constructors that take an `NpgsqlDataSource` (not disposed by NymBroker).
   - **RabbitMQ:** one publishing and one consuming connection per broker (`NymBroker publish` / `NymBroker consume`) instead of one connection per endpoint.
@@ -15,6 +16,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ### Changed
 
+- Every package is built with the trim and AOT analyzers (`IsAotCompatible`, #147). The internal JSON (SQL Server and MySQL finalize items, the replay selection, the endpoint settings) uses generated metadata; the generic registrations (`AddConsumer<T>`, `AddSubscriber<T>`, `AddFilter<T>`, transformers, `SubscribeWith<T>`, `AddIdempotentReceiver<T>`) carry `[DynamicallyAccessedMembers]`, so the trimmer keeps what DI and discovery need.
 - **Breaking:** `ProcessResult` and `QueueMessageOutcome` are C# 15 unions (#148), so a `switch` over them is checked by the compiler for a missing case.
   - **`ProcessResult`** is exactly one of the nested records `ProcessResult.Completed`, `ProcessResult.Retry(Exception?, Description?)` or `ProcessResult.DeadLetter(Reason, Description?, Exception?)`. `FailureText` remains, and a new `Exception` property returns the exception of either failure case. The `ProcessOutcome` enum, the `Outcome`, `Reason` and `Description` properties, and the `ProcessResult.Completed` / `Retry(...)` / `DeadLetter(...)` factories are removed.
   - **`QueueMessageOutcome`** is exactly one of `Completed(Message)`, `RetryLater(Message, Error)` or `Failed(Message, Error)`. Its `Message`, `Status` (never `InProgress`) and `Error` properties remain, so finalize SQL is unchanged. The constructor and the `Completed(message)` factory are removed.

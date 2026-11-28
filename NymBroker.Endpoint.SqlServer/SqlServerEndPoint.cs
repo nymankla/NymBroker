@@ -23,8 +23,6 @@ namespace NymBroker.Endpoint.SqlServer;
 /// </summary>
 public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredEndPoint, IQueueInspector, IQueueReplayer, IQueueFailedRemover, IAsyncDisposable
 {
-    private static readonly JsonSerializerOptions FinalizeJsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-
     private readonly SqlServerSettings _settings;
     private readonly ILogger<SqlServerEndPoint> _logger;
     private readonly AsyncOnce _schema = new();
@@ -187,8 +185,8 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
         var items = outcomes.Count == 0
             ? (object)DBNull.Value
             : JsonSerializer.Serialize(
-                outcomes.Select(static o => new FinalizeItem(o.Message.QueueId, o.Message.AttemptCount, (int)o.Status, o.Error)),
-                FinalizeJsonOptions);
+                [.. outcomes.Select(static o => new FinalizeItem(o.Message.QueueId, o.Message.AttemptCount, (int)o.Status, o.Error))],
+                SqlServerFinalizeJsonContext.Default.FinalizeItemArray);
         cmd.Parameters.Add("@items", SqlDbType.NVarChar, -1).Value = items;
     }
 
@@ -234,5 +232,5 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    private sealed record FinalizeItem(long Id, int Attempt, int Status, string? Error);
+    internal sealed record FinalizeItem(long Id, int Attempt, int Status, string? Error);
 }

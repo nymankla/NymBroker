@@ -34,7 +34,7 @@ public static class NymBrokerBuilderHttpExtensions
     /// </summary>
     public static NymBrokerBuilder WithHttp(this NymBrokerBuilder builder)
         => builder.AddConfiguredEndPoints(HttpEndPointType.Http,
-            ep => builder.AddHttpEndPoint(ep.Name, ep.GetSettings<HttpSettings>()));
+            ep => builder.AddHttpEndPoint(ep.Name, ep.GetSettings(HttpJsonContext.Default.HttpSettings)));
 
     internal static string HttpClientName(string endpointName) => $"NymBroker.Http.{endpointName}";
 }

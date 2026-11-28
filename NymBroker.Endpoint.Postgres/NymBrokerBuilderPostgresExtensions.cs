@@ -44,5 +44,5 @@ public static class NymBrokerBuilderPostgresExtensions
 
     public static NymBrokerBuilder WithPostgres(this NymBrokerBuilder builder)
         => builder.AddConfiguredEndPoints(EndPointType.Postgres,
-            ep => builder.AddPostgresEndPoint(ep.Name, ep.GetSettings<PostgresSettings>(), ep.Mode));
+            ep => builder.AddPostgresEndPoint(ep.Name, ep.GetSettings(PostgresJsonContext.Default.PostgresSettings), ep.Mode));
 }
