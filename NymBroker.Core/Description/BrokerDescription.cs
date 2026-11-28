@@ -49,7 +49,7 @@ public sealed record EndpointDescription
     /// <summary>It offers an <see cref="Endpoint.Queue.IQueueFailedRemover"/> (<see cref="INymBroker.GetQueueFailedRemover"/> returns one).</summary>
     public bool FailedRemovable { get; init; }
 
-    /// <summary>Health checks count it as critical (see <see cref="Endpoint.HealthCheck.BrokerHealthCheckOptions.NonCritical"/>).</summary>
+    /// <summary>Health checks count it as critical (see <see cref="Endpoint.HealthCheck.BrokerHealthCheckOptions.NonCritical(string[])"/>).</summary>
     public required bool IsCritical { get; init; }
 
     public required bool HasInputTransformer { get; init; }

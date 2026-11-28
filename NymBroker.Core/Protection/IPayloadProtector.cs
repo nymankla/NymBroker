@@ -2,7 +2,7 @@ namespace NymBroker.Core.Protection;
 
 /// <summary>
 /// Encrypts and decrypts the <c>message</c> field of envelopes sent to the endpoints named in
-/// <see cref="PayloadProtectionOptions.ForEndpoints"/> (registered with <c>NymBrokerBuilder.ProtectPayloads</c>). The rest of the
+/// <see cref="PayloadProtectionOptions.ForEndpoints(string[])"/> (registered with <c>NymBrokerBuilder.ProtectPayloads</c>). The rest of the
 /// envelope (id, type, address, timestamps, trace context) stays readable. Implementations must be thread-safe.
 /// </summary>
 public interface IPayloadProtector

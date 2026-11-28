@@ -6,6 +6,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ### Added
 
+- `params ReadOnlySpan<string>` overloads of `BrokerHealthCheckOptions.NonCritical`, `PayloadProtectionOptions.ForEndpoints` and `RequireOnReceive` (#151): a call with a list of names no longer allocates an array. The `params string[]` overloads remain. The builder extension classes are declared as C# 14 extension blocks; calls and the compiled methods are unchanged.
 - `EndPointConfiguration.GetSettings<T>(JsonTypeInfo<T>)` (#147): reads an endpoint's settings with generated metadata. Every `With…()` extension uses it with a generated context, so endpoints loaded from a configuration file work in trimmed and Native AOT applications. The overload without metadata is now marked `[RequiresUnreferencedCode]` / `[RequiresDynamicCode]`.
 - Shared connections (#138). The endpoints and stores the builder registers no longer open a pool or connection each:
   - **PostgreSQL:** one `NpgsqlDataSource` per connection string for all endpoints, idempotency, outbox and schedule stores. An app with three queues and the three stores went from six pools of up to 100 connections to one. New overloads take the application's own data source: `AddPostgresEndPoint(name, settings, sp => …)`, `AddPostgresIdempotency(settings, sp => …)`, `AddPostgresOutbox(settings, sp => …, configure)`, `AddPostgresScheduleStore(settings, sp => …)`, and constructors that take an `NpgsqlDataSource` (not disposed by NymBroker).

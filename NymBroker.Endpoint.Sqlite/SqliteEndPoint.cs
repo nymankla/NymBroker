@@ -312,7 +312,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
 
         id.Value = outcome.Message.QueueId;
         attempt.Value = outcome.Message.AttemptCount;
-        if (error is not null) error.Value = (object?)outcome.Error ?? DBNull.Value;
+        error?.Value = (object?)outcome.Error ?? DBNull.Value;
         await command.ExecuteNonQueryAsync(ct);
     }
 

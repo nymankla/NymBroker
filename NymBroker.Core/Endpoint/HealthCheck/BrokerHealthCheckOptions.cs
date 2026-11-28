@@ -39,6 +39,15 @@ public sealed class BrokerHealthCheckOptions
     public BrokerHealthCheckOptions NonCritical(params string[] endpointNames)
     {
         ArgumentNullException.ThrowIfNull(endpointNames);
+        return NonCritical(endpointNames.AsSpan());
+    }
+
+    /// <summary>
+    /// <see cref="NonCritical(string[])"/> without allocating an array for the names: the compiler picks this overload for
+    /// <c>NonCritical("Audit", "Archive")</c>.
+    /// </summary>
+    public BrokerHealthCheckOptions NonCritical(params ReadOnlySpan<string> endpointNames)
+    {
         foreach (var name in endpointNames)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(name, nameof(endpointNames));

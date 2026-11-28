@@ -17,18 +17,29 @@ public sealed class PayloadProtectionOptions
     /// dead letters, deferred and outbox sends. Envelopes already protected are sent unchanged.
     /// </summary>
     public PayloadProtectionOptions ForEndpoints(params string[] endpointNames)
-        => AddAll(_protected, endpointNames);
+    {
+        ArgumentNullException.ThrowIfNull(endpointNames);
+        return AddAll(_protected, endpointNames);
+    }
+
+    /// <summary><see cref="ForEndpoints(string[])"/> without allocating an array for the names.</summary>
+    public PayloadProtectionOptions ForEndpoints(params ReadOnlySpan<string> endpointNames) => AddAll(_protected, endpointNames);
 
     /// <summary>
     /// Dead-letter plaintext payloads received on these endpoints instead of processing them. Without it a receiver accepts
     /// both, so senders can be switched over one by one. A protected payload is decrypted on every endpoint.
     /// </summary>
     public PayloadProtectionOptions RequireOnReceive(params string[] endpointNames)
-        => AddAll(_required, endpointNames);
-
-    private PayloadProtectionOptions AddAll(HashSet<string> set, string[] endpointNames)
     {
         ArgumentNullException.ThrowIfNull(endpointNames);
+        return AddAll(_required, endpointNames);
+    }
+
+    /// <summary><see cref="RequireOnReceive(string[])"/> without allocating an array for the names.</summary>
+    public PayloadProtectionOptions RequireOnReceive(params ReadOnlySpan<string> endpointNames) => AddAll(_required, endpointNames);
+
+    private PayloadProtectionOptions AddAll(HashSet<string> set, ReadOnlySpan<string> endpointNames)
+    {
         foreach (var name in endpointNames)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(name, nameof(endpointNames));

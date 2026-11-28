@@ -138,3 +138,6 @@ static readonly NymBroker.Core.Endpoint.ProcessResult.Completed.Instance -> NymB
 *REMOVED*~override NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.Equals(object obj) -> bool
 *REMOVED*~override NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.ToString() -> string
 NymBroker.Core.Factory.Configuration.EndPointConfiguration.GetSettings<T>(System.Text.Json.Serialization.Metadata.JsonTypeInfo<T!>! typeInfo) -> T!
+NymBroker.Core.Endpoint.HealthCheck.BrokerHealthCheckOptions.NonCritical(params System.ReadOnlySpan<string!> endpointNames) -> NymBroker.Core.Endpoint.HealthCheck.BrokerHealthCheckOptions!
+NymBroker.Core.Protection.PayloadProtectionOptions.ForEndpoints(params System.ReadOnlySpan<string!> endpointNames) -> NymBroker.Core.Protection.PayloadProtectionOptions!
+NymBroker.Core.Protection.PayloadProtectionOptions.RequireOnReceive(params System.ReadOnlySpan<string!> endpointNames) -> NymBroker.Core.Protection.PayloadProtectionOptions!
