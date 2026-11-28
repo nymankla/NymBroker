@@ -118,7 +118,7 @@ public sealed class MySqlQueueInspectorTests : IAsyncLifetime
 
         var id = page.Messages[0].Id;
         await ExecuteAsync($"UPDATE `{_table}_deferred` SET deliver_at_utc = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND");
-        await ep.StartListeningAsync(async (_, ct) => { await Task.Delay(System.Threading.Timeout.Infinite, ct); return ProcessResult.Completed; }, Ct);
+        await ep.StartListeningAsync(async (_, ct) => { await Task.Delay(System.Threading.Timeout.Infinite, ct); return ProcessResult.Completed.Instance; }, Ct);
         await WaitUntilAsync(async () => (await ep.GetCountsAsync(Ct)).Deferred == 0);
         await ep.StopListeningAsync();
         var promoted = (await ep.GetMessagesAsync(QueueInspectionState.InProgress, ct: Ct)).Messages.Concat(

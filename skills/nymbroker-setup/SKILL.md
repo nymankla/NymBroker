@@ -55,7 +55,7 @@ dotnet add package Microsoft.Extensions.Hosting          # only for a console ap
 | Choice | Package | Builder method (namespace) |
 |---|---|---|
 | SQLite | `NymBroker.Endpoint.Sqlite` | `AddSqliteEndPoint`, config `WithSql()` (`NymBroker.Endpoint.Sqlite`) |
-| PostgreSQL | `NymBroker.Endpoint.Postgres` | `AddPostgresEndPoint`, `WithPostgres()` (`NymBroker.Endpoint.Postgres`) |
+| PostgreSQL | `NymBroker.Endpoint.Postgres` | `AddPostgresEndPoint`, `WithPostgres()` (`NymBroker.Endpoint.Postgres`); endpoints and stores on one connection string share one pool, or pass the app's own: `AddPostgresEndPoint(name, settings, sp => sp.GetRequiredService<NpgsqlDataSource>())` |
 | SQL Server | `NymBroker.Endpoint.SqlServer` | `AddSqlServerEndPoint`, `WithSqlServer()` (`NymBroker.Endpoint.SqlServer`) |
 | MySQL / MariaDB | `NymBroker.Endpoint.MySql` | `AddMySqlEndPoint`, `WithMySql()` (`NymBroker.Endpoint.MySql`) |
 | RabbitMQ | `NymBroker.Endpoint.RabbitMq` | `AddRabbitMqEndPoint`, `WithRabbitMq()` (`NymBroker.Endpoint.RabbitMq`) |

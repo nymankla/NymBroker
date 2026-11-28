@@ -66,12 +66,43 @@ public enum QueueMessageStatus
 /// <param name="MessageId">An identifier for log messages only (for example the row's message GUID).</param>
 public sealed record QueueMessage(long QueueId, int AttemptCount, byte[] Payload, object? MessageId = null);
 
-/// <summary>What to write back for a handled <see cref="QueueMessage"/>.</summary>
-/// <param name="Message">The claimed row.</param>
-/// <param name="Status"><see cref="QueueMessageStatus.Completed"/>, <see cref="QueueMessageStatus.Pending"/> (retry later)
-/// or <see cref="QueueMessageStatus.Failed"/> (terminal).</param>
-/// <param name="Error">The failure text for <c>last_error</c>; null when completed.</param>
-public readonly record struct QueueMessageOutcome(QueueMessage Message, QueueMessageStatus Status, string? Error)
+/// <summary>
+/// What to write back for a handled <see cref="QueueMessage"/>: exactly one of <see cref="Completed"/>,
+/// <see cref="RetryLater"/> or <see cref="Failed"/>. Finalize statements read <see cref="Message"/>, <see cref="Status"/>
+/// and <see cref="Error"/>; <c>default(QueueMessageOutcome)</c> holds no case and is never produced.
+/// </summary>
+public union QueueMessageOutcome(QueueMessageOutcome.Completed, QueueMessageOutcome.RetryLater, QueueMessageOutcome.Failed)
 {
-    public static QueueMessageOutcome Completed(QueueMessage message) => new(message, QueueMessageStatus.Completed, null);
+    /// <summary>Handled: the row becomes <see cref="QueueMessageStatus.Completed"/>.</summary>
+    public sealed record Completed(QueueMessage Message);
+
+    /// <summary>Failed, attempts left: the row goes back to <see cref="QueueMessageStatus.Pending"/> with the error in <c>last_error</c>.</summary>
+    public sealed record RetryLater(QueueMessage Message, string? Error);
+
+    /// <summary>Terminal: the row becomes <see cref="QueueMessageStatus.Failed"/> with the error in <c>last_error</c>.</summary>
+    public sealed record Failed(QueueMessage Message, string? Error);
+
+    /// <summary>The claimed row.</summary>
+    public QueueMessage Message => this switch
+    {
+        Completed completed => completed.Message,
+        RetryLater retry => retry.Message,
+        Failed failed => failed.Message
+    };
+
+    /// <summary>The status to write: never <see cref="QueueMessageStatus.InProgress"/>.</summary>
+    public QueueMessageStatus Status => this switch
+    {
+        Completed => QueueMessageStatus.Completed,
+        RetryLater => QueueMessageStatus.Pending,
+        Failed => QueueMessageStatus.Failed
+    };
+
+    /// <summary>The failure text for <c>last_error</c>; null when completed.</summary>
+    public string? Error => this switch
+    {
+        Completed => null,
+        RetryLater retry => retry.Error,
+        Failed failed => failed.Error
+    };
 }

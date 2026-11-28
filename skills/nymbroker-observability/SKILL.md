@@ -47,6 +47,7 @@ Key instruments (meter `NymBroker`):
 | `nymbroker.messages.consumed` (`consumer`, `kind`, `outcome`) | per-consumer volume and failures |
 | `nymbroker.messages.routed` (`destination`, `via`) | where routed/topic copies go |
 | `nymbroker.messages.duplicates` | duplicates dropped by the idempotent receiver |
+| `nymbroker.wiretap.dropped` (`endpoint`) | copies a background wire tap (`SendInBackground`) dropped because it fell behind — alert on any increase if the audit trail must be complete |
 | `nymbroker.health.status` (gauge 0/1/2), `nymbroker.health.endpoint.failures` | health over time (recorded when a health check runs) |
 | `nymbroker.retries` (meter `NymBroker.Resilience`) | RetryPolicy attempts, including transport, HTTP and broker-held deferred sends |
 

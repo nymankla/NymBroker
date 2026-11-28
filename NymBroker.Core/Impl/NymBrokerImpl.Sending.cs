@@ -81,11 +81,11 @@ internal sealed partial class NymBrokerImpl
 
         // An in-process publish has no transport to redeliver it, so a Retry (e.g. a route's destination
         // failed) surfaces to the caller, as it did before ProcessAsync returned results.
-        if (result.Outcome == ProcessOutcome.Retry)
+        if (result is ProcessResult.Retry retry)
         {
-            if (result.Exception != null)
-                ExceptionDispatchInfo.Capture(result.Exception).Throw();
-            throw new InvalidOperationException(result.Description ?? "Publishing the message failed.");
+            if (retry.Exception != null)
+                ExceptionDispatchInfo.Capture(retry.Exception).Throw();
+            throw new InvalidOperationException(retry.Description ?? "Publishing the message failed.");
         }
     }
 

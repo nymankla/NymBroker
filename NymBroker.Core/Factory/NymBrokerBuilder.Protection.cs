@@ -9,7 +9,7 @@ public sealed partial class NymBrokerBuilder
     private PayloadProtectionOptions? _payloadProtection;
 
     /// <summary>
-    /// Protects the payload of envelopes sent to the endpoints named in <see cref="PayloadProtectionOptions.ForEndpoints"/>
+    /// Protects the payload of envelopes sent to the endpoints named in <see cref="PayloadProtectionOptions.ForEndpoints(string[])"/>
     /// with <paramref name="protector"/>, e.g. an <see cref="AesGcmPayloadProtector"/>, and decrypts protected payloads on
     /// every endpoint. The rest of the envelope stays readable. A message that cannot be decrypted is dead-lettered
     /// (<see cref="Endpoint.DeadLetterReasons.PayloadUnprotectFailed"/>). One protector per broker; the last call wins.

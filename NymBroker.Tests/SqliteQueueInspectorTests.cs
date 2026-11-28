@@ -116,7 +116,7 @@ public sealed class SqliteQueueInspectorTests : IDisposable
 
         var id = page.Messages[0].Id;
         await SqliteTestDb.ExecuteAsync(_db.ConnectionString, $"UPDATE {Table}_deferred SET DeliverAtUtc = 0");
-        await ep.StartListeningAsync(async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); return ProcessResult.Completed; }, Ct);   // promotes, then holds the claim
+        await ep.StartListeningAsync(async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); return ProcessResult.Completed.Instance; }, Ct);   // promotes, then holds the claim
         await WaitUntilAsync(async () => (await ep.GetCountsAsync(Ct)).Deferred == 0);
         await ep.StopListeningAsync();
         var promoted = (await ep.GetMessagesAsync(QueueInspectionState.InProgress, ct: Ct)).Messages.Concat(
@@ -156,7 +156,7 @@ public sealed class SqliteQueueInspectorTests : IDisposable
     {
         await using var ep = CreateEndPoint(maxRetryCount: 1);
         await ep.PostAsync("{}"u8.ToArray(), Ct);
-        await ep.StartListeningAsync((_, _) => Task.FromResult(ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old")), Ct);
+        await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(new ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old")), Ct);
         await WaitUntilAsync(async () => (await ep.GetCountsAsync(Ct)).Failed == 1);
         await ep.StopListeningAsync();
 

@@ -1,1 +1,3 @@
 #nullable enable
+NymBroker.Idempotency.MySql.NymBrokerBuilderMySqlIdempotencyExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
+NymBroker.Idempotency.MySql.NymBrokerBuilderMySqlIdempotencyExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddMySqlIdempotency(NymBroker.Idempotency.MySql.MySqlIdempotencySettings? settings = null) -> NymBroker.Core.Factory.NymBrokerBuilder!

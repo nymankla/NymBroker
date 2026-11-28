@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
@@ -5,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Endpoint.HealthCheck;
 using NymBroker.Core.Endpoint.Queue;
+using NymBroker.Shared;
 
 namespace NymBroker.Endpoint.SqlServer;
 
@@ -21,15 +23,13 @@ namespace NymBroker.Endpoint.SqlServer;
 /// </summary>
 public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredEndPoint, IQueueInspector, IQueueReplayer, IQueueFailedRemover, IAsyncDisposable
 {
-    private static readonly JsonSerializerOptions FinalizeJsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-
     private readonly SqlServerSettings _settings;
     private readonly ILogger<SqlServerEndPoint> _logger;
     private readonly AsyncOnce _schema = new();
     private readonly string _name;
-    private readonly Listener _listener;
+    private readonly QueueTableListener _listener;
     private readonly string _insertSql;
-    private readonly string _insertBatchSql;
+    private readonly ConcurrentDictionary<int, string> _insertBatchSql = new();
     private readonly string _insertDeferredSql;
     private readonly string _finalizeAndClaimSql;
     private readonly string _finalizeSql;
@@ -46,14 +46,14 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
         _settings = settings;
         _logger = logger;
         _insertSql = SqlServerQueueSql.InsertMessage(settings.TableName);
-        _insertBatchSql = SqlServerQueueSql.InsertMessages(settings.TableName);
         _insertDeferredSql = SqlServerQueueSql.InsertDeferred(settings.TableName);
         _finalizeAndClaimSql = SqlServerQueueSql.FinalizeAndClaim(settings.TableName);
         _finalizeSql = SqlServerQueueSql.Finalize(settings.TableName);
         _promoteDueSql = SqlServerQueueSql.PromoteDue(settings.TableName);
         _deleteCompletedSql = SqlServerQueueSql.DeleteCompleted(settings.TableName);
         _deleteFailedSql = SqlServerQueueSql.DeleteFailed(settings.TableName);
-        _listener = new Listener(this);
+        _listener = new QueueTableListener(name, settings, logger,
+            new QueueTableOperations(FinalizeAndClaimAsync, FinalizeAsync, PromoteDueAsync, DeleteFinishedAsync));
     }
 
     /// <summary>Dead-letters by marking the row <c>Failed</c> immediately, with the reason in <c>last_error</c>.</summary>
@@ -79,19 +79,25 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    /// <summary>All messages in one INSERT ... SELECT FROM OPENJSON (one round trip, one commit); atomic, order preserved.</summary>
+    /// <summary>
+    /// The payloads as <c>VARBINARY(MAX)</c> parameters of an <c>INSERT … SELECT FROM (VALUES …)</c>: one statement and one
+    /// commit for up to 1 000 messages, more in chunks inside one transaction. Atomic, order preserved.
+    /// </summary>
     public async Task PostBatchAsync(IReadOnlyList<byte[]> messages, CancellationToken ct = default)
     {
         if (messages.Count == 0) return;
 
-        // System.Text.Json writes byte[] as base64, which OPENJSON decodes back into VARBINARY.
-        var items = JsonSerializer.Serialize(messages.Select(static (payload, index) => new BatchItem(index, payload)), FinalizeJsonOptions);
-
         await using var conn = await OpenConnectionAsync(ct);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = _insertBatchSql;
-        cmd.Parameters.Add("@items", SqlDbType.NVarChar, -1).Value = items;
-        await cmd.ExecuteNonQueryAsync(ct);
+        if (messages.Count <= SqlServerQueueSql.MaxRowsPerInsert)
+        {
+            await InsertChunkAsync(conn, null, new BatchChunk(messages, 0, messages.Count), ct);
+            return;
+        }
+
+        await using var transaction = (SqlTransaction)await conn.BeginTransactionAsync(ct);
+        for (var start = 0; start < messages.Count; start += SqlServerQueueSql.MaxRowsPerInsert)
+            await InsertChunkAsync(conn, transaction, new BatchChunk(messages, start, Math.Min(SqlServerQueueSql.MaxRowsPerInsert, messages.Count - start)), ct);
+        await transaction.CommitAsync(ct);
     }
 
     /// <summary>Stored in <c>&lt;table&gt;_deferred</c>; a listener moves the message to the queue when it is due.</summary>
@@ -106,17 +112,11 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    /// <summary>Blocking form for callers of the synchronous API; the broker calls <see cref="HealthCheckAsync"/>.</summary>
+    [Obsolete("Call HealthCheckAsync. HealthCheck blocks the calling thread until the check finishes.")]
     public IHealthCheckResult HealthCheck() => HealthCheckAsync().GetAwaiter().GetResult();
 
     public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken cancellationToken = default)
-        => HealthCheckResult.FromProbeAsync("SQL Server", _name, _logger, async ct =>
-        {
-            await using var conn = await OpenConnectionAsync(ct);
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT 1";
-            _ = await cmd.ExecuteScalarAsync(ct);
-        }, cancellationToken: cancellationToken);
+        => QueueHealth.SelectOneAsync("SQL Server", _name, _logger, async ct => await OpenConnectionAsync(ct), cancellationToken);
 
     public async ValueTask DisposeAsync() => await StopListeningAsync();
 
@@ -185,8 +185,8 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
         var items = outcomes.Count == 0
             ? (object)DBNull.Value
             : JsonSerializer.Serialize(
-                outcomes.Select(static o => new FinalizeItem(o.Message.QueueId, o.Message.AttemptCount, (int)o.Status, o.Error)),
-                FinalizeJsonOptions);
+                [.. outcomes.Select(static o => new FinalizeItem(o.Message.QueueId, o.Message.AttemptCount, (int)o.Status, o.Error))],
+                SqlServerFinalizeJsonContext.Default.FinalizeItemArray);
         cmd.Parameters.Add("@items", SqlDbType.NVarChar, -1).Value = items;
     }
 
@@ -216,22 +216,21 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    private sealed record BatchItem(int I, byte[] P);
+    /// <summary>Messages <see cref="Start"/> to <see cref="Start"/> + <see cref="Count"/> of a batch.</summary>
+    private readonly record struct BatchChunk(IReadOnlyList<byte[]> Messages, int Start, int Count);
 
-    private sealed record FinalizeItem(long Id, int Attempt, int Status, string? Error);
-
-    /// <summary>The shared queue loop over this endpoint's finalize-and-claim statements.</summary>
-    private sealed class Listener(SqlServerEndPoint owner) : LeasedQueueListener(owner._name, owner._settings, owner._logger)
+    /// <summary>One INSERT for a chunk: padded to a slot size with NULL parameters that <c>@count</c> leaves out.</summary>
+    private async Task InsertChunkAsync(SqlConnection conn, SqlTransaction? transaction, BatchChunk chunk, CancellationToken ct)
     {
-        protected override Task<IReadOnlyList<QueueMessage>> FinalizeAndClaimAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
-            => owner.FinalizeAndClaimAsync(outcomes, ct);
-
-        protected override Task FinalizeAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
-            => owner.FinalizeAsync(outcomes, ct);
-
-        protected override Task<int> PromoteDueAsync(CancellationToken ct) => owner.PromoteDueAsync(ct);
-
-        protected override Task<int> DeleteFinishedAsync(QueueMessageStatus status, int olderThanSeconds, CancellationToken ct)
-            => owner.DeleteFinishedAsync(status, olderThanSeconds, ct);
+        var slots = SqlServerQueueSql.InsertSlots(chunk.Count);
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = _insertBatchSql.GetOrAdd(slots, static (n, table) => SqlServerQueueSql.InsertMessages(table, n), _settings.TableName);
+        for (var i = 0; i < slots; i++)
+            cmd.Parameters.Add($"@p{i}", SqlDbType.VarBinary, -1).Value = i < chunk.Count ? chunk.Messages[chunk.Start + i] : DBNull.Value;
+        cmd.Parameters.Add("@count", SqlDbType.Int).Value = chunk.Count;
+        await cmd.ExecuteNonQueryAsync(ct);
     }
+
+    internal sealed record FinalizeItem(long Id, int Attempt, int Status, string? Error);
 }

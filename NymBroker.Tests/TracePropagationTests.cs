@@ -72,7 +72,7 @@ public sealed class TracePropagationTests : IAsyncDisposable
         public EndpointMode Mode => EndpointMode.WriteOnly;
         public ConcurrentQueue<byte[]> Posts { get; } = new();
         public Task PostAsync(byte[] message, CancellationToken ct = default) { Posts.Enqueue(message); return Task.CompletedTask; }
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     public async ValueTask DisposeAsync()
@@ -275,7 +275,7 @@ public sealed class TracePropagationTests : IAsyncDisposable
 
         var result = await Broker().ProcessAsync(Envelope(traceParent), "In", Ct);
 
-        Assert.Equal(ProcessOutcome.Completed, result.Outcome);
+        Assert.IsType<ProcessResult.Completed>(result.Value);
         var process = Assert.Single(collector.Named("nymbroker.process"));
         Assert.Null(process.ParentId);
         Assert.False(process.HasRemoteParent);

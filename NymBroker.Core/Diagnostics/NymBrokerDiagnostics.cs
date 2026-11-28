@@ -39,6 +39,11 @@ public static class NymBrokerDiagnostics
         Meter.CreateCounter<long>("nymbroker.messages.removed", "{message}",
             "Failed queue messages removed by an operator.");
 
+    /// <summary>Copies a background wire tap dropped because its queue was full; tag <c>endpoint</c>.</summary>
+    internal static readonly Counter<long> WireTapDropped =
+        Meter.CreateCounter<long>("nymbroker.wiretap.dropped", "{message}",
+            "Copies a background wire tap dropped because it could not keep up.");
+
     internal static readonly Histogram<double> ProcessingDuration =
         Meter.CreateHistogram<double>("nymbroker.message.processing.duration", "ms");
 

@@ -87,7 +87,7 @@ public sealed class ProcessResultTests
             return Task.CompletedTask;
         }
 
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
         public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct) => Task.CompletedTask;
         public Task StopListeningAsync() => Task.CompletedTask;
     }
@@ -147,7 +147,7 @@ public sealed class ProcessResultTests
 
         var result = await h.Broker.ProcessAsync(Envelope(h.Serializer, new ResultOrder { Id = 1 }), source, TestContext.Current.CancellationToken);
 
-        Assert.Equal(ProcessResult.Completed, result);
+        Assert.Equal(ProcessResult.Completed.Instance, result);
         Assert.Empty(await h.DrainDeadLettersAsync());
     }
 
@@ -160,8 +160,8 @@ public sealed class ProcessResultTests
 
         var result = await h.Broker.ProcessAsync("not json at all", Native, TestContext.Current.CancellationToken);
 
-        Assert.Equal(ProcessOutcome.DeadLetter, result.Outcome);
-        Assert.Equal(DeadLetterReasons.DeserializationFailed, result.Reason);
+        var dead = Assert.IsType<ProcessResult.DeadLetter>(result.Value);
+        Assert.Equal(DeadLetterReasons.DeserializationFailed, dead.Reason);
         Assert.NotNull(result.Exception);
         Assert.Empty(await h.DrainDeadLettersAsync());
     }
@@ -173,7 +173,7 @@ public sealed class ProcessResultTests
 
         var result = await h.Broker.ProcessAsync("not json at all", Plain, TestContext.Current.CancellationToken);
 
-        Assert.Equal(ProcessResult.Completed, result);
+        Assert.Equal(ProcessResult.Completed.Instance, result);
         var item = Assert.Single(await h.DrainDeadLettersAsync());
         var ctx = (RawMessageContext)new MessageSerializerJson().Deserialize(item);
         Assert.Equal(DeadLetterReasons.DeserializationFailed, ctx.DeadLetter!.Reason);
@@ -191,8 +191,8 @@ public sealed class ProcessResultTests
 
         var result = await h.Broker.ProcessAsync(raw, Native, TestContext.Current.CancellationToken);
 
-        Assert.Equal(ProcessOutcome.DeadLetter, result.Outcome);
-        Assert.Equal(DeadLetterReasons.Expired, result.Reason);
+        var dead = Assert.IsType<ProcessResult.DeadLetter>(result.Value);
+        Assert.Equal(DeadLetterReasons.Expired, dead.Reason);
         Assert.Empty(await h.DrainDeadLettersAsync());
     }
 
@@ -204,16 +204,16 @@ public sealed class ProcessResultTests
 
         var result = await h.Broker.ProcessAsync(raw, Plain, TestContext.Current.CancellationToken);
 
-        Assert.Equal(ProcessResult.Completed, result);
+        Assert.Equal(ProcessResult.Completed.Instance, result);
         Assert.Single(await h.DrainDeadLettersAsync());
     }
 
     // --- Split message with an unknown compression codec ---
 
     [Theory]
-    [InlineData(Native, ProcessOutcome.DeadLetter, 0)]
-    [InlineData(Plain, ProcessOutcome.Completed, 1)]
-    public async Task UnknownCompression_IsDeadLettered(string source, ProcessOutcome expected, int expectedOnDeadLetterEndpoint)
+    [InlineData(Native, typeof(ProcessResult.DeadLetter), 0)]
+    [InlineData(Plain, typeof(ProcessResult.Completed), 1)]
+    public async Task UnknownCompression_IsDeadLettered(string source, Type expected, int expectedOnDeadLetterEndpoint)
     {
         var h = Build(b => b.AddConsumer<OkConsumer>());
         var part = Envelope(h.Serializer, new SplitMessage
@@ -227,9 +227,9 @@ public sealed class ProcessResultTests
 
         var result = await h.Broker.ProcessAsync(part, source, TestContext.Current.CancellationToken);
 
-        Assert.Equal(expected, result.Outcome);
-        if (expected == ProcessOutcome.DeadLetter)
-            Assert.Equal(DeadLetterReasons.UnknownCompression, result.Reason);
+        Assert.IsType(expected, result.Value);
+        if (expected == typeof(ProcessResult.DeadLetter))
+            Assert.Equal(DeadLetterReasons.UnknownCompression, Assert.IsType<ProcessResult.DeadLetter>(result.Value).Reason);
         Assert.Equal(expectedOnDeadLetterEndpoint, (await h.DrainDeadLettersAsync()).Count);
     }
 
@@ -242,9 +242,9 @@ public sealed class ProcessResultTests
 
         var result = await h.Broker.ProcessAsync(Envelope(h.Serializer, new ResultOrder { Id = 3 }), Native, TestContext.Current.CancellationToken);
 
-        Assert.Equal(ProcessOutcome.Retry, result.Outcome);
-        Assert.IsType<InvalidOperationException>(result.Exception);
-        Assert.Equal("consumer failed", result.Description);
+        var retry = Assert.IsType<ProcessResult.Retry>(result.Value);
+        Assert.IsType<InvalidOperationException>(retry.Exception);
+        Assert.Equal("consumer failed", retry.Description);
         Assert.Empty(await h.DrainDeadLettersAsync());
     }
 
@@ -255,7 +255,7 @@ public sealed class ProcessResultTests
 
         var result = await h.Broker.ProcessAsync(Envelope(h.Serializer, new ResultOrder { Id = 3 }), Plain, TestContext.Current.CancellationToken);
 
-        Assert.Equal(ProcessResult.Completed, result);
+        Assert.Equal(ProcessResult.Completed.Instance, result);
         Assert.Single(await h.DrainDeadLettersAsync());
     }
 
@@ -268,9 +268,9 @@ public sealed class ProcessResultTests
 
         var result = await h.Broker.ProcessAsync(Envelope(h.Serializer, new ResultOrder { Id = 3 }), Native, TestContext.Current.CancellationToken);
 
-        Assert.Equal(ProcessOutcome.DeadLetter, result.Outcome);
-        Assert.Equal(DeadLetterReasons.ConsumerFailed, result.Reason);
-        Assert.Equal("consumer failed", result.Description);
+        var dead = Assert.IsType<ProcessResult.DeadLetter>(result.Value);
+        Assert.Equal(DeadLetterReasons.ConsumerFailed, dead.Reason);
+        Assert.Equal("consumer failed", dead.Description);
         Assert.IsType<InvalidOperationException>(result.Exception);
         Assert.Empty(await h.DrainDeadLettersAsync());
     }
@@ -282,7 +282,7 @@ public sealed class ProcessResultTests
 
         var result = await h.Broker.ProcessAsync(Envelope(h.Serializer, new ResultOrder { Id = 3 }), Plain, TestContext.Current.CancellationToken);
 
-        Assert.Equal(ProcessResult.Completed, result);
+        Assert.Equal(ProcessResult.Completed.Instance, result);
         var item = Assert.Single(await h.DrainDeadLettersAsync());
         var ctx = (RawMessageContext)new MessageSerializerJson().Deserialize(item);
         Assert.Equal(DeadLetterReasons.ConsumerFailed, ctx.DeadLetter!.Reason);
@@ -295,7 +295,7 @@ public sealed class ProcessResultTests
 
         var result = await h.Broker.ProcessAsync(Envelope(h.Serializer, new ResultOrder { Id = 3 }), Native, TestContext.Current.CancellationToken);
 
-        Assert.Equal(ProcessOutcome.Retry, result.Outcome);
+        Assert.IsType<ProcessResult.Retry>(result.Value);
     }
 
     [Fact]
@@ -310,30 +310,30 @@ public sealed class ProcessResultTests
     // --- A consumer's own cancellation (e.g. an HTTP timeout) is a failure, not a shutdown ---
 
     [Theory]
-    [InlineData(Native, ProcessOutcome.Retry, 0)]
-    [InlineData(Plain, ProcessOutcome.Completed, 1)]
-    public async Task ConsumerTimeout_IsAFailure_NotAShutdown(string source, ProcessOutcome expected, int expectedOnDeadLetterEndpoint)
+    [InlineData(Native, typeof(ProcessResult.Retry), 0)]
+    [InlineData(Plain, typeof(ProcessResult.Completed), 1)]
+    public async Task ConsumerTimeout_IsAFailure_NotAShutdown(string source, Type expected, int expectedOnDeadLetterEndpoint)
     {
         var h = Build(b => b.AddConsumer<TimingOutConsumer>());
 
         var result = await h.Broker.ProcessAsync(Envelope(h.Serializer, new ResultOrder { Id = 5 }), source, TestContext.Current.CancellationToken);
 
-        Assert.Equal(expected, result.Outcome);
-        if (expected == ProcessOutcome.Retry)
+        Assert.IsType(expected, result.Value);
+        if (expected == typeof(ProcessResult.Retry))
             Assert.IsType<TaskCanceledException>(result.Exception);
         Assert.Equal(expectedOnDeadLetterEndpoint, (await h.DrainDeadLettersAsync()).Count);
     }
 
     [Theory]
-    [InlineData(Native, ProcessOutcome.Retry, 0)]
-    [InlineData(Plain, ProcessOutcome.Completed, 1)]
-    public async Task SubscriberTimeout_IsAFailure_NotAShutdown(string source, ProcessOutcome expected, int expectedOnDeadLetterEndpoint)
+    [InlineData(Native, typeof(ProcessResult.Retry), 0)]
+    [InlineData(Plain, typeof(ProcessResult.Completed), 1)]
+    public async Task SubscriberTimeout_IsAFailure_NotAShutdown(string source, Type expected, int expectedOnDeadLetterEndpoint)
     {
         var h = Build(b => b.AddTopic<ResultOrder>("orders").SubscribeWith<TimingOutSubscriber>().Build());
 
         var result = await h.Broker.ProcessAsync(Envelope(h.Serializer, new ResultOrder { Id = 6 }), source, TestContext.Current.CancellationToken);
 
-        Assert.Equal(expected, result.Outcome);
+        Assert.IsType(expected, result.Value);
         Assert.Equal(expectedOnDeadLetterEndpoint, (await h.DrainDeadLettersAsync()).Count);
     }
 
@@ -352,15 +352,15 @@ public sealed class ProcessResultTests
     // --- Topic fan-out throws ---
 
     [Theory]
-    [InlineData(Native, ProcessOutcome.Retry, 0)]
-    [InlineData(Plain, ProcessOutcome.Completed, 1)]
-    public async Task TopicFailure_IsRetriedNatively_OrDeadLettered(string source, ProcessOutcome expected, int expectedOnDeadLetterEndpoint)
+    [InlineData(Native, typeof(ProcessResult.Retry), 0)]
+    [InlineData(Plain, typeof(ProcessResult.Completed), 1)]
+    public async Task TopicFailure_IsRetriedNatively_OrDeadLettered(string source, Type expected, int expectedOnDeadLetterEndpoint)
     {
         var h = Build(b => b.AddTopic<ResultOrder>("orders").SubscribeWith<ThrowingSubscriber>().Build());
 
         var result = await h.Broker.ProcessAsync(Envelope(h.Serializer, new ResultOrder { Id = 4 }), source, TestContext.Current.CancellationToken);
 
-        Assert.Equal(expected, result.Outcome);
+        Assert.IsType(expected, result.Value);
         Assert.Equal(expectedOnDeadLetterEndpoint, (await h.DrainDeadLettersAsync()).Count);
     }
 
@@ -380,7 +380,7 @@ public sealed class ProcessResultTests
 
         var result = await h.Broker.ProcessAsync(Envelope(h.Serializer, new ResultOrder { Id = 5 }), source, TestContext.Current.CancellationToken);
 
-        Assert.Equal(ProcessOutcome.Retry, result.Outcome);
+        Assert.IsType<ProcessResult.Retry>(result.Value);
         Assert.IsType<IOException>(result.Exception);
         Assert.Empty(await h.DrainDeadLettersAsync());
     }
@@ -401,8 +401,8 @@ public sealed class ProcessResultTests
         foreach (var part in parts)
             results.Add(await h.Broker.ProcessAsync(part, Native, TestContext.Current.CancellationToken));
 
-        Assert.All(results.Take(parts.Count - 1), r => Assert.Equal(ProcessResult.Completed, r));
-        Assert.Equal(ProcessOutcome.Retry, results[^1].Outcome);
+        Assert.All(results.Take(parts.Count - 1), r => Assert.Equal(ProcessResult.Completed.Instance, r));
+        Assert.IsType<ProcessResult.Retry>(results[^1].Value);
     }
 
     // --- PublishAsync has no transport: non-native behaviour, a Retry surfaces as an exception ---
@@ -441,9 +441,10 @@ public sealed class ProcessResultTests
     [Fact]
     public void FailureText_CombinesReasonAndDescription()
     {
-        Assert.Equal("Expired: too old", ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old").FailureText);
-        Assert.Equal("boom", ProcessResult.Retry(new InvalidOperationException("boom")).FailureText);
-        Assert.Null(ProcessResult.Completed.FailureText);
+        Assert.Equal("Expired: too old", ((ProcessResult)new ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old")).FailureText);
+        Assert.Equal("Expired", ((ProcessResult)new ProcessResult.DeadLetter(DeadLetterReasons.Expired)).FailureText);
+        Assert.Equal("boom", ((ProcessResult)new ProcessResult.Retry(new InvalidOperationException("boom"))).FailureText);
+        Assert.Null(((ProcessResult)ProcessResult.Completed.Instance).FailureText);
     }
 
     [Fact]
@@ -457,7 +458,7 @@ public sealed class ProcessResultTests
         await ep.StartListeningAsync((_, _) =>
         {
             if (Interlocked.Increment(ref calls) == 2) handled.TrySetResult();
-            return Task.FromResult(calls == 1 ? ProcessResult.Retry(new InvalidOperationException("nope")) : ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(calls == 1 ? new ProcessResult.Retry(new InvalidOperationException("nope")) : ProcessResult.Completed.Instance);
         }, cts.Token);
 
         await ep.EnqueueAsync("{}", TestContext.Current.CancellationToken);
@@ -481,7 +482,7 @@ public sealed class ProcessResultTests
         {
             if (Interlocked.Increment(ref calls) == 1) throw new TaskCanceledException("timed out");
             handled.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, cts.Token);
 
         await ep.EnqueueAsync("{}", TestContext.Current.CancellationToken);

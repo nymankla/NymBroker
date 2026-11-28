@@ -27,13 +27,13 @@ public sealed class DeliveryGuaranteeTests
         public Task PostAsync(byte[] message, CancellationToken ct = default) { Posted.Enqueue(message); return Task.CompletedTask; }
         public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct) => Task.CompletedTask;
         public Task StopListeningAsync() => Task.CompletedTask;
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     private sealed class ThrowingEndPoint : IEndPoint
     {
         public Task PostAsync(byte[] message, CancellationToken ct = default) => throw new IOException("DLQ down");
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     private sealed class FlakyConsumer : IMessageConsumer, IConsume<Big>
@@ -66,9 +66,9 @@ public sealed class DeliveryGuaranteeTests
         var parts = endpoint.Posted.ToArray();
         Assert.True(parts.Length > 1);
 
-        ProcessResult last = ProcessResult.Completed;
+        ProcessResult last = ProcessResult.Completed.Instance;
         foreach (var part in parts) last = await broker.ProcessAsync(part, "Q", Ct);
-        Assert.Equal(ProcessOutcome.Retry, last.Outcome);   // the transport redelivers only this part
+        Assert.IsType<ProcessResult.Retry>(last.Value);   // the transport redelivers only this part
 
         await broker.ProcessAsync(parts[^1], "Q", Ct);
         Assert.Equal(2, FlakyConsumer.Calls);               // the consumer gets its second attempt
@@ -88,7 +88,7 @@ public sealed class DeliveryGuaranteeTests
 
         var result = await broker.ProcessAsync(bytes, "Mem", Ct);
 
-        Assert.NotEqual(ProcessOutcome.Completed, result.Outcome);
+        Assert.IsNotType<ProcessResult.Completed>(result.Value);
     }
 
     private static Stream CopyOf(Stream s) { var m = new MemoryStream(); s.CopyTo(m); return m; }
@@ -105,7 +105,7 @@ public sealed class DeliveryGuaranteeTests
             running.TrySetResult();
             await Task.Delay(300, CancellationToken.None);
             Volatile.Write(ref finished, 1);
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, Ct);
         await running.Task.WaitAsync(Ct);
 
@@ -127,7 +127,7 @@ public sealed class DeliveryGuaranteeTests
             running.TrySetResult();
             await Task.Delay(300, CancellationToken.None);
             Volatile.Write(ref finished, 1);
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, Ct);
         await running.Task.WaitAsync(Ct);
 
@@ -142,11 +142,11 @@ public sealed class DeliveryGuaranteeTests
     public async Task Memory_CanListenAgainAfterStop()
     {
         var endpoint = new MemoryQueueEndPoint("Mem");
-        await endpoint.StartListeningAsync((_, _) => Task.FromResult(ProcessResult.Completed), Ct);
+        await endpoint.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), Ct);
         await endpoint.StopListeningAsync();
 
         var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await endpoint.StartListeningAsync((_, _) => { received.TrySetResult(); return Task.FromResult(ProcessResult.Completed); }, Ct);
+        await endpoint.StartListeningAsync((_, _) => { received.TrySetResult(); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); }, Ct);
         await endpoint.PostAsync("{}"u8.ToArray(), Ct);
 
         await received.Task.WaitAsync(TimeSpan.FromSeconds(2), Ct);

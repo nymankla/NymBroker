@@ -1,1 +1,4 @@
 #nullable enable
+NymBroker.Endpoint.Http.NymBrokerBuilderHttpExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
+NymBroker.Endpoint.Http.NymBrokerBuilderHttpExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddHttpEndPoint(string! name, NymBroker.Endpoint.Http.HttpSettings! settings, System.Action<Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!>? configureClient = null) -> NymBroker.Core.Factory.NymBrokerBuilder!
+NymBroker.Endpoint.Http.NymBrokerBuilderHttpExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).WithHttp() -> NymBroker.Core.Factory.NymBrokerBuilder!

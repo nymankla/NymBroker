@@ -65,7 +65,11 @@ internal static class QueueReplaySelection
     /// <summary>The selection as JSON for providers that join it through a JSON table function: <c>[{"id": "…", "at": "…"}]</c>.</summary>
     internal static string ToJson(List<Item> items, Func<Item, string> id, Func<Item, string> failedAt)
     {
-        var rows = items.Select(i => new Dictionary<string, string> { ["id"] = id(i), ["at"] = failedAt(i) });
-        return System.Text.Json.JsonSerializer.Serialize(rows);
+        var rows = items.Select(i => new Dictionary<string, string> { ["id"] = id(i), ["at"] = failedAt(i) }).ToList();
+        return System.Text.Json.JsonSerializer.Serialize(rows, QueueReplayJsonContext.Default.ListDictionaryStringString);
     }
 }
+
+/// <summary>Generated metadata for <see cref="QueueReplaySelection.ToJson"/>, so it works in trimmed and Native AOT apps (#147).</summary>
+[System.Text.Json.Serialization.JsonSerializable(typeof(List<Dictionary<string, string>>))]
+internal sealed partial class QueueReplayJsonContext : System.Text.Json.Serialization.JsonSerializerContext;

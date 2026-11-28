@@ -6,7 +6,7 @@ Three ways to plug your own logic into the broker: **filters** see every message
 
 ## Filters
 
-A filter runs for every received message after deserialization and the expiry check, and before routes, topics and consumers. Return the context to continue, a modified context to change it, or `null` to drop the message (it is then completed — not retried, not dead-lettered).
+A filter runs for every received message after deserialization and the expiry check, and before routes, topics and consumers. Return the context to continue (change its properties in place to modify it), or `null` to drop the message (it is then completed — not retried, not dead-lettered). Returning a context of another type, such as a new `MessageContext<T>`, is treated like a filter that throws: it is logged at `Error` and the message is retried. A replacement `RawMessageContext` is accepted.
 
 ```csharp
 public sealed class BlockTestTraffic : IMessageFilter

@@ -1,6 +1,6 @@
 ---
 name: code-health
-description: Measure NymBroker code health — method length, cyclomatic and cognitive complexity, nesting, parameter counts, type/file size, cross-file duplication — and report ranked refactoring opportunities. Use when the user asks about code health, code quality, complexity, function size, hotspots, technical debt or refactor candidates, or when CodeHealthTests fails. Read-only: it changes no code unless the user then asks for a refactor.
+description: "Measure NymBroker code health — method length, cyclomatic and cognitive complexity, nesting, parameter counts, type/file size, cross-file duplication — and report ranked refactoring opportunities. Use when the user asks about code health, code quality, complexity, function size, hotspots, technical debt or refactor candidates, or when CodeHealthTests fails. Read-only: it changes no code unless the user then asks for a refactor."
 ---
 
 # Code health

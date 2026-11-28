@@ -35,15 +35,38 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
     private readonly string _deleteFailedSql;
 
     private readonly Lazy<NpgsqlDataSource> _dataSource;
+    // False when the data source was passed in (the builder's shared one, or the application's): its owner disposes it.
+    private readonly bool _ownsDataSource;
 
     public EndpointMode Mode { get; }
 
+    // RS0027: the overload that takes a data source has no optional parameter, so calls are never ambiguous.
+#pragma warning disable RS0027
+    /// <summary>Creates the endpoint with a data source (connection pool) of its own, created on first use from the connection string.</summary>
     public PostgresEndPoint(string name, PostgresSettings settings, ILogger<PostgresEndPoint> logger, EndpointMode mode = EndpointMode.ReadWrite)
+        : this(name, settings, logger, mode, new Lazy<NpgsqlDataSource>(() => PostgresDataSources.Create(settings.ConnectionString)), ownsDataSource: true)
+    {
+    }
+#pragma warning restore RS0027
+
+    /// <summary>
+    /// Creates the endpoint on <paramref name="dataSource"/>, so it shares that connection pool (#138); the endpoint does not
+    /// dispose it. <c>AddPostgresEndPoint</c> passes one data source per connection string, shared with the PostgreSQL stores.
+    /// <see cref="PostgresSettings.ConnectionString"/> is not used.
+    /// </summary>
+    public PostgresEndPoint(string name, PostgresSettings settings, ILogger<PostgresEndPoint> logger, EndpointMode mode, NpgsqlDataSource dataSource)
+        : this(name, settings, logger, mode, new Lazy<NpgsqlDataSource>(dataSource ?? throw new ArgumentNullException(nameof(dataSource))), ownsDataSource: false)
+    {
+    }
+
+    private PostgresEndPoint(string name, PostgresSettings settings, ILogger<PostgresEndPoint> logger, EndpointMode mode,
+        Lazy<NpgsqlDataSource> dataSource, bool ownsDataSource)
     {
         _name = name;
         Mode = mode;
         _settings = settings;
-        _dataSource = new Lazy<NpgsqlDataSource>(CreateDataSource);
+        _dataSource = dataSource;
+        _ownsDataSource = ownsDataSource;
         _logger = logger;
         _insertSql = PostgresQueueSql.InsertMessage(settings.TableName, settings.UseNotifications);
         _insertBatchSql = PostgresQueueSql.InsertMessages(settings.TableName, settings.UseNotifications);
@@ -109,22 +132,16 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    /// <summary>Blocking form for callers of the synchronous API; the broker calls <see cref="HealthCheckAsync"/>.</summary>
+    [Obsolete("Call HealthCheckAsync. HealthCheck blocks the calling thread until the check finishes.")]
     public IHealthCheckResult HealthCheck() => HealthCheckAsync().GetAwaiter().GetResult();
 
     public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken cancellationToken = default)
-        => HealthCheckResult.FromProbeAsync("PostgreSQL", _name, _logger, async ct =>
-        {
-            await using var conn = await OpenConnectionAsync(ct);
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT 1";
-            _ = await cmd.ExecuteScalarAsync(ct);
-        }, cancellationToken: cancellationToken);
+        => QueueHealth.SelectOneAsync("PostgreSQL", _name, _logger, async ct => await OpenConnectionAsync(ct), cancellationToken);
 
     public async ValueTask DisposeAsync()
     {
         await StopListeningAsync();
-        if (_dataSource.IsValueCreated)
+        if (_ownsDataSource && _dataSource.IsValueCreated)
             await _dataSource.Value.DisposeAsync();
     }
 
@@ -256,15 +273,8 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
         }
     }
 
-    private NpgsqlDataSource CreateDataSource()
-    {
-        var csb = new NpgsqlConnectionStringBuilder(_settings.ConnectionString)
-        {
-            MaxAutoPrepare = 32,
-            AutoPrepareMinUsages = 2
-        };
-        return new NpgsqlDataSourceBuilder(csb.ConnectionString).Build();
-    }
+    /// <summary>The data source this endpoint opens its connections from (tests check it is the shared one).</summary>
+    internal NpgsqlDataSource DataSource => _dataSource.Value;
 
     private async Task CreateSchemaAsync(NpgsqlConnection conn, CancellationToken ct)
     {
@@ -280,21 +290,11 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
         await transaction.CommitAsync(ct);
     }
 
-    /// <summary>The shared queue loop, plus waiting for a NOTIFY instead of the full poll interval when idle.</summary>
-    private sealed class Listener(PostgresEndPoint owner) : LeasedQueueListener(owner._name, owner._settings, owner._logger)
+    /// <summary>The shared queue loop over this table, plus waiting for a NOTIFY instead of the full poll interval when idle.</summary>
+    private sealed class Listener(PostgresEndPoint owner) : QueueTableListener(owner._name, owner._settings, owner._logger,
+        new QueueTableOperations(owner.FinalizeAndClaimAsync, owner.FinalizeAsync, owner.PromoteDueAsync, owner.DeleteFinishedAsync))
     {
         private NpgsqlConnection? _notificationConnection;
-
-        protected override Task<IReadOnlyList<QueueMessage>> FinalizeAndClaimAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
-            => owner.FinalizeAndClaimAsync(outcomes, ct);
-
-        protected override Task FinalizeAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
-            => owner.FinalizeAsync(outcomes, ct);
-
-        protected override Task<int> PromoteDueAsync(CancellationToken ct) => owner.PromoteDueAsync(ct);
-
-        protected override Task<int> DeleteFinishedAsync(QueueMessageStatus status, int olderThanSeconds, CancellationToken ct)
-            => owner.DeleteFinishedAsync(status, olderThanSeconds, ct);
 
         /// <summary>
         /// Waits for a NOTIFY (or <see cref="PostgresSettings.PollInterval"/>, whichever comes first). If the LISTEN

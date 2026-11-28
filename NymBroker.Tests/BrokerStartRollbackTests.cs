@@ -39,7 +39,7 @@ public sealed class BrokerStartRollbackTests
         public Task<ProcessResult>? EarlyDelivery { get; private set; }
 
         public Task PostAsync(byte[] message, CancellationToken ct = default) => Task.CompletedTask;
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
 
         public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
         {
@@ -79,7 +79,7 @@ public sealed class BrokerStartRollbackTests
 
         // The message it delivered during the start is handed back, not left waiting for a start that never comes.
         var result = await started.EarlyDelivery!.WaitAsync(Timeout, Ct);
-        Assert.Equal(ProcessOutcome.Retry, result.Outcome);
+        Assert.IsType<ProcessResult.Retry>(result.Value);
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public sealed class BrokerStartRollbackTests
             Assert.All(endpoints, e => Assert.True(e.Listening));
             // Delivered during the second start: held until it finished, then processed.
             foreach (var endpoint in endpoints)
-                Assert.Equal(ProcessOutcome.Completed, (await endpoint.EarlyDelivery!.WaitAsync(Timeout, Ct)).Outcome);
+                Assert.IsType<ProcessResult.Completed>((await endpoint.EarlyDelivery!.WaitAsync(Timeout, Ct)).Value);
         }
         finally
         {
@@ -188,7 +188,7 @@ public sealed class BrokerStartRollbackTests
         var folder = Path.Combine(Path.GetTempPath(), $"nymbroker-start-{Guid.NewGuid():N}");
         var endpoint = new FileEndPoint("F", new FileSettings { ReadPath = folder, PostPath = folder, IsAbsolutePath = true, PollInterval = TimeSpan.Zero },
             NullLogger<FileEndPoint>.Instance);
-        Task<ProcessResult> Handle(byte[] raw, CancellationToken ct) => Task.FromResult(ProcessResult.Completed);
+        Task<ProcessResult> Handle(byte[] raw, CancellationToken ct) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         try
         {
             Directory.Delete(folder);

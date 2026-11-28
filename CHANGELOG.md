@@ -4,6 +4,44 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- `params ReadOnlySpan<string>` overloads of `BrokerHealthCheckOptions.NonCritical`, `PayloadProtectionOptions.ForEndpoints` and `RequireOnReceive` (#151): a call with a list of names no longer allocates an array. The `params string[]` overloads remain. The builder extension classes are declared as C# 14 extension blocks; calls and the compiled methods are unchanged.
+- `EndPointConfiguration.GetSettings<T>(JsonTypeInfo<T>)` (#147): reads an endpoint's settings with generated metadata. Every `With…()` extension uses it with a generated context, so endpoints loaded from a configuration file work in trimmed and Native AOT applications. The overload without metadata is now marked `[RequiresUnreferencedCode]` / `[RequiresDynamicCode]`.
+- Shared connections (#138). The endpoints and stores the builder registers no longer open a pool or connection each:
+  - **PostgreSQL:** one `NpgsqlDataSource` per connection string for all endpoints, idempotency, outbox and schedule stores. An app with three queues and the three stores went from six pools of up to 100 connections to one. New overloads take the application's own data source: `AddPostgresEndPoint(name, settings, sp => …)`, `AddPostgresIdempotency(settings, sp => …)`, `AddPostgresOutbox(settings, sp => …, configure)`, `AddPostgresScheduleStore(settings, sp => …)`, and constructors that take an `NpgsqlDataSource` (not disposed by NymBroker).
+  - **RabbitMQ:** one publishing and one consuming connection per broker (`NymBroker publish` / `NymBroker consume`) instead of one connection per endpoint.
+  - **Azure Service Bus:** one `ServiceBusClient` per namespace instead of one per endpoint.
+  - An endpoint or store constructed directly still opens its own. See [docs/endpoints-and-configuration.md](docs/endpoints-and-configuration.md#connections-and-pools).
+- Background wire taps (#142): `AddWireTap("Audit", o => o.SendInBackground = true)` queues the copies (up to `BackgroundCapacity`, default 10 000) and sends them on their own loop, so a slow tap never holds up processing. A copy that does not fit is dropped, counted in the new `nymbroker.wiretap.dropped` counter and logged once per episode; queued copies are sent for up to 10 seconds when the broker stops. See [docs/reliability.md](docs/reliability.md#wire-tap).
+
+### Changed
+
+- Every package is built with the trim and AOT analyzers (`IsAotCompatible`, #147). The internal JSON (SQL Server and MySQL finalize items, the replay selection, the endpoint settings) uses generated metadata; the generic registrations (`AddConsumer<T>`, `AddSubscriber<T>`, `AddFilter<T>`, transformers, `SubscribeWith<T>`, `AddIdempotentReceiver<T>`) carry `[DynamicallyAccessedMembers]`, so the trimmer keeps what DI and discovery need.
+- **Breaking:** `ProcessResult` and `QueueMessageOutcome` are C# 15 unions (#148), so a `switch` over them is checked by the compiler for a missing case.
+  - **`ProcessResult`** is exactly one of the nested records `ProcessResult.Completed`, `ProcessResult.Retry(Exception?, Description?)` or `ProcessResult.DeadLetter(Reason, Description?, Exception?)`. `FailureText` remains, and a new `Exception` property returns the exception of either failure case. The `ProcessOutcome` enum, the `Outcome`, `Reason` and `Description` properties, and the `ProcessResult.Completed` / `Retry(...)` / `DeadLetter(...)` factories are removed.
+  - **`QueueMessageOutcome`** is exactly one of `Completed(Message)`, `RetryLater(Message, Error)` or `Failed(Message, Error)`. Its `Message`, `Status` (never `InProgress`) and `Error` properties remain, so finalize SQL is unchanged. The constructor and the `Completed(message)` factory are removed.
+  - **Migration.**
+    - `ProcessResult.Completed` → `ProcessResult.Completed.Instance`; `ProcessResult.Retry(ex)` → `new ProcessResult.Retry(ex)`; `ProcessResult.DeadLetter(reason, …)` → `new ProcessResult.DeadLetter(reason, …)` (named arguments are now `Exception:`, `Description:`, `Reason:`).
+    - `switch (result.Outcome) { case ProcessOutcome.Completed: … }` → `switch (result) { case ProcessResult.Completed: … case ProcessResult.DeadLetter dead: … dead.Reason … case ProcessResult.Retry: … }`, without a `default` arm.
+    - `result.Outcome == ProcessOutcome.Retry` → `result is ProcessResult.Retry`.
+    - A handler that returns `Task.FromResult(...)` needs the type argument: `Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance)`.
+    - `new QueueMessageOutcome(message, QueueMessageStatus.Pending, error)` → `new QueueMessageOutcome.RetryLater(message, error)`.
+  - See [docs/writing-an-endpoint.md](docs/writing-an-endpoint.md#settling-a-message-the-processresult).
+- **Breaking:** health checks are async-first (#140). `IEndPoint.HealthCheckAsync` is now the member an endpoint must implement; the synchronous `IEndPoint.HealthCheck()` is an `[Obsolete]` default that waits for it, and `HealthCheckResult.FromProbe` is `[Obsolete]`. The built-in endpoints' public `HealthCheck()` methods remain, marked `[Obsolete]`. Migration for a custom endpoint: rename `IHealthCheckResult HealthCheck() => …` to `Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult(…)`, or return `HealthCheckResult.FromProbeAsync(…)` when the check contacts a server, and delete a `HealthCheck()` that only waited for `HealthCheckAsync`. Callers of `HealthCheck()` get a warning: call `await HealthCheckAsync()`.
+- An endpoint health check that does not finish within the timeout is no longer started again by every later health check (#140): the broker reports on the running check (timed out) until it finishes, so a hanging check holds one task instead of one per probe.
+- SQL Server `PostBatchAsync` sends the payloads as `VARBINARY(MAX)` parameters instead of base64 inside an `NVARCHAR` JSON document (#146), about 2.7 times fewer bytes on the wire and less work for the server; allocations per message in the batch benchmark fell by about 18 %. A batch is still one atomic, ordered insert; more than 1 000 messages are written in chunks inside one transaction.
+- The PostgreSQL idempotency store answers a claim in one statement and one round trip (#150). Before, a duplicate or in-progress message took a second statement to tell the two apart, and those are the paths a redelivery burst hits. No schema change.
+- Copies to several wire taps are sent at the same time (#142): a message now waits for the slowest tap instead of each tap in turn. Taps still receive every copy before the message is processed. A wire tap stopped by the broker's own cancellation no longer logs an error.
+
+### Removed
+
+- **Breaking:** `ConsumerDispatcher` and `MessageTypeRegistry` (namespace `NymBroker.Core.Impl`) are now internal (#141). They are the broker's implementation, were public by accident, and nothing outside the broker needed them. Migration: register consumers with `AddConsumer<TConsumer>()` / `AddConsumer<TConsumer, TMessage>()` and name message types with `[MessageName]`; neither type needs to be constructed or called.
+
+### Fixed
+
+- A filter that returned a context of another type than the one it was given (for example a new `MessageContext<T>`) got the message completed and lost, with only a warning in the log (#139). It is now treated like a filter that throws: logged at `Error`, and the message is retried. Return the context (changed in place), a `RawMessageContext`, or `null` to discard.
+
 ## [0.28.1] - 2026-11-21
 
 ### Added

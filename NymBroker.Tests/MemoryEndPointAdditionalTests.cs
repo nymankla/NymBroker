@@ -7,10 +7,10 @@ namespace NymBroker.Tests;
 public sealed class MemoryEndPointAdditionalTests
 {
     [Fact]
-    public void HealthCheck_ReturnsHealthy()
+    public async Task HealthCheck_ReturnsHealthy()
     {
         var ep = new MemoryQueueEndPoint("health-test");
-        var result = ep.HealthCheck();
+        var result = (await ep.HealthCheckAsync(TestContext.Current.CancellationToken));
         Assert.True(result.IsHealthy);
     }
 
@@ -18,7 +18,7 @@ public sealed class MemoryEndPointAdditionalTests
     public async Task StopListeningAsync_CompletesTheChannel()
     {
         var ep = new MemoryQueueEndPoint("stop-test");
-        await ep.StartListeningAsync((_, _) => Task.FromResult(ProcessResult.Completed), TestContext.Current.CancellationToken);
+        await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), TestContext.Current.CancellationToken);
 
         await ep.StopListeningAsync();
 
@@ -61,7 +61,7 @@ public sealed class MemoryEndPointAdditionalTests
                     allReceived.TrySetResult();
             }
             await Task.CompletedTask;
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, cts.Token);
 
         await ep.EnqueueAsync("{\"n\":1}", TestContext.Current.CancellationToken);

@@ -5,7 +5,7 @@ public enum BrokerHealthStatus
 {
     Healthy,
     /// <summary>
-    /// Only endpoints marked non-critical (<see cref="BrokerHealthCheckOptions.NonCritical"/>) are unhealthy, or an endpoint
+    /// Only endpoints marked non-critical (<see cref="BrokerHealthCheckOptions.NonCritical(string[])"/>) are unhealthy, or an endpoint
     /// is over its dead-letter threshold (<see cref="Queue.QueueMonitoringOptions.DeadLetterThreshold"/>). For one endpoint:
     /// reachable, but over its dead-letter threshold.
     /// </summary>

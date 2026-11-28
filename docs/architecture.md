@@ -29,7 +29,7 @@ flowchart BT
 | Part | Role |
 |---|---|
 | `NymBroker.Core` | The broker engine (`NymBrokerImpl`, internal), the public `INymBroker` runtime API, `NymBrokerBuilder` (all configuration), serializer and envelope, routing, topics, consumers, idempotent receiver, scheduling, splitter and aggregator, health checks, the Memory and File endpoints, the resilience building blocks (`RetryPolicy`, `CircuitBreaker`), and the building blocks endpoint packages derive from. No transport dependency. |
-| `NymBroker.Endpoint.*` | One transport each. Queue-table endpoints (SQLite, PostgreSQL, SQL Server, MySQL) use a nested listener derived from Core's `LeasedQueueListener`; broker transports (RabbitMQ, Service Bus, SQS) push or poll natively; HTTP is send-only. |
+| `NymBroker.Endpoint.*` | One transport each. Queue-table endpoints (SQLite, PostgreSQL, SQL Server, MySQL) run Core's `LeasedQueueListener` through the shared `QueueTableListener` (`shared/Queue`), passing their data access as delegates; broker transports (RabbitMQ, Service Bus, SQS) push or poll natively; HTTP is send-only. |
 | `NymBroker.Idempotency.*`, `NymBroker.Scheduling.*`, `NymBroker.Outbox.*` | Durable stores behind Core's `IExpiringIdempotencyStore` (and `ITransactionalIdempotencyStore`), `IScheduleStore` and `IOutboxStore`, independent of the endpoint packages. Core's hosted `OutboxDispatcher` sends what the outbox stores hold. |
 | `NymBroker.Dashboard` | The read-only web dashboard: a minimal API route group (request delegate generator, source-generated JSON, no reflection) and an embedded HTML/CSS/JS page. It reads Core only through public API: `INymBroker.Describe()`, `GetQueueInspector`, `CheckHealthAsync` and the broker's meters (a `MeterListener`). The only package that depends on ASP.NET Core. See [Dashboard](dashboard.md). |
 | [`shared/`](../shared/README.md) | Internal source compiled into several packages through `Directory.Build.targets`: identifier quoting per database, the store plumbing, and queue inspection. Shares code without a shared package or public API. |
@@ -83,7 +83,7 @@ The rules that shape new code — no silent catch blocks, the dependencies we do
 
 ## Quality gates
 
-The checklist for a change is in [CONTRIBUTING.md](../CONTRIBUTING.md#development). CI (`.github/workflows/ci.yml`) enforces the automatic part on every push and pull request: the build with warnings as errors — including `latest-recommended` analyzers, code style and the PublicAPI analyzers ([Versioning and API compatibility](versioning-and-api-compatibility.md)) on the packages — and `dotnet test` with the code-health gate below. Integration tests (`./scripts/test-all.ps1`) and the [benchmark](benchmarks.md) need local Docker services and are run by hand.
+The checklist for a change is in [CONTRIBUTING.md](../CONTRIBUTING.md#development). CI (`.github/workflows/ci.yml`) enforces the automatic part on every push and pull request: the build with warnings as errors (on in local builds too, so a warning fails locally the same way) — including `latest-recommended` analyzers, code style and the PublicAPI analyzers ([Versioning and API compatibility](versioning-and-api-compatibility.md)) on the packages — and `dotnet test` with the code-health gate below. Integration tests (`./scripts/test-all.ps1`) and the [benchmark](benchmarks.md) need local Docker services and are run by hand.
 
 ## Code health
 

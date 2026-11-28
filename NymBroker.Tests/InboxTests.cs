@@ -62,7 +62,7 @@ public sealed class InboxTests : IAsyncDisposable
         public EndpointMode Mode => EndpointMode.ReadWrite;
         public bool UsesNativeDeadLetter => true;
         public Task PostAsync(byte[] message, CancellationToken ct = default) => Task.CompletedTask;
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
         public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct) => Task.CompletedTask;
         public Task StopListeningAsync() => Task.CompletedTask;
     }
@@ -84,8 +84,8 @@ public sealed class InboxTests : IAsyncDisposable
 
         var results = await DeliverTwiceAsync(message);
 
-        Assert.Equal(ProcessOutcome.Retry, results[0].Outcome);
-        Assert.Equal(ProcessOutcome.Completed, results[1].Outcome);
+        Assert.IsType<ProcessResult.Retry>(results[0].Value);
+        Assert.IsType<ProcessResult.Completed>(results[1].Value);
         Assert.Equal(expectedCalls, CrashAfterCommitConsumer.CallsFor(message.Marker));
         Assert.Equal(expectedCalls, await CountReservationsAsync(message.Marker));
     }

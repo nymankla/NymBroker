@@ -6,7 +6,7 @@ using NymBroker.Core.Message;
 
 namespace NymBroker.Core.Impl;
 
-public sealed class MessageTypeRegistry
+internal sealed class MessageTypeRegistry
 {
     private ImmutableDictionary<string, Type> _messageTypes = ImmutableDictionary<string, Type>.Empty;
 

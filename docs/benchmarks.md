@@ -56,6 +56,8 @@ The fast in-process scenarios finish in a few hundred milliseconds, so warm-up m
 | Memory – routed | 50 000 | A route that forwards every message to a second Memory endpoint |
 | Memory – 20 routes | 50 000 | 19 routes that read the message and do not match, then one that does: the cost of evaluating conditions |
 | Memory – wire tap | 50 000 | A copy of every message to a send-only endpoint with no transport |
+| Memory – 2 wire taps | 50 000 | A copy to two such endpoints, sent at the same time |
+| Memory – background tap | 50 000 | The copy queued and sent in the background (`SendInBackground`) |
 | Input transformer | 50 000 | `PostRawAsync` of bare JSON turned into a message by an `IInputTransformer`. It skips serializing an envelope, so it can beat direct |
 | Output transformer | 50 000 | A route to a send-only endpoint with an `IOutputTransformer` |
 | PubSub – 3 subs | 50 000 | `PublishAsync` to a topic with three subscribers (every message is handled three times) |

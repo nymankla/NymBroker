@@ -8,18 +8,21 @@ namespace NymBroker.Outbox.Sqlite;
 
 public static class NymBrokerBuilderSqliteOutboxExtensions
 {
-    /// <summary>
-    /// Adds a transactional outbox in a SQLite database file (one host): inject <see cref="IOutbox"/> and post in your
-    /// <c>SqliteTransaction</c>; a hosted dispatcher sends the messages once the transaction commits.
-    /// </summary>
-    /// <param name="configure">Dispatcher options: poll interval, batch size, lease, retries.</param>
-    public static NymBrokerBuilder AddSqliteOutbox(this NymBrokerBuilder builder, SqliteOutboxSettings settings, Action<OutboxOptions>? configure = null)
+    extension(NymBrokerBuilder builder)
     {
-        ArgumentNullException.ThrowIfNull(settings);
-        settings.Validate();
+        /// <summary>
+        /// Adds a transactional outbox in a SQLite database file (one host): inject <see cref="IOutbox"/> and post in your
+        /// <c>SqliteTransaction</c>; a hosted dispatcher sends the messages once the transaction commits.
+        /// </summary>
+        /// <param name="configure">Dispatcher options: poll interval, batch size, lease, retries.</param>
+        public NymBrokerBuilder AddSqliteOutbox(SqliteOutboxSettings settings, Action<OutboxOptions>? configure = null)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            settings.Validate();
 
-        builder.Services.RemoveAll<SqliteOutboxSettings>();
-        builder.Services.AddSingleton(settings);
-        return builder.AddOutboxStore(sp => new SqliteOutboxStore(settings, sp.GetRequiredService<ILogger<SqliteOutboxStore>>()), configure);
+            builder.Services.RemoveAll<SqliteOutboxSettings>();
+            builder.Services.AddSingleton(settings);
+            return builder.AddOutboxStore(sp => new SqliteOutboxStore(settings, sp.GetRequiredService<ILogger<SqliteOutboxStore>>()), configure);
+        }
     }
 }

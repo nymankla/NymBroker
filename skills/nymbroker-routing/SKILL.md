@@ -17,7 +17,7 @@ Docs: https://github.com/nymankla/NymBroker/blob/master/docs/routing-and-pubsub.
 
 Settle (ask only what is unclear):
 
-- What should happen: **forward** to another queue/system (route), **several independent handlers** in this app (topic + subscribers), a **copy for audit** of every raw message (wire tap — `AddWireTap`, see nymbroker-setup), or **one handler** (just a consumer — no routing needed).
+- What should happen: **forward** to another queue/system (route), **several independent handlers** in this app (topic + subscribers), a **copy for audit** of every raw message (wire tap — `AddWireTap("Audit")`; a slow audit target gets `AddWireTap("Audit", o => o.SendInBackground = true)` so it never holds up processing, at the cost of dropping copies when it falls far behind), or **one handler** (just a consumer — no routing needed).
 - Which message types, which source endpoints, which content condition.
 - Whether the message should *also* still reach its consumer. If yes, use a topic with an `ISubscribe<T>` subscriber instead of a route, or route the copy to an endpoint that has the consumer.
 - For every destination endpoint: **does this broker also listen on it?** (registered without `EndpointMode.WriteOnly`). If yes, a loop guard is required (section 4).

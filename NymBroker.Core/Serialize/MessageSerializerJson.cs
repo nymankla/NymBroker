@@ -19,6 +19,10 @@ public sealed class MessageSerializerJson : IMessageSerializer
 
     public MessageSerializerJson() : this([]) { }
 
+    // The reflection resolver is added only while reflection-based serialization is enabled (the default): a trimmed or
+    // Native AOT app turns that feature switch off, so this branch is removed and its types come from the contexts.
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Guarded by JsonSerializer.IsReflectionEnabledByDefault.")]
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Guarded by JsonSerializer.IsReflectionEnabledByDefault.")]
     private static JsonSerializerOptions CreateOptions(IEnumerable<JsonSerializerContext> contexts)
     {
         var resolvers = new List<IJsonTypeInfoResolver> { CoreJsonContext.Default };
@@ -140,7 +144,10 @@ public sealed class MessageSerializerJson : IMessageSerializer
     public IMessageContext Deserialize(Stream stream)
         => ToRawContext(JsonSerializer.Deserialize(stream, _options.GetTypeInfo<MessageContextDto<JsonElement>>()));
 
-    public IMessageContext Deserialize(ReadOnlySpan<byte> utf8Json)
+    public IMessageContext Deserialize(ReadOnlySpan<byte> utf8Json) => DeserializeRaw(utf8Json);
+
+    /// <summary><see cref="Deserialize(ReadOnlySpan{byte})"/> with the concrete type the broker pipeline continues with.</summary>
+    internal RawMessageContext DeserializeRaw(ReadOnlySpan<byte> utf8Json)
         => ToRawContext(JsonSerializer.Deserialize(utf8Json, _options.GetTypeInfo<MessageContextDto<JsonElement>>()));
 
     /// <summary>Typed deserialization of the message payload from an already-deserialized context using reflection-based metadata.</summary>

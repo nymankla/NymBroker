@@ -137,7 +137,7 @@ public sealed class SqlServerQueueInspectorTests : IAsyncLifetime
         await ep.StartListeningAsync(async (_, ct) =>
         {
             await Task.Delay(System.Threading.Timeout.Infinite, ct);
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, Ct);
         await WaitUntilAsync(async () => (await ep.GetCountsAsync(Ct)).Deferred == 0);
         await ep.StopListeningAsync();

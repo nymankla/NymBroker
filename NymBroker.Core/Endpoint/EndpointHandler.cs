@@ -26,7 +26,7 @@ public static class EndpointHandler
                 logger.LogError(ex, "Unhandled error dispatching message on endpoint '{Name}'", endpointName);
             else
                 logger.LogError(ex, "Unhandled error dispatching message {MessageId} on endpoint '{Name}'", messageId, endpointName);
-            return ProcessResult.Retry(ex);
+            return new ProcessResult.Retry(ex);
         }
     }
 }

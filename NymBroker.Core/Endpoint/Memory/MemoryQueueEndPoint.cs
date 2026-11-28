@@ -122,9 +122,9 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
                 var result = await EndpointHandler.InvokeAsync(handler, msg, _logger, _name, token);
                 // In-memory messages cannot be redelivered, and the broker never asks this endpoint to
                 // dead-letter (UsesNativeDeadLetter is false), so anything but Completed means the message is lost.
-                if (result.Outcome != ProcessOutcome.Completed)
-                    _logger.LogError(result.Exception, "Message on endpoint '{Name}' was not processed ({Outcome}: {Failure}) and cannot be redelivered",
-                        _name, result.Outcome, result.FailureText);
+                if (result is not ProcessResult.Completed)
+                    _logger.LogError(result.Exception, "Message on endpoint '{Name}' was not processed ({Failure}) and cannot be redelivered",
+                        _name, result.FailureText);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -173,6 +173,9 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
         }
     }
 
+    public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult(HealthCheckResult.Healthy());
+
+    [Obsolete("Call HealthCheckAsync. HealthCheck blocks the calling thread until the check finishes.")]
     public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
 
     /// <summary>Direct enqueue without a Stream — convenient for tests.</summary>

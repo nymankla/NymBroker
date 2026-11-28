@@ -243,8 +243,8 @@ public abstract class IdempotencyStoreContractTests : IAsyncLifetime
             var redelivered = await broker2.ProcessAsync(json, "In", Ct);   // e.g. the loser's transport retried
 
             Assert.Equal(1, SlowOrderConsumer.CallsFor(order.Marker));
-            Assert.Contains(results, r => r.Outcome == ProcessOutcome.Completed);
-            Assert.Equal(ProcessOutcome.Completed, redelivered.Outcome);
+            Assert.Contains(results, r => r is ProcessResult.Completed);
+            Assert.IsType<ProcessResult.Completed>(redelivered.Value);
         }
         finally
         {

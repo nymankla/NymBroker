@@ -38,7 +38,7 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
             new SqlServerSettings { ConnectionString = "Server=127.0.0.1,1;Database=nymbroker;User Id=sa;Password=x;Connect Timeout=1;TrustServerCertificate=True" },
             logger);
 
-        var result = ep.HealthCheck();
+        var result = (await ep.HealthCheckAsync(TestContext.Current.CancellationToken));
 
         Assert.False(result.IsHealthy);
         Assert.False(string.IsNullOrEmpty(result.Message));
@@ -126,7 +126,7 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
         var ep = CreateEndPoint(maxRetryCount: 2);
         await ep.PostDeferredAsync("{}"u8.ToArray(), DateTimeOffset.UtcNow.AddMilliseconds(200), TestContext.Current.CancellationToken);
 
-        await ep.StartListeningAsync((_, _) => Task.FromResult(ProcessResult.Retry(description: "again")), TestContext.Current.CancellationToken);
+        await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(new ProcessResult.Retry(Description: "again")), TestContext.Current.CancellationToken);
 
         await WaitUntilAsync(async () => await CountAsync("status = 3 AND attempt_count = 2") == 1);
     }
@@ -143,7 +143,7 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((raw, _) =>
         {
             received.Add(Encoding.UTF8.GetString(raw));
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
 
         await WaitUntilAsync(() => Task.FromResult(received.Count >= 35));
@@ -162,7 +162,7 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
         Func<byte[], CancellationToken, Task<ProcessResult>> handler = (raw, _) =>
         {
             received.Add(Encoding.UTF8.GetString(raw));
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         };
         for (var i = 0; i < 40; i++)
             await first.PostDeferredAsync(Encoding.UTF8.GetBytes($"{{\"n\":{i}}}"), DateTimeOffset.UtcNow.AddMilliseconds(300), TestContext.Current.CancellationToken);
@@ -187,7 +187,7 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
         var payload = Encoding.UTF8.GetBytes("""{"id":"1","message":{"text":"åäö"}}""");
 
         await ep.PostAsync(payload, TestContext.Current.CancellationToken);
-        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult(ProcessResult.Completed); },
+        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); },
             TestContext.Current.CancellationToken);
 
         Assert.Equal(payload, await received.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken));
@@ -215,7 +215,7 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
                 throw new InvalidOperationException("boom failed");
             }
             ok.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
 
         await ok.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
@@ -238,7 +238,7 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
         var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await TestWait.UntilHealthyAsync(ep);   // also creates the table
-        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(Encoding.UTF8.GetString(raw)); return Task.FromResult(ProcessResult.Completed); },
+        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(Encoding.UTF8.GetString(raw)); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); },
             TestContext.Current.CancellationToken);
 
         await ExecuteAsync($"DROP TABLE {_tableName}");
@@ -261,7 +261,7 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
         var calls = 0;
         var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        await ep.StartListeningAsync((_, _) => { Interlocked.Increment(ref calls); first.TrySetResult(); return Task.FromResult(ProcessResult.Completed); },
+        await ep.StartListeningAsync((_, _) => { Interlocked.Increment(ref calls); first.TrySetResult(); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); },
             TestContext.Current.CancellationToken);
         await ep.PostAsync(Encoding.UTF8.GetBytes("before-stop"), TestContext.Current.CancellationToken);
         await first.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
@@ -289,9 +289,9 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
         await ep.PostAsync(Encoding.UTF8.GetBytes("slow"), TestContext.Current.CancellationToken);
         await ep.StartListeningAsync(async (raw, _) =>
         {
-            if (Encoding.UTF8.GetString(raw) == "fast") { fastHandled.TrySetResult(); return ProcessResult.Completed; }
+            if (Encoding.UTF8.GetString(raw) == "fast") { fastHandled.TrySetResult(); return ProcessResult.Completed.Instance; }
             await releaseSlow.Task;   // still running when stop is requested; completes normally
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, TestContext.Current.CancellationToken);
 
         await fastHandled.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
@@ -316,7 +316,7 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref calls);
-            return Task.FromResult(ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old"));
+            return Task.FromResult<ProcessResult>(new ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old"));
         }, TestContext.Current.CancellationToken);
 
         await WaitUntilAsync(async () => await CountAsync("status = 3 AND attempt_count = 1 AND last_error = N'Expired: too old'") == 1);
@@ -365,7 +365,7 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
         Task<ProcessResult> Handler(byte[] raw, CancellationToken _)
         {
             seen.AddOrUpdate(Encoding.UTF8.GetString(raw), 1, (_, n) => n + 1);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }
 
         await CreateEndPoint(batchSize: 5).StartListeningAsync(Handler, TestContext.Current.CancellationToken);
@@ -392,7 +392,7 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
         {
             received.Enqueue(raw);
             if (received.Count == sent.Length) done.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
 
         await done.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
@@ -416,6 +416,66 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
         Assert.Equal(0, await CountAsync("1 = 1"));
     }
 
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(3, 4)]
+    [InlineData(64, 64)]
+    [InlineData(65, 128)]
+    [InlineData(600, 1000)]
+    [InlineData(1000, 1000)]
+    public void InsertSlots_RoundsUpToAFewStatementSizes(int rows, int expected)
+        => Assert.Equal(expected, SqlServerQueueSql.InsertSlots(rows));
+
+    [Fact]
+    public void InsertMessages_BindsPayloadsAsParameters_NotJson()
+    {
+        // #146: base64 inside NVARCHAR JSON sent about 2.7 times the payload bytes.
+        var sql = SqlServerQueueSql.InsertMessages("dbo.queue", 4);
+
+        Assert.DoesNotContain("OPENJSON", sql);
+        Assert.Contains("(0, @p0), (1, @p1), (2, @p2), (3, @p3)", sql);
+        Assert.Contains("WHERE v.i < @count", sql);
+        Assert.Contains("ORDER BY v.i", sql);
+    }
+
+    [Fact]
+    public async Task PostBatch_LargerThanOneInsert_KeepsOrderAcrossChunks()
+    {
+        RequireSqlServer();
+        var ep = CreateEndPoint();
+        var sent = Enumerable.Range(0, SqlServerQueueSql.MaxRowsPerInsert + 500).Select(i => $"m{i}").ToList();
+        var received = new ConcurrentQueue<string>();
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await ep.PostBatchAsync(sent.Select(s => Encoding.UTF8.GetBytes(s)).ToList(), TestContext.Current.CancellationToken);
+        await ep.StartListeningAsync((raw, _) =>
+        {
+            received.Enqueue(Encoding.UTF8.GetString(raw));
+            if (received.Count == sent.Count) done.TrySetResult();
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
+        }, TestContext.Current.CancellationToken);
+
+        await done.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+        await ep.StopListeningAsync();
+
+        Assert.Equal(sent, received);
+    }
+
+    [Fact]
+    public async Task PostBatch_LargerThanOneInsert_IsAtomic_AFailingRowInTheSecondChunkInsertsNothing()
+    {
+        RequireSqlServer();
+        var ep = CreateEndPoint();
+        await TestWait.UntilHealthyAsync(ep);   // creates the table
+        await ExecuteAsync($"ALTER TABLE {_tableName} ADD CONSTRAINT ck_no_boom CHECK (DATALENGTH(payload) <> 4)");
+        var batch = Enumerable.Range(0, SqlServerQueueSql.MaxRowsPerInsert + 10).Select(_ => "ok!!!"u8.ToArray()).ToList();
+        batch[^1] = "boom"u8.ToArray();   // in the second chunk
+
+        await Assert.ThrowsAnyAsync<Exception>(() => ep.PostBatchAsync(batch, TestContext.Current.CancellationToken));
+
+        Assert.Equal(0, await CountAsync("1 = 1"));
+    }
+
     [Fact]
     public async Task PostBatch_BinaryPayloads_RoundTripUnchanged()
     {
@@ -425,7 +485,7 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
         var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await ep.PostBatchAsync([payload], TestContext.Current.CancellationToken);
-        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult(ProcessResult.Completed); },
+        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); },
             TestContext.Current.CancellationToken);
 
         Assert.Equal(payload, await received.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken));

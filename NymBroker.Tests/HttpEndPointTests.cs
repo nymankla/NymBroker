@@ -249,22 +249,22 @@ public sealed class HttpEndPointTests
     // =====================================================================
 
     [Fact]
-    public void HealthCheck_WithoutProbeUrl_IsHealthy_AndCallsNothing()
+    public async Task HealthCheck_WithoutProbeUrl_IsHealthy_AndCallsNothing()
     {
         var (ep, handler) = Create(new HttpSettings { Url = Url });
-        Assert.True(ep.HealthCheck().IsHealthy);
+        Assert.True((await ep.HealthCheckAsync(TestContext.Current.CancellationToken)).IsHealthy);
         Assert.Empty(handler.Requests);
     }
 
     [Theory]
     [InlineData(HttpStatusCode.OK, true)]
     [InlineData(HttpStatusCode.ServiceUnavailable, false)]
-    public void HealthCheck_ProbesTheHealthUrl(HttpStatusCode status, bool healthy)
+    public async Task HealthCheck_ProbesTheHealthUrl(HttpStatusCode status, bool healthy)
     {
         var logger = new CapturingLogger<HttpEndPoint>();
         var (ep, handler) = Create(new HttpSettings { Url = Url, HealthCheckUrl = "https://hooks.example.com/health" }, logger: logger, responses: [status]);
 
-        var result = ep.HealthCheck();
+        var result = (await ep.HealthCheckAsync(TestContext.Current.CancellationToken));
 
         Assert.Equal(healthy, result.IsHealthy);
         Assert.Equal(HttpMethod.Get, Assert.Single(handler.Requests).Method);
@@ -350,8 +350,8 @@ public sealed class HttpEndPointTests
         var first = await broker.ProcessAsync(Envelope(Guid.NewGuid(), Guid.NewGuid(), """{"orderId":"R-1"}""", "tests.http.order"), "In", Ct);
         var second = await broker.ProcessAsync(Envelope(Guid.NewGuid(), Guid.NewGuid(), """{"orderId":"R-2"}""", "tests.http.order"), "In", Ct);
 
-        Assert.Equal(ProcessOutcome.Retry, first.Outcome);
-        Assert.Equal(ProcessOutcome.Completed, second.Outcome);
+        Assert.IsType<ProcessResult.Retry>(first.Value);
+        Assert.IsType<ProcessResult.Completed>(second.Value);
         Assert.Equal(2, handler.Requests.Count);
     }
 

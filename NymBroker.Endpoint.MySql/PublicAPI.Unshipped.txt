@@ -1,1 +1,4 @@
 #nullable enable
+NymBroker.Endpoint.MySql.NymBrokerBuilderMySqlExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
+NymBroker.Endpoint.MySql.NymBrokerBuilderMySqlExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddMySqlEndPoint(string! name, NymBroker.Endpoint.MySql.MySqlSettings? settings = null, NymBroker.Core.Endpoint.EndpointMode mode = NymBroker.Core.Endpoint.EndpointMode.ReadWrite) -> NymBroker.Core.Factory.NymBrokerBuilder!
+NymBroker.Endpoint.MySql.NymBrokerBuilderMySqlExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).WithMySql() -> NymBroker.Core.Factory.NymBrokerBuilder!

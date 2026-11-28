@@ -114,7 +114,7 @@ public sealed class HttpEndPoint : IEndPoint
         }
     }
 
-    /// <summary>Blocking form for callers of the synchronous API; the broker calls <see cref="HealthCheckAsync"/>.</summary>
+    [Obsolete("Call HealthCheckAsync. HealthCheck blocks the calling thread until the check finishes.")]
     public IHealthCheckResult HealthCheck() => HealthCheckAsync().GetAwaiter().GetResult();
 
     public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken cancellationToken = default)

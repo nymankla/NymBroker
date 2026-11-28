@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Endpoint.HealthCheck;
 using NymBroker.Core.Endpoint.Queue;
+using NymBroker.Shared;
 
 namespace NymBroker.Endpoint.Sqlite;
 
@@ -26,7 +27,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
     private readonly SemaphoreSlim _dbLock = new(1, 1);
     private SqliteConnection? _connection;
     private PreparedCommands? _commands;
-    private readonly Listener _listener;
+    private readonly QueueTableListener _listener;
     private bool _disposed;
 
     public EndpointMode Mode { get; }
@@ -38,7 +39,10 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
         Mode = mode;
         _settings = settings;
         _logger = logger;
-        _listener = new Listener(this);
+        _listener = new QueueTableListener(name, settings, logger, new QueueTableOperations(
+            async (outcomes, ct) => await FinalizeAndClaimAsync(outcomes, claim: true, ct),
+            (outcomes, ct) => FinalizeAndClaimAsync(outcomes, claim: false, ct),
+            PromoteDueAsync, DeleteFinishedAsync));
     }
 
     // ── IEndPointEventDriven ────────────────────────────────────────────────
@@ -76,9 +80,9 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
             }
             finally
             {
-                var outcome = completed
-                    ? QueueMessageOutcome.Completed(message)
-                    : new QueueMessageOutcome(message, QueueMessageStatus.Pending, ReadAsyncLeaseReturnedMessage);
+                QueueMessageOutcome outcome = completed
+                    ? new QueueMessageOutcome.Completed(message)
+                    : new QueueMessageOutcome.RetryLater(message, ReadAsyncLeaseReturnedMessage);
                 await FinalizeAndClaimAsync([outcome], claim: false, CancellationToken.None);
             }
         }
@@ -149,7 +153,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
         }
     }
 
-    /// <summary>Blocking form for callers of the synchronous API; the broker calls <see cref="HealthCheckAsync"/>.</summary>
+    [Obsolete("Call HealthCheckAsync. HealthCheck blocks the calling thread until the check finishes.")]
     public IHealthCheckResult HealthCheck() => HealthCheckAsync().GetAwaiter().GetResult();
 
     public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken cancellationToken = default)
@@ -308,7 +312,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
 
         id.Value = outcome.Message.QueueId;
         attempt.Value = outcome.Message.AttemptCount;
-        if (error is not null) error.Value = (object?)outcome.Error ?? DBNull.Value;
+        error?.Value = (object?)outcome.Error ?? DBNull.Value;
         await command.ExecuteNonQueryAsync(ct);
     }
 
@@ -430,19 +434,4 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
         => messageId.Length == 16 ? new Guid(messageId).ToString() : Encoding.UTF8.GetString(messageId);
 
     // ── Types ───────────────────────────────────────────────────────────────
-
-    /// <summary>The shared queue loop over this endpoint's finalize-and-claim transaction.</summary>
-    private sealed class Listener(SqliteEndPoint owner) : LeasedQueueListener(owner._name, owner._settings, owner._logger)
-    {
-        protected override async Task<IReadOnlyList<QueueMessage>> FinalizeAndClaimAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
-            => await owner.FinalizeAndClaimAsync(outcomes, claim: true, ct);
-
-        protected override Task FinalizeAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
-            => owner.FinalizeAndClaimAsync(outcomes, claim: false, ct);
-
-        protected override Task<int> PromoteDueAsync(CancellationToken ct) => owner.PromoteDueAsync(ct);
-
-        protected override Task<int> DeleteFinishedAsync(QueueMessageStatus status, int olderThanSeconds, CancellationToken ct)
-            => owner.DeleteFinishedAsync(status, olderThanSeconds, ct);
-    }
 }

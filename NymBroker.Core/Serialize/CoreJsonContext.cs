@@ -8,6 +8,7 @@ namespace NymBroker.Core.Serialize;
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(BrokerConfiguration))]
+[JsonSerializable(typeof(NymBroker.Core.Endpoint.File.FileSettings))]
 [JsonSerializable(typeof(DeadLetterInfo))]
 [JsonSerializable(typeof(SplitMessage))]
 [JsonSerializable(typeof(UndecodableMessage))]

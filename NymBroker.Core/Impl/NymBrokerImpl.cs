@@ -47,7 +47,6 @@ internal sealed partial class NymBrokerImpl : INymBroker
     private FrozenDictionary<string, IInputTransformer> _endpointTransformers = EmptyRegistry<IInputTransformer>();
     private IInputTransformer? _globalInputTransformer;
     private FrozenDictionary<string, IOutputTransformer> _outputTransformers = EmptyRegistry<IOutputTransformer>();
-    private ImmutableArray<string> _wireTapEndpoints = [];
     private string? _deadLetterEndpoint;
     private TimeSpan? _maxMessageAge;
 
@@ -143,12 +142,6 @@ internal sealed partial class NymBrokerImpl : INymBroker
     public INymBroker SetDeadLetterEndpoint(string endpointName)
     {
         _deadLetterEndpoint = endpointName;
-        return this;
-    }
-
-    public INymBroker AddWireTap(string endpointName)
-    {
-        _wireTapEndpoints = _wireTapEndpoints.Add(endpointName);
         return this;
     }
 

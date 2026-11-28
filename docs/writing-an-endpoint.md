@@ -25,10 +25,12 @@ public interface IEndPoint
 {
     EndpointMode Mode => EndpointMode.ReadWrite;          // ReadWrite | ReadOnly | WriteOnly
     Task PostAsync(byte[] message, CancellationToken ct = default);
-    IHealthCheckResult HealthCheck();
 
-    // Optional: check without blocking a thread. The broker calls this; the default runs HealthCheck().
+    // Reports whether the transport is usable, without blocking a thread. The broker calls this.
     Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default);
+
+    // Obsolete: the blocking form; its default waits for HealthCheckAsync. Don't implement it.
+    IHealthCheckResult HealthCheck();
 
     // Optional: send several envelopes, in order. The default calls PostAsync for each.
     Task PostBatchAsync(IReadOnlyList<byte[]> messages, CancellationToken ct = default);
@@ -41,13 +43,19 @@ public interface IEndPointEventDriven : IEndPoint
     bool UsesNativeDeadLetter => false;   // true if the transport can dead-letter a received message itself
 }
 
-public enum ProcessOutcome { Completed, Retry, DeadLetter }
-
-public readonly record struct ProcessResult(ProcessOutcome Outcome, string? Reason, string? Description, Exception? Exception)
+// A C# 15 union: exactly one of the three cases.
+public union ProcessResult(ProcessResult.Completed, ProcessResult.Retry, ProcessResult.DeadLetter)
 {
+    public sealed record Completed { public static readonly Completed Instance; }
+    public sealed record Retry(Exception? Exception = null, string? Description = null);
+    public sealed record DeadLetter(string Reason, string? Description = null, Exception? Exception = null);
+
     public string? FailureText { get; }   // "{Reason}: {Description}" — for logs and error columns
+    public Exception? Exception { get; }  // of a Retry or DeadLetter, for logging
 }
 ```
+
+Settle with a `switch` over the cases and **no discard (`_`) or `default` arm**: the compiler then tells you when a case is not handled. A handler you write yourself (in a test, say) returns `Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance)`: without the type argument, `Task.FromResult` infers `Task<ProcessResult.Completed>`.
 
 ### What the broker does with your endpoint
 
@@ -56,7 +64,7 @@ public readonly record struct ProcessResult(ProcessOutcome Outcome, string? Reas
 | A route, topic, wire tap, dead-letter or `PostAsync` targets the endpoint | `PostAsync(bytes, ct)` | Deliver the bytes durably (or throw). |
 | `StartAsync` (host start), if the endpoint is `IEndPointEventDriven` and not `WriteOnly` | `StartListeningAsync(handler, ct)` | Start receiving **in the background** and return quickly. Call `handler(bytes, ct)` once per received message and **settle the message by the `ProcessResult` it returns**. |
 | `StopAsync` (host stop) | `StopListeningAsync()` | Stop receiving. Let in-flight messages finish. If it throws, the broker logs the error, still stops the other endpoints, and rethrows it from `StopAsync`. |
-| `CheckHealthAsync` / `/health` probes | `HealthCheckAsync(ct)` | Report whether the transport is usable. Never throw. Override it when the check contacts a server; a check of in-memory state can stay in `HealthCheck()`. |
+| `CheckHealthAsync` / `/health` probes | `HealthCheckAsync(ct)` | Report whether the transport is usable. Never throw, never block. A check that contacts a server returns `HealthCheckResult.FromProbeAsync(...)`; a check of in-memory state returns `Task.FromResult(...)`. |
 | `broker.PostBatchAsync` / topic fan-out of `PublishBatchAsync` | `PostBatchAsync(envelopes, ct)` | Optional override: send all envelopes in order, in as few round trips as the transport allows. Each is still received on its own. |
 | `broker.PostDeferredAsync` | `PostDeferredAsync(bytes, deliverAt, ct)`, if the endpoint implements `IDeferredEndPoint` | Optional interface: store the bytes durably and don't deliver them before `deliverAt`; a time in the past means now. Never deliver early. Without the interface, or if you throw `NotSupportedException` because the transport can't honour this message or time, the broker holds the message in memory, which is not durable, and sends it with `PostAsync` when it is due. Any other exception reaches the caller. The broker logs a warning when an endpoint without the interface is added; if you throw `NotSupportedException`, log your own warning when the endpoint is created. |
 
@@ -70,13 +78,13 @@ If your transport has a size limit (UDP datagrams, some queue services), callers
 
 ### Settling a message: the `ProcessResult`
 
-The handler returns a `ProcessResult` that says what to do with the message you received. Map each outcome to your transport's own operation:
+The handler returns a `ProcessResult` that says what to do with the message you received. It is exactly one of three cases; map each to your transport's own operation:
 
-| Outcome | Meaning | Transport with redelivery (RabbitMQ, SQL lease tables, cloud queues) | No redelivery (UDP, in-memory, webhooks) |
+| Case | Meaning | Transport with redelivery (RabbitMQ, SQL lease tables, cloud queues) | No redelivery (UDP, in-memory, webhooks) |
 |---|---|---|---|
-| `Completed` | Done | ack / complete / mark completed | nothing to do |
-| `Retry` | Failed, may succeed later (a consumer threw, a route's destination failed) | nack / abandon / release the lease so it is **redelivered**; stop after a max delivery count | log at `Error`: the message is lost |
-| `DeadLetter` | Can never succeed (`Reason` is one of `DeadLetterReasons`: undecodable, expired, …) | move it to the transport's **dead-letter queue** now, recording `Reason` / `Description` | never returned (see below) |
+| `ProcessResult.Completed` | Done | ack / complete / mark completed | nothing to do |
+| `ProcessResult.Retry` | Failed, may succeed later (a consumer threw, a route's destination failed) | nack / abandon / release the lease so it is **redelivered**; stop after a max delivery count | log at `Error`: the message is lost |
+| `ProcessResult.DeadLetter` | Can never succeed (`Reason` is one of `DeadLetterReasons`: undecodable, expired, …) | move it to the transport's **dead-letter queue** now, recording `Reason` / `Description` | never returned (see below) |
 
 - **`ProcessAsync` doesn't throw** (except on cancellation), but still wrap the handler call in a try/catch and treat an exception as `Retry`.
 - **Keep the listener loop alive** whatever the outcome. One bad message must never stop the endpoint.
@@ -154,7 +162,8 @@ public sealed class ConsoleSinkEndPoint : IEndPoint
         }
     }
 
-    public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+    public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default)
+        => Task.FromResult(HealthCheckResult.Healthy());
 }
 ```
 
@@ -242,7 +251,7 @@ public sealed class UdpEndPoint : IEndPointEventDriven, IAsyncDisposable
 
                 // UDP has no redelivery and no dead-letter queue (UsesNativeDeadLetter stays false), so anything
                 // but Completed means the message is lost — log it and keep the loop alive.
-                if (result.Outcome != ProcessOutcome.Completed)
+                if (result is not ProcessResult.Completed)
                     _logger.LogError(result.Exception, "Message on endpoint '{Name}' was not processed ({Failure}) and cannot be redelivered",
                         _name, result.FailureText);
             }
@@ -263,10 +272,10 @@ public sealed class UdpEndPoint : IEndPointEventDriven, IAsyncDisposable
         _listener = null;
     }
 
-    public IHealthCheckResult HealthCheck()
-        => _listeningCts is { IsCancellationRequested: false } && _loop is { IsCompleted: true }
+    public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default)
+        => Task.FromResult(_listeningCts is { IsCancellationRequested: false } && _loop is { IsCompleted: true }
             ? HealthCheckResult.Unhealthy($"Listener loop for '{_name}' has stopped")
-            : HealthCheckResult.Healthy();
+            : HealthCheckResult.Healthy());
 
     public async ValueTask DisposeAsync()
     {
@@ -414,19 +423,19 @@ public sealed class BrokeredQueueEndPoint : IEndPointEventDriven
         // Defensive: ProcessAsync does not throw, but a handler might — InvokeAsync logs it and returns Retry.
         var result = await EndpointHandler.InvokeAsync(handler, message.Body, _logger, _name, token, message.LockToken);
 
-        switch (result.Outcome)
+        switch (result)
         {
-            case ProcessOutcome.Completed:
+            case ProcessResult.Completed:
                 await _client.CompleteAsync(message, token);
                 break;
 
-            case ProcessOutcome.DeadLetter:
+            case ProcessResult.DeadLetter dead:
                 // The message can never succeed — move it to the queue's dead-letter queue with the reason.
                 _logger.LogWarning("Message on endpoint '{Name}' dead-lettered: {Failure}", _name, result.FailureText);
-                await _client.DeadLetterAsync(message, result.Reason!, result.Description, token);
+                await _client.DeadLetterAsync(message, dead.Reason, dead.Description, token);
                 break;
 
-            default:
+            case ProcessResult.Retry:
                 // Retry — hand it back; the queue redelivers it and dead-letters it at its max delivery count.
                 _logger.LogWarning("Message on endpoint '{Name}' will be redelivered (delivery {Count}): {Failure}",
                     _name, message.DeliveryCount, result.FailureText);
@@ -448,9 +457,6 @@ public sealed class BrokeredQueueEndPoint : IEndPointEventDriven
     public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken cancellationToken = default)
         => HealthCheckResult.FromProbeAsync("Brokered queue", _name, _logger, ct => _client.PingAsync(ct),
             cancellationToken: cancellationToken);
-
-    // Only for callers of the synchronous API; the broker calls HealthCheckAsync.
-    public IHealthCheckResult HealthCheck() => HealthCheckAsync().GetAwaiter().GetResult();
 }
 ```
 
@@ -460,7 +466,7 @@ What this sample adds beyond Sample B:
 - **Separate poll errors from message errors.** A failed `ReceiveBatchAsync` is a transport problem: log it, back off, retry. A `Retry` or `DeadLetter` result is a message problem: settle that message and continue with the batch.
 - **Handle poison messages.** Repeated `Retry`s should eventually stop. Rely on the queue's max-delivery-count / dead-letter feature if it has one. Otherwise, check `DeliveryCount` and mark the message failed yourself, the way the SQL endpoints use `MaxRetryCount`, and log at `Warning` when you do.
 - **Retry with `RetryPolicy`.** Use `RetryPolicy` (`NymBroker.Core.Resilience`) for transient send and reconnect failures. Build one policy per endpoint and reuse it; `OnRetry` must log. Don't add Polly. See [Retry policy](resilience.md) for every option. If the client SDK already retries transient faults (the Azure SDKs do, as in `AzureServiceBusEndPoint`), don't wrap it in a second retry loop. To stop calling a failing server, use Core's `CircuitBreaker` rather than one of your own.
-- **Keep the health check bounded and asynchronous.** A probe that contacts the server belongs in `HealthCheckAsync`, through `HealthCheckResult.FromProbeAsync`: it adds the 5 s timeout and logs and reports a failure; cancellation of the caller's token propagates. Implement `HealthCheck()` by waiting for it.
+- **Keep the health check bounded and asynchronous.** A probe that contacts the server belongs in `HealthCheckAsync`, through `HealthCheckResult.FromProbeAsync`: it adds the 5 s timeout and logs and reports a failure; cancellation of the caller's token propagates. Don't implement the obsolete `HealthCheck()`: its default waits for `HealthCheckAsync`. A check that never finishes is reported timed out, and the broker reports on that same check until it finishes instead of starting another.
 - **Drain back to back.** Wait `PollInterval` only after a poll that returned nothing. Waiting after every batch caps throughput at `BatchSize / PollInterval`: about 100 msg/s with the defaults.
 - **For a database-backed queue, batch the round trips.** The SQL endpoints in this repo (`SqliteEndPoint`, `PostgresEndPoint`, `SqlServerEndPoint`, `MySqlEndPoint`) all use the same patterns:
   - claim a batch in one statement;
@@ -471,7 +477,7 @@ What this sample adds beyond Sample B:
 
   When the loop stops, write the outcomes of messages already handled with a fresh token. Measured gains were 10× to 1 000× over a per-message design; see the `CLAUDE.md` in each SQL endpoint folder.
 
-  **Don't write that loop yourself:** derive from `LeasedQueueListener` (`NymBroker.Core.Endpoint.Queue`), which the four SQL endpoints use. It runs the drain/idle loop, calls the handler, maps each `ProcessResult` to a row outcome (`Completed`; `DeadLetter` → `Failed`; `Retry` → `Pending`, or `Failed` at `MaxRetryCount`) with the standard log messages, and writes the handled outcomes on shutdown. You supply the data access; your settings class implements `ILeasedQueueSettings`:
+  **Don't write that loop yourself:** derive from `LeasedQueueListener` (`NymBroker.Core.Endpoint.Queue`), which the four SQL endpoints use. It runs the drain/idle loop, calls the handler, maps each `ProcessResult` to a `QueueMessageOutcome` (a union: `Completed`; `DeadLetter` → `Failed`; `Retry` → `RetryLater`, or `Failed` at `MaxRetryCount`; your SQL reads its `Message`, `Status` and `Error`) with the standard log messages, and writes the handled outcomes on shutdown. You supply the data access; your settings class implements `ILeasedQueueSettings`:
 
   ```csharp
   private sealed class Listener(MyQueueEndPoint owner) : LeasedQueueListener(owner._name, owner._settings, owner._logger)
@@ -566,7 +572,7 @@ The hosted service starts the broker, and the broker starts your listener. You d
 
 ## 7. Loading from `queuesettings.json`
 
-Config-driven endpoints follow a `With<Transport>()` pattern. It reads the matching entries from `builder.LoadedConfiguration` and calls your `Add…EndPoint`; `AddConfiguredEndPoints` does the loop and `GetSettings<T>()` deserializes the entry's `Config` (camelCase, case-insensitive; a missing `Config` gives the defaults).
+Config-driven endpoints follow a `With<Transport>()` pattern. It reads the matching entries from `builder.LoadedConfiguration` and calls your `Add…EndPoint`; `AddConfiguredEndPoints` does the loop and `GetSettings(typeInfo)` deserializes the entry's `Config` with your package's generated `JsonSerializerContext` (camelCase, case-insensitive; a missing `Config` gives the defaults), so configuration files also work in trimmed and Native AOT apps. `GetSettings<T>()` without metadata uses reflection and is marked `[RequiresUnreferencedCode]`.
 
 `Type` is an open string, so your package defines its own type name; Core needs no changes:
 
@@ -578,7 +584,11 @@ public static class UdpEndPointType
 
 public static NymBrokerBuilder WithUdp(this NymBrokerBuilder builder)
     => builder.AddConfiguredEndPoints(UdpEndPointType.Udp,   // case-insensitive
-        ep => builder.AddUdpEndPoint(ep.Name, ep.GetSettings<UdpSettings>(), ep.Mode));
+        ep => builder.AddUdpEndPoint(ep.Name, ep.GetSettings(UdpJsonContext.Default.UdpSettings), ep.Mode));
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true)]
+[JsonSerializable(typeof(UdpSettings))]
+internal sealed partial class UdpJsonContext : JsonSerializerContext;
 ```
 
 ```json
@@ -622,7 +632,7 @@ public async Task PostedMessage_IsDeliveredToHandler()
         new UdpSettings { ListenPort = 50511, RemotePort = 50511 }, NullLogger<UdpEndPoint>.Instance);
 
     var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-    await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult(ProcessResult.Completed); },
+    await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); },
         TestContext.Current.CancellationToken);
 
     var payload = Encoding.UTF8.GetBytes("""{"id":"1"}""");

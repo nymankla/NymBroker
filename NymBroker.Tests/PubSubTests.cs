@@ -87,7 +87,7 @@ public sealed class PubSubTests
         public Task PostAsync(byte[] message, CancellationToken ct = default)
             => throw new InvalidOperationException("Endpoint intentionally failed");
 
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     // --- Helpers ---

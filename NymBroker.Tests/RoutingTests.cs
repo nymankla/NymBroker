@@ -98,7 +98,7 @@ public sealed class RoutingTests
 
         public Task PostAsync(byte[] message, CancellationToken ct = default) => Task.CompletedTask;
 
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
 
         public ValueTask DisposeAsync()
         {
@@ -114,7 +114,7 @@ public sealed class RoutingTests
 
         public Task PostAsync(byte[] message, CancellationToken ct = default) => Task.CompletedTask;
 
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
 
         public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
         {

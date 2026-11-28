@@ -41,6 +41,7 @@ internal sealed partial class NymBrokerImpl
         var listening = new List<(string Name, IEndPointEventDriven Endpoint)>();
         try
         {
+            StartBackgroundWireTaps();   // before the listeners, so the first message's copy is queued
             StartScheduledActions(ct);
             await StartListenersAsync(listening, ct);
 
@@ -82,6 +83,8 @@ internal sealed partial class NymBrokerImpl
                 _logger.LogError(ex, "Endpoint '{Name}' failed to stop listening after the failed start", name);
             }
         }
+
+        await StopBackgroundWireTapsAsync();
     }
 
     private void LogRegisteredEndpoints()
@@ -104,7 +107,7 @@ internal sealed partial class NymBrokerImpl
         if (_deadLetterEndpoint != null)
             ValidateTarget(_deadLetterEndpoint, "Dead letter endpoint");
 
-        foreach (var tapName in _wireTapEndpoints)
+        foreach (var tapName in WireTapEndpoints)
             ValidateTarget(tapName, "Wire tap endpoint");
 
         foreach (var outName in _outputTransformers.Keys)
@@ -166,6 +169,7 @@ internal sealed partial class NymBrokerImpl
 
             await StopScheduledActionsAsync();
             failures = await StopListenersAsync();
+            await StopBackgroundWireTapsAsync();   // after the listeners: no new copies arrive
 
             _started = false;
             if (failures is null)

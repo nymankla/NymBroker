@@ -38,7 +38,7 @@ public sealed class SqliteSettlementTests : IDisposable
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref calls);
-            return Task.FromResult(ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old"));
+            return Task.FromResult<ProcessResult>(new ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old"));
         }, TestContext.Current.CancellationToken);
 
         await WaitUntilAsync(async () => await ScalarAsync<int>("SELECT COUNT(1) FROM NymBrokerMessages WHERE Status = 3") == 1);
@@ -56,9 +56,9 @@ public sealed class SqliteSettlementTests : IDisposable
         await ep.PostAsync("{}"u8.ToArray(), TestContext.Current.CancellationToken);
 
         var calls = 0;
-        await ep.StartListeningAsync((_, _) => Task.FromResult(Interlocked.Increment(ref calls) == 1
-            ? ProcessResult.Retry(description: "try later")
-            : ProcessResult.Completed), TestContext.Current.CancellationToken);
+        await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(Interlocked.Increment(ref calls) == 1
+            ? new ProcessResult.Retry(Description: "try later")
+            : ProcessResult.Completed.Instance), TestContext.Current.CancellationToken);
 
         await WaitUntilAsync(async () => await ScalarAsync<int>("SELECT COUNT(1) FROM NymBrokerMessages WHERE Status = 2") == 1);
         await ep.StopListeningAsync();

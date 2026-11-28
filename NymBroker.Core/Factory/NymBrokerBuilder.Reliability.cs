@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using NymBroker.Core.Filter;
 using NymBroker.Core.Idempotency;
 using Microsoft.Extensions.DependencyInjection;
@@ -33,10 +34,29 @@ public sealed partial class NymBrokerBuilder
         return this;
     }
 
-    /// <summary>Copy every incoming raw message to this endpoint before processing.</summary>
+    /// <summary>
+    /// Copy every incoming raw message to this endpoint before processing. Copies to several taps are sent at the same
+    /// time; the message is processed once they have all been sent. A failing tap is logged and does not affect processing.
+    /// </summary>
     public NymBrokerBuilder AddWireTap(string endpointName)
     {
-        _wireTapEndpoints.Add(endpointName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(endpointName);
+        _wireTaps.Add((endpointName, null));
+        return this;
+    }
+
+    /// <summary>
+    /// Copy every incoming raw message to this endpoint, configured by <paramref name="configure"/>; for example
+    /// <c>o =&gt; o.SendInBackground = true</c> so a slow tap never holds up processing (<see cref="WireTapOptions"/>).
+    /// </summary>
+    public NymBrokerBuilder AddWireTap(string endpointName, Action<WireTapOptions> configure)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(endpointName);
+        ArgumentNullException.ThrowIfNull(configure);
+        var options = new WireTapOptions();
+        configure(options);
+        options.Validate();
+        _wireTaps.Add((endpointName, options));
         return this;
     }
 
@@ -71,7 +91,7 @@ public sealed partial class NymBrokerBuilder
     }
 
     /// <summary>Register an idempotent receiver backed by a store resolved from DI (e.g. registered by an extension package).</summary>
-    public NymBrokerBuilder AddIdempotentReceiver<TStore>() where TStore : class, IIdempotencyStore
+    public NymBrokerBuilder AddIdempotentReceiver<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>() where TStore : class, IIdempotencyStore
     {
         _services.TryAddSingleton<TStore>();
         return AddIdempotentReceiver(sp => sp.GetRequiredService<TStore>());

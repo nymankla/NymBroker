@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Collections.Immutable;
 using System.Text.Json;
 using NymBroker.Core.Consume;
@@ -29,7 +30,7 @@ internal sealed class TopicBuilder<T> : ITopicBuilder<T> where T : class
         return this;
     }
 
-    public ITopicBuilder<T> SubscribeWith<TSub>() where TSub : class, ISubscribe<T>
+    public ITopicBuilder<T> SubscribeWith<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TSub>() where TSub : class, ISubscribe<T>
     {
         _subscriberDispatchers = _subscriberDispatchers.Add((typeof(TSub), typeof(TSub).Name));
         _parent.Services.AddKeyedTransient<IMessageSubscriber, TSub>(typeof(TSub).Name);

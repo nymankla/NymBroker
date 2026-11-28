@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Text;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using NymBroker.Core.DI;
 using NymBroker.Core.Endpoint;
 using NymBroker.Endpoint.RabbitMq;
 using RabbitMQ.Client;
@@ -31,7 +33,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         var logger = new CapturingLogger<RabbitMqEndPoint>();
         var ep = CreateEndPoint(logger, port: 1);   // nothing listens on port 1: every connect attempt fails
 
-        await ep.StartListeningAsync((_, _) => Task.FromResult(ProcessResult.Completed), TestContext.Current.CancellationToken);
+        await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), TestContext.Current.CancellationToken);
         // One attempt takes the reconnect delay plus the failed connect (about 2 s for a refused localhost port on
         // Windows), so measure it instead of assuming it.
         await WaitUntilAsync(() => ReconnectWarnings(logger) >= 1);
@@ -102,7 +104,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
             Interlocked.Increment(ref calls);
             started.TrySetResult();
             await release.Task;   // ignores the token on purpose: the handler finishes after stop has begun
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, TestContext.Current.CancellationToken);
         await ep.PostAsync("in-flight"u8.ToArray(), TestContext.Current.CancellationToken);
         await started.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
@@ -128,7 +130,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref handled);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
         for (var i = 0; i < 3; i++)
             await ep.PostAsync([(byte)i], TestContext.Current.CancellationToken);
@@ -149,10 +151,10 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
             new RabbitMqSettings { HostName = Host!, Port = 5672, UseTls = true, ReadQueueName = _queue, ReconnectDelaySeconds = 1 }, logger);
         _endpoints.Add(ep);
 
-        await ep.StartListeningAsync((_, _) => Task.FromResult(ProcessResult.Completed), TestContext.Current.CancellationToken);
+        await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), TestContext.Current.CancellationToken);
         await WaitUntilAsync(() => ReconnectWarnings(logger) > 0);
 
-        Assert.False(ep.HealthCheck().IsHealthy);
+        Assert.False((await ep.HealthCheckAsync(TestContext.Current.CancellationToken)).IsHealthy);
         Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("connected to"));
     }
 
@@ -165,7 +167,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         Func<byte[], CancellationToken, Task<ProcessResult>> handler = (_, _) =>
         {
             received.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         };
 
         await ep.StartListeningAsync(handler, TestContext.Current.CancellationToken);
@@ -186,7 +188,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref handled);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
         await ep.PostAsync("before"u8.ToArray(), TestContext.Current.CancellationToken);
         await WaitUntilAsync(() => Volatile.Read(ref handled) == 1);
@@ -215,7 +217,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
                 started.TrySetResult();
                 await release.Task;
             }
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, TestContext.Current.CancellationToken);
         await ep.PostAsync("slow"u8.ToArray(), TestContext.Current.CancellationToken);
         await started.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
@@ -245,7 +247,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
             received.Enqueue(Encoding.UTF8.GetString(raw));
             if (started.TrySetResult())
                 await release.Task;
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, TestContext.Current.CancellationToken);
         await started.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
         await WaitUntilAsync(async () => await ReadyMessageCountAsync() == 0);   // "next" has been delivered too
@@ -269,7 +271,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref handled);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
         await ep.PostAsync("before"u8.ToArray(), TestContext.Current.CancellationToken);
         await WaitUntilAsync(() => Volatile.Read(ref handled) == 1);
@@ -297,7 +299,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref handled);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
         await ep.PostAsync("first"u8.ToArray(), TestContext.Current.CancellationToken);
         await WaitUntilAsync(() => Volatile.Read(ref handled) == 1);
@@ -334,7 +336,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync(async (_, _) =>
         {
             await release.Task;
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, TestContext.Current.CancellationToken);
 
         try
@@ -361,7 +363,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref handled);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
 
         await WaitUntilAsync(() => Volatile.Read(ref handled) == 20);
@@ -457,6 +459,63 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         var received = await channel.BasicGetAsync(_queue, autoAck: true, TestContext.Current.CancellationToken);
         Assert.NotNull(received);
         Assert.Equal(durablePublish, received.BasicProperties.Persistent);
+    }
+
+    // --- #138: the builder's endpoints share connections ---
+
+    [Fact]
+    public async Task BuilderEndpoints_ShareOneConnectionRegistry_DirectEndpointsHaveTheirOwn()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNymBroker()
+            .AddRabbitMqEndPoint("A", new RabbitMqSettings { ReadQueueName = "a", WriteQueueName = "a" })
+            .AddRabbitMqEndPoint("B", new RabbitMqSettings { ReadQueueName = "b", WriteQueueName = "b" })
+            .Build();
+        await using var sp = services.BuildServiceProvider();
+
+        var a = Assert.IsType<RabbitMqEndPoint>(sp.GetRequiredKeyedService<IEndPoint>("A"));
+        var b = Assert.IsType<RabbitMqEndPoint>(sp.GetRequiredKeyedService<IEndPoint>("B"));
+
+        Assert.Same(a.Connections, b.Connections);
+        await using var direct = new RabbitMqEndPoint("C", new RabbitMqSettings(), new CapturingLogger<RabbitMqEndPoint>());
+        Assert.NotSame(a.Connections, direct.Connections);
+    }
+
+    [Fact]
+    public void ConnectionKey_SeparatesBrokersAndRoles_AndHidesThePassword()
+    {
+        var settings = new RabbitMqSettings { HostName = "mq", Password = "s3cret" };
+
+        var publish = RabbitMqConnections.Key(settings, RabbitMqConnectionRole.Publish);
+
+        Assert.DoesNotContain("s3cret", publish);
+        Assert.NotEqual(publish, RabbitMqConnections.Key(settings, RabbitMqConnectionRole.Consume));
+        Assert.NotEqual(publish, RabbitMqConnections.Key(new RabbitMqSettings { HostName = "mq", Password = "other" }, RabbitMqConnectionRole.Publish));
+        Assert.Equal(publish, RabbitMqConnections.Key(new RabbitMqSettings { HostName = "mq", Password = "s3cret", ReadQueueName = "x" }, RabbitMqConnectionRole.Publish));
+    }
+
+    [Fact]
+    public async Task TwoEndpointsOnOneRegistry_PublishOnOneConnection_AndAreBothHealthy()
+    {
+        RequireRabbitMq();
+        await using var connections = RabbitMqConnections.Shared(new CapturingLogger<RabbitMqConnections>());
+        var settings = new RabbitMqSettings { HostName = Host!, ReadQueueName = _queue, WriteQueueName = _queue };
+        await using var first = new RabbitMqEndPoint("First", settings, new CapturingLogger<RabbitMqEndPoint>(), EndpointMode.ReadWrite, connections);
+        await using var second = new RabbitMqEndPoint("Second", settings, new CapturingLogger<RabbitMqEndPoint>(), EndpointMode.ReadWrite, connections);
+
+        await first.PostAsync("{}"u8.ToArray(), TestContext.Current.CancellationToken);
+        await second.PostAsync("{}"u8.ToArray(), TestContext.Current.CancellationToken);
+
+        Assert.NotNull(first.PublishConnection);
+        Assert.Same(first.PublishConnection, second.PublishConnection);
+        Assert.Equal("NymBroker publish", first.PublishConnection!.ClientProvidedName);
+        Assert.True((await first.HealthCheckAsync(TestContext.Current.CancellationToken)).IsHealthy);
+        Assert.True((await second.HealthCheckAsync(TestContext.Current.CancellationToken)).IsHealthy);
+        Assert.Equal(2u, await ReadyMessageCountAsync());
+
+        await first.DisposeAsync();   // an endpoint on a shared registry leaves the connection open for the others
+        Assert.True(second.PublishConnection!.IsOpen);
     }
 
     private static void RequireRabbitMq()

@@ -16,6 +16,9 @@ public sealed class PostgresOutboxSettings
     public void Validate()
     {
         OutboxSettingsCheck.RequireConnectionString(ConnectionString);
-        PostgresStoreSchema.ValidateTableName(TableName);
+        ValidateWithoutConnectionString();
     }
+
+    /// <summary>Everything but the connection string, for a store given a data source (#138).</summary>
+    internal void ValidateWithoutConnectionString() => PostgresStoreSchema.ValidateTableName(TableName);
 }

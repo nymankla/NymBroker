@@ -1,6 +1,7 @@
 ---
 name: work-issue
 description: Work a NymBroker GitHub issue from start to finish — read it, confirm the cause in the code, post an implementation plan as an issue comment, then (when the user says so) implement it against the definition of done. Use when the user gives an issue number or URL and asks to go through, review, plan, comment on, fix or implement it.
+model: sonnet
 ---
 
 # Work an issue

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization.Metadata;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Endpoint.File;
@@ -20,14 +22,27 @@ public sealed class EndPointConfiguration
     /// <summary>Raw JSON config object — deserialized to the concrete settings type per <see cref="Type"/>.</summary>
     public JsonElement? Config { get; set; }
 
-    public FileSettings ToFileSettings() => GetSettings<FileSettings>();
+    public FileSettings ToFileSettings() => GetSettings(Serialize.CoreJsonContext.Default.FileSettings);
 
     /// <summary>
-    /// Deserializes <see cref="Config"/> (camelCase, case-insensitive) into an endpoint's settings type; a missing
-    /// <c>Config</c> gives the type's defaults. Used by the transport packages' <c>With…()</c> extensions.
+    /// Deserializes <see cref="Config"/> (camelCase, case-insensitive) into an endpoint's settings type with reflection-based
+    /// metadata; a missing <c>Config</c> gives the type's defaults. Prefer the <see cref="JsonTypeInfo{T}"/> overload.
     /// </summary>
+    [RequiresUnreferencedCode("Use the overload that accepts JsonTypeInfo<T> in trimmed or Native AOT applications.")]
+    [RequiresDynamicCode("Use the overload that accepts JsonTypeInfo<T> in Native AOT applications.")]
     public T GetSettings<T>() where T : class, new()
         => Config.HasValue
             ? JsonSerializer.Deserialize<T>(Config.Value.GetRawText(), Serialize.MessageSerializerJson.JsonOptions) ?? new()
             : new();
+
+    /// <summary>
+    /// Deserializes <see cref="Config"/> into an endpoint's settings type with generated metadata, so it works in trimmed
+    /// and Native AOT applications (#147); a missing <c>Config</c> gives the type's defaults. The transport packages'
+    /// <c>With…()</c> extensions pass a context with the same options: camelCase, case-insensitive.
+    /// </summary>
+    public T GetSettings<T>(JsonTypeInfo<T> typeInfo) where T : class, new()
+    {
+        ArgumentNullException.ThrowIfNull(typeInfo);
+        return Config.HasValue ? Config.Value.Deserialize(typeInfo) ?? new() : new();
+    }
 }

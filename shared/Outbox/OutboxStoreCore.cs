@@ -4,19 +4,6 @@ using NymBroker.Core.Outbox;
 
 namespace NymBroker.Shared;
 
-/// <summary>A connection for one store operation: a pooled one disposed afterwards, or a lease on a shared one.</summary>
-internal sealed class OutboxConnection(DbConnection connection, IDisposable? lease = null) : IAsyncDisposable
-{
-    public DbConnection Connection => connection;
-
-    public ValueTask DisposeAsync()
-    {
-        if (lease is null) return connection.DisposeAsync();
-        lease.Dispose();
-        return ValueTask.CompletedTask;
-    }
-}
-
 /// <summary>
 /// What every <see cref="IOutboxStore"/> package does, whichever database it uses: the insert in the caller's
 /// transaction, and the dispatcher's claim and outcome writes on the store's own connection.
@@ -26,7 +13,7 @@ internal sealed class OutboxConnection(DbConnection connection, IDisposable? lea
 /// <param name="createInTransaction">SQL that creates the table in the caller's transaction before the insert (SQLite), or null.</param>
 internal sealed class OutboxStoreCore<TConnection>(
     OutboxDialect dialect,
-    Func<CancellationToken, Task<OutboxConnection>> open,
+    Func<CancellationToken, Task<StoreConnection>> open,
     Func<CancellationToken, Task> ensureSchema,
     string? createInTransaction = null) where TConnection : DbConnection
 {

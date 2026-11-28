@@ -110,7 +110,7 @@ public sealed class OutputTransformerTests
 
         var result = await broker.ProcessAsync(Envelope("R-1"), "In", TestContext.Current.CancellationToken);
 
-        Assert.Equal(ProcessOutcome.Completed, result.Outcome);
+        Assert.IsType<ProcessResult.Completed>(result.Value);
         Assert.Equal("R-1", XElement.Parse(Assert.Single(await DrainAsync(legacy))).Element("Id")!.Value);
     }
 
@@ -122,7 +122,7 @@ public sealed class OutputTransformerTests
 
         var result = await broker.ProcessAsync(Envelope("R-1"), "In", TestContext.Current.CancellationToken);
 
-        Assert.Equal(ProcessOutcome.Retry, result.Outcome);
+        Assert.IsType<ProcessResult.Retry>(result.Value);
     }
 
     [Fact]

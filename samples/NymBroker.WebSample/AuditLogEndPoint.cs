@@ -20,6 +20,6 @@ public sealed class AuditLogEndPoint(ILogger<AuditLogEndPoint> logger) : IEndPoi
         return Task.CompletedTask;
     }
 
-    public IHealthCheckResult HealthCheck()
-        => new HealthCheckResult { IsHealthy = true, Message = $"{Interlocked.Read(ref _received)} orders logged" };
+    public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default)
+        => Task.FromResult<IHealthCheckResult>(new HealthCheckResult { IsHealthy = true, Message = $"{Interlocked.Read(ref _received)} orders logged" });
 }

@@ -17,12 +17,16 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     private readonly RetryPolicy _reconnectPolicy;
     private readonly string _name;
 
-    private readonly SemaphoreSlim _connectionLock = new(1, 1);
+    // The connections: the builder's shared ones (one publishing, one consuming per broker), or the endpoint's own (#138).
+    private readonly RabbitMqConnections _connections;
+    private readonly bool _ownsConnections;
     private readonly SemaphoreSlim _publishChannelLock = new(1, 1);
     // Held while a delivery is handled and settled, so StopListeningAsync can wait for it and flush the ack batch.
     private readonly SemaphoreSlim _deliveryLock = new(1, 1);
 
-    private IConnection? _connection;
+    // The connections this endpoint's channels were last opened on.
+    private IConnection? _publishConnection;
+    private IConnection? _consumeConnection;
     private IChannel? _publishChannel;
     private IChannel? _consumeChannel;
 
@@ -36,8 +40,26 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
 
     public EndpointMode Mode { get; }
 
+    /// <summary>Creates the endpoint with a connection of its own (named <c>NymBroker {name}</c>) for publishing and consuming.</summary>
     public RabbitMqEndPoint(string name, RabbitMqSettings settings, ILogger<RabbitMqEndPoint> logger, EndpointMode mode = EndpointMode.ReadWrite)
+        : this(name, settings, logger, mode, new RabbitMqConnections(logger, _ => $"NymBroker {name}", separateRoles: false), ownsConnections: true)
     {
+    }
+
+    /// <summary>
+    /// Creates the endpoint on <paramref name="connections"/>; <c>AddRabbitMqEndPoint</c> passes the container's shared
+    /// instance, which owns and disposes the connections.
+    /// </summary>
+    internal RabbitMqEndPoint(string name, RabbitMqSettings settings, ILogger<RabbitMqEndPoint> logger, EndpointMode mode,
+        RabbitMqConnections connections) : this(name, settings, logger, mode, connections, ownsConnections: false)
+    {
+    }
+
+    private RabbitMqEndPoint(string name, RabbitMqSettings settings, ILogger<RabbitMqEndPoint> logger, EndpointMode mode,
+        RabbitMqConnections connections, bool ownsConnections)
+    {
+        _connections = connections;
+        _ownsConnections = ownsConnections;
         if (settings.PrefetchCount is < 0 or > ushort.MaxValue)
             throw new InvalidOperationException($"RabbitMQ endpoint '{name}': PrefetchCount must be between 0 and {ushort.MaxValue}.");
 
@@ -198,7 +220,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         {
             // A lost connection closes the channel too, but the client library recovers both, with the consumer.
             // Subscribing here as well would leave two consumers.
-            if (!_stopping && _connection?.IsOpen == true)
+            if (!_stopping && _consumeConnection?.IsOpen == true)
                 lost.TrySetResult($"the server closed the channel: {args.ReplyText}");
             return Task.CompletedTask;
         }
@@ -239,7 +261,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         };
 
         _consumerTag = await channel.BasicConsumeAsync(_settings.ReadQueueName, autoAck: false, consumer: consumer, cancellationToken: attemptToken);
-        if (!channel.IsOpen && !_stopping && _connection?.IsOpen == true)
+        if (!channel.IsOpen && !_stopping && _consumeConnection?.IsOpen == true)
             lost.TrySetResult("the server closed the channel");   // closed before the handler was attached
     }
 
@@ -286,7 +308,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     // Must be called while holding _deliveryLock.
     private async Task SettleAsync(IChannel channel, BasicDeliverEventArgs ea, ProcessResult result)
     {
-        if (result.Outcome == ProcessOutcome.Completed)
+        if (result is ProcessResult.Completed)
         {
             _lastGoodTag = ea.DeliveryTag;
             // At PrefetchCount at the latest: the server sends nothing more until something is acked, so a larger batch never fills.
@@ -304,7 +326,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     /// <summary>Settles a failed message: dead-letter it, or requeue it unless it already failed after a redelivery.</summary>
     private async Task RejectAsync(IChannel channel, BasicDeliverEventArgs ea, ProcessResult result)
     {
-        if (result.Outcome == ProcessOutcome.DeadLetter)
+        if (result is ProcessResult.DeadLetter)
         {
             // Reject without requeue: RabbitMQ routes it to the queue's dead-letter exchange, if one is configured.
             _logger.LogWarning("Message {DeliveryTag} from {Queue} rejected without requeue (dead-lettered if the queue has a DLX): {Failure}",
@@ -332,9 +354,17 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         _pendingAcks = 0;
     }
 
-    public IHealthCheckResult HealthCheck()
+    /// <summary>Healthy while the connection is open; reads the connection state only, without a round trip.</summary>
+    public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult(CheckConnection());
+
+    [Obsolete("Call HealthCheckAsync. HealthCheck blocks the calling thread until the check finishes.")]
+    public IHealthCheckResult HealthCheck() => CheckConnection();
+
+    /// <summary>Healthy when the endpoint has opened a connection and every connection it uses is open.</summary>
+    private IHealthCheckResult CheckConnection()
     {
-        return _connection?.IsOpen == true
+        IConnection?[] used = [_publishConnection, _consumeConnection];
+        return used.Any(static c => c is not null) && used.All(static c => c is null || c.IsOpen)
             ? HealthCheckResult.Healthy()
             : HealthCheckResult.Unhealthy($"RabbitMQ [{_name}] not connected");
     }
@@ -343,9 +373,8 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     {
         await StopListeningAsync();
         if (_publishChannel != null) await _publishChannel.DisposeAsync();
-        if (_connection != null) await _connection.DisposeAsync();
+        if (_ownsConnections) await _connections.DisposeAsync();
         _publishChannelLock.Dispose();
-        _connectionLock.Dispose();
         _deliveryLock.Dispose();
     }
 
@@ -358,7 +387,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         {
             if (_publishChannel?.IsOpen == true) return _publishChannel;
 
-            var conn = await EnsureConnectionAsync(ct);
+            var conn = _publishConnection = await _connections.GetAsync(_settings, RabbitMqConnectionRole.Publish, ct);
             _publishChannel = await conn.CreateChannelAsync(
                 new CreateChannelOptions(publisherConfirmationsEnabled: _settings.DurablePublish, publisherConfirmationTrackingEnabled: _settings.DurablePublish),
                 ct);
@@ -422,7 +451,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
 
     private async Task<IChannel> EnsureConsumeChannelAsync(CancellationToken ct)
     {
-        var conn = await EnsureConnectionAsync(ct);
+        var conn = _consumeConnection = await _connections.GetAsync(_settings, RabbitMqConnectionRole.Consume, ct);
         _consumeChannel = await conn.CreateChannelAsync(cancellationToken: ct);
         // Backstop: RabbitMQ.Client reports exceptions escaping a consumer callback here, not to the caller.
         _consumeChannel.CallbackExceptionAsync += (_, args) =>
@@ -434,6 +463,12 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     }
 
     internal IChannel? ConsumeChannel => _consumeChannel;
+
+    /// <summary>The connections this endpoint uses: the builder's shared instance, or its own (tests).</summary>
+    internal RabbitMqConnections Connections => _connections;
+
+    /// <summary>The connection the publish channel was opened on (tests).</summary>
+    internal IConnection? PublishConnection => _publishConnection;
 
     internal static ConnectionFactory CreateConnectionFactory(RabbitMqSettings settings, string? connectionName = null) => new()
     {
@@ -452,24 +487,4 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
             CertPassphrase = settings.ClientCertificatePassword ?? string.Empty
         }
     };
-
-    private async Task<IConnection> EnsureConnectionAsync(CancellationToken ct)
-    {
-        if (_connection?.IsOpen == true) return _connection;
-
-        await _connectionLock.WaitAsync(ct);
-        try
-        {
-            if (_connection?.IsOpen == true) return _connection;
-
-            _connection = await CreateConnectionFactory(_settings, $"NymBroker {_name}").CreateConnectionAsync(ct);
-            _logger.LogInformation("RabbitMQ [{Name}] connected to {Host}:{Port}{Tls}", _name, _settings.HostName, _settings.Port,
-                _settings.UseTls ? " (TLS)" : "");
-            return _connection;
-        }
-        finally
-        {
-            _connectionLock.Release();
-        }
-    }
 }

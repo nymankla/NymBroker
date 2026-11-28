@@ -31,7 +31,7 @@ Follow `write-endpoint` and `write-idempotency-store`. In addition for a queue-t
 
 ### 3. Schedule store
 
-Read `NymBroker.Core`'s `IScheduleStore` and `AddScheduleStore`, then copy the four files of `NymBroker.Scheduling.MySql` (`*ScheduleStore`, `*ScheduleSql`, `*ScheduleStoreSettings`, `NymBrokerBuilder*ScheduleExtensions`).
+Read `NymBroker.Core`'s `IScheduleStore` and `AddScheduleStore`, then copy the four files of `NymBroker.Scheduling.MySql` (`*ScheduleStore`, `*ScheduleSql`, `*ScheduleStoreSettings`, `NymBrokerBuilder*ScheduleExtensions`). The store delegates to the shared `ScheduleStoreCore` (`shared/Scheduling`, #144) and adds only its SQL and a nested `ScheduleDialect` (claim parameters; how it reads the last run and the claim result).
 
 - One row for each action name (`name`, `last_run_utc`). No cleanup.
 - The claim is one atomic statement that only moves `last_run_utc` forward. Two instances that claim the same run must give exactly one winner.

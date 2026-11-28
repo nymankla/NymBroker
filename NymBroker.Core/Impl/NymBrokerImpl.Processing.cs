@@ -55,13 +55,13 @@ internal sealed partial class NymBrokerImpl
     {
         run.RecordFailure(ex);
         _logger.LogError(ex, "Processing failed for a message from {Source}; returning Retry to the endpoint", run.Source);
-        return ProcessResult.Retry(ex);
+        return new ProcessResult.Retry(ex);
     }
 
     private static void RecordProcessingDuration(TagList tags, ProcessingRun run, ProcessResult? result, long startedAt)
     {
         tags.Add("outcome", run.Failed ? "failure" : "success");
-        tags.Add("result", result is { } done ? ResultTag(done.Outcome) : "cancelled");
+        tags.Add("result", result is { } done ? ResultTag(done) : "cancelled");
         NymBrokerDiagnostics.ProcessingDuration.Record(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, tags);
     }
 
@@ -79,7 +79,7 @@ internal sealed partial class NymBrokerImpl
         catch (BrokerStartFailedException ex)
         {
             _logger.LogWarning("A message from {Source} arrived while the broker failed to start; returning Retry to the endpoint", sourceEndpoint);
-            return ProcessResult.Retry(ex);
+            return new ProcessResult.Retry(ex);
         }
     }
 
@@ -117,13 +117,26 @@ internal sealed partial class NymBrokerImpl
     {
         await WireTapAsync(raw, ct);
 
-        decoding.TransformerFailure?.Throw();   // as if thrown here: ProcessAsync logs it and returns Retry
-        var decoded = decoding.Context;
-        if (decoded == null)
-            return decoding.DeserializeError is { } error
-                ? await DeadLetterUndecodableAsync(raw, error, run, ct)
-                : ProcessResult.Completed;   // the input transformer dropped it
+        // No discard arm: adding a Decoding case is a compile error here until it is handled.
+        return decoding switch
+        {
+            Decoding.Decoded d => await ProcessDecodedAsync(raw, d.Context, run, ct),
+            Decoding.Dropped => ProcessResult.Completed.Instance,   // the input transformer dropped it
+            Decoding.Undecodable u => await DeadLetterUndecodableAsync(raw, u.Error, run, ct),
+            Decoding.TransformerFailed f => Rethrow(f.Failure)
+        };
+    }
 
+    /// <summary>Rethrows the input transformer's exception as if thrown here: ProcessAsync logs it and returns Retry.</summary>
+    private static ProcessResult Rethrow(ExceptionDispatchInfo failure)
+    {
+        failure.Throw();
+        throw new UnreachableException();
+    }
+
+    /// <summary>A readable envelope: expiry, then the filters, then routing and dispatch.</summary>
+    private async Task<ProcessResult> ProcessDecodedAsync(byte[] raw, RawMessageContext decoded, ProcessingRun run, CancellationToken ct)
+    {
         StampReceived(decoded, run);
         using var logScope = _logger.BeginScope(new MessageLogScope(decoded, run.Source));
 
@@ -133,14 +146,9 @@ internal sealed partial class NymBrokerImpl
             return await DeadLetterAsync(raw, run, new DeadLetterCause(DeadLetterReasons.Expired, expired, null), ct);
 
         var context = ApplyFilters(decoded);
-        if (context == null) return ProcessResult.Completed;
-
-        if (context is not RawMessageContext rawContext)
-        {
-            _logger.LogWarning("Unexpected context type: {Type}", context.GetType().Name);
-            return ProcessResult.Completed;
-        }
-        return await ProcessFilteredAsync(raw, rawContext, run, ct);
+        return context is null
+            ? ProcessResult.Completed.Instance
+            : await ProcessFilteredAsync(raw, context, run, ct);
     }
 
     /// <summary>After the filters: reassembles a split part, or routes and dispatches (under an idempotency claim when configured).</summary>
@@ -151,7 +159,7 @@ internal sealed partial class NymBrokerImpl
         if (messageType == typeof(SplitMessage))
         {
             var split = _serializer.DeserializeMessageRegistered<SplitMessage>(context);
-            return split == null ? ProcessResult.Completed : await ProcessSplitPartAsync(raw, split, context, run, ct);
+            return split == null ? ProcessResult.Completed.Instance : await ProcessSplitPartAsync(raw, split, context, run, ct);
         }
 
         // Claimed after reassembly, so a split message is claimed once by its own ID, not per part.
@@ -161,29 +169,33 @@ internal sealed partial class NymBrokerImpl
     }
 
     /// <summary>
-    /// Copies raw bytes to every tap endpoint before processing. Tap endpoints see
-    /// all messages including those that will be filtered, expired, or dead-lettered.
+    /// The received bytes decoded before processing starts: exactly one of the cases, so a <c>switch</c> over it is
+    /// checked for completeness. <c>default</c> holds no case and is never produced.
     /// </summary>
-    private async Task WireTapAsync(byte[] raw, CancellationToken ct)
+    private union Decoding(Decoding.Decoded, Decoding.Dropped, Decoding.Undecodable, Decoding.TransformerFailed)
     {
-        foreach (var tapName in _wireTapEndpoints)
-        {
-            if (!_endpoints.TryGetValue(tapName, out var tapEndpoint))
-            {
-                _logger.LogWarning("Wire tap references unknown endpoint '{Endpoint}'", tapName);
-                continue;
-            }
-            try { await SendAsync(tapName, tapEndpoint, raw, ct); }
-            catch (Exception ex) { _logger.LogError(ex, "Wire tap failed for endpoint '{Endpoint}'", tapName); }
-        }
-    }
+        /// <summary>The envelope was read; processing continues with it.</summary>
+        public sealed record Decoded(RawMessageContext Context);
 
-    /// <summary>
-    /// The received bytes decoded before processing starts. <see cref="Context"/> is null when a transformer dropped the
-    /// message, the envelope could not be deserialized (<see cref="DeserializeError"/>), or the transformer threw
-    /// (<see cref="TransformerFailure"/>, rethrown once processing has started).
-    /// </summary>
-    private readonly record struct Decoding(IMessageContext? Context, Exception? DeserializeError, ExceptionDispatchInfo? TransformerFailure);
+        /// <summary>The input transformer returned null: the message is completed without processing.</summary>
+        public sealed record Dropped
+        {
+            public static readonly Dropped Instance = new();
+        }
+
+        /// <summary>The bytes are not a readable envelope (or could not be decrypted): dead-lettered.</summary>
+        public sealed record Undecodable(Exception Error);
+
+        /// <summary>The input transformer threw; rethrown once processing has started, so the message is retried.</summary>
+        public sealed record TransformerFailed(ExceptionDispatchInfo Failure);
+
+        /// <summary>The decoded context, for continuing the sender's trace before processing starts; null otherwise.</summary>
+        public RawMessageContext? Context => this switch
+        {
+            Decoded d => d.Context,
+            _ => null
+        };
+    }
 
     /// <summary>
     /// Decodes the raw bytes with the source's input transformer, the global one, or the envelope serializer, and then
@@ -198,17 +210,22 @@ internal sealed partial class NymBrokerImpl
 
         if (transformer != null)
         {
-            try { return new Decoding(transformer.Transform(raw.AsSpan(), sourceEndpoint), null, null); }
-            catch (Exception ex) { return new Decoding(null, null, ExceptionDispatchInfo.Capture(ex)); }
+            try
+            {
+                return transformer.Transform(raw.AsSpan(), sourceEndpoint) is { } transformed
+                    ? new Decoding.Decoded(transformed)
+                    : Decoding.Dropped.Instance;
+            }
+            catch (Exception ex) { return new Decoding.TransformerFailed(ExceptionDispatchInfo.Capture(ex)); }
         }
 
         try
         {
-            var context = _serializer.Deserialize(raw.AsSpan());
+            var context = _serializer.DeserializeRaw(raw.AsSpan());
             UnprotectReceived(context, sourceEndpoint, reassembled);
-            return new Decoding(context, null, null);
+            return new Decoding.Decoded(context);
         }
-        catch (Exception ex) { return new Decoding(null, ex, null); }
+        catch (Exception ex) { return new Decoding.Undecodable(ex); }
     }
 
     private Task<ProcessResult> DeadLetterUndecodableAsync(byte[] raw, Exception error, ProcessingRun run, CancellationToken ct)
@@ -253,12 +270,27 @@ internal sealed partial class NymBrokerImpl
     }
 
     /// <summary>Runs the filters in order; null when one of them drops the message.</summary>
-    private IMessageContext? ApplyFilters(IMessageContext context)
+    /// <summary>
+    /// Runs the filters in order. Returns null when one discards the message. A filter that returns a context other
+    /// than a <see cref="RawMessageContext"/> (the pipeline needs the undecoded payload it holds) fails the message like
+    /// a filter that throws: ProcessAsync logs it at Error and returns Retry, instead of acknowledging and losing it (#139).
+    /// </summary>
+    private RawMessageContext? ApplyFilters(RawMessageContext context)
     {
         foreach (var filter in _filters)
         {
-            if (filter.Filter(context) is not { } filtered) return null;
-            context = filtered;
+            switch (filter.Filter(context))
+            {
+                case null:
+                    return null;
+                case RawMessageContext filtered:
+                    context = filtered;
+                    break;
+                case var other:
+                    throw new InvalidOperationException(
+                        $"Filter '{filter.GetType().FullName}' returned a context of type '{other.GetType().FullName}'. " +
+                        "A filter must return the context it was given (changed in place), a RawMessageContext, or null to discard the message.");
+            }
         }
         return context;
     }
@@ -267,7 +299,7 @@ internal sealed partial class NymBrokerImpl
     {
         // Earlier parts are Completed; the part that completes the group carries the reassembled message's result.
         var reassembled = await _aggregator.AddAsync(split, context, ct);
-        if (reassembled == null) return ProcessResult.Completed;
+        if (reassembled == null) return ProcessResult.Completed.Instance;
 
         var decoded = Decompress(split, reassembled);
         if (decoded is null)
@@ -289,7 +321,7 @@ internal sealed partial class NymBrokerImpl
             throw;
         }
 
-        if (result.Outcome == ProcessOutcome.Retry)
+        if (result is ProcessResult.Retry)
             _aggregator.KeepForRetry(split.CorrelationId, reassembled);
         return result;
     }
@@ -307,12 +339,12 @@ internal sealed partial class NymBrokerImpl
         var (wasFannedOut, topicFailure) = await FanOutToTopicsAsync(raw, context, messageType, run, ct);
 
         if (wasRouted || wasFannedOut)
-            return topicFailure ?? ProcessResult.Completed;
+            return topicFailure ?? ProcessResult.Completed.Instance;
 
         if (messageType == null)
         {
             _logger.LogWarning("No consumer or route for unresolved message type '{MessageType}' from {Source}", context.MessageType, run.Source);
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }
 
         return await DispatchToConsumerAsync(raw, context, messageType, run, ct);
@@ -322,19 +354,19 @@ internal sealed partial class NymBrokerImpl
     private async ValueTask<ProcessResult> DispatchToConsumerAsync(byte[] raw, RawMessageContext context, Type messageType, ProcessingRun run, CancellationToken ct)
     {
         var message = _serializer.DeserializeMessageObjectRegistered(context, messageType);
-        if (message == null) return ProcessResult.Completed;
+        if (message == null) return ProcessResult.Completed.Instance;
 
         try
         {
             await InvokeConsumerAsync(messageType, message, context, ct);
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             run.RecordFailure(ex);
             var settlement = SettlementFor(run, retryOff: _noRetryMessageTypes.Contains(messageType));
             LogConsumerFailure(ex, messageType, settlement);
-            return await SettleFailureAsync(settlement, raw, run, DeadLetterCause.Of(ex is ConsumerTimeoutException ? DeadLetterReasons.ConsumerTimedOut : DeadLetterReasons.ConsumerFailed, ex), ct) ?? ProcessResult.Completed;
+            return await SettleFailureAsync(settlement, raw, run, DeadLetterCause.Of(ex is ConsumerTimeoutException ? DeadLetterReasons.ConsumerTimedOut : DeadLetterReasons.ConsumerFailed, ex), ct) ?? ProcessResult.Completed.Instance;
         }
     }
 
@@ -354,11 +386,11 @@ internal sealed partial class NymBrokerImpl
         }
     }
 
-    private static string ResultTag(ProcessOutcome outcome) => outcome switch
+    private static string ResultTag(ProcessResult result) => result switch
     {
-        ProcessOutcome.Completed => "completed",
-        ProcessOutcome.Retry => "retry",
-        _ => "dead_letter"
+        ProcessResult.Completed => "completed",
+        ProcessResult.Retry => "retry",
+        ProcessResult.DeadLetter => "dead_letter"
     };
 
     /// <summary>The log scope of one message: allocates one small object, and a boxed id only if a logger reads the scope.</summary>

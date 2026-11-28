@@ -160,21 +160,37 @@ internal static class SqlServerQueueSql
             """;
     }
 
+    /// <summary>Most rows one INSERT takes: the table value constructor's limit (and one parameter per row, under 2 100).</summary>
+    internal const int MaxRowsPerInsert = 1000;
+
     /// <summary>
-    /// Inserts a batch in one statement (atomic). <c>@items</c> is a JSON array of <c>{"i": index, "p": base64 payload}</c>;
-    /// OPENJSON decodes base64 into VARBINARY. <c>ORDER BY i</c> makes IDENTITY values — and delivery order — follow the batch.
+    /// Inserts up to <paramref name="slots"/> rows from <c>@p0</c>… <c>@p{slots-1}</c> (<c>VARBINARY(MAX)</c>), of which the
+    /// first <c>@count</c> are real (#146): the payloads travel as binary parameters instead of base64 inside NVARCHAR JSON,
+    /// about 2.7 times fewer bytes. <c>ORDER BY</c> on an <c>INSERT … SELECT</c> assigns the identity values in batch order.
+    /// Callers pass a <see cref="InsertSlots"/> size, so the plan cache holds a handful of statements, not one per count.
     /// </summary>
-    internal static string InsertMessages(string tableName)
+    internal static string InsertMessages(string tableName, int slots)
     {
         var table = QuoteQualifiedIdentifier(tableName);
+        var rows = string.Join(", ", Enumerable.Range(0, slots).Select(static i => $"({i}, @p{i})"));
         return $"""
             SET NOCOUNT ON;
             INSERT INTO {table}
                 (message_id, status, created_at_utc, attempt_count, payload)
-            SELECT NEWID(), {Pending}, SYSUTCDATETIME(), 0, items.payload
-            FROM OPENJSON(@items) WITH (i INT '$.i', payload VARBINARY(MAX) '$.p') AS items
-            ORDER BY items.i;
+            SELECT NEWID(), {Pending}, SYSUTCDATETIME(), 0, v.payload
+            FROM (VALUES
+                    {rows}) AS v(i, payload)
+            WHERE v.i < @count
+            ORDER BY v.i;
             """;
+    }
+
+    /// <summary>The statement size for <paramref name="rows"/> rows: the next power of two, capped at <see cref="MaxRowsPerInsert"/>.</summary>
+    internal static int InsertSlots(int rows)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(rows, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(rows, MaxRowsPerInsert);
+        return Math.Min((int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)rows), MaxRowsPerInsert);
     }
 
     /// <summary>

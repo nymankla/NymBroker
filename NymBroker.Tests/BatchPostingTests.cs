@@ -34,7 +34,7 @@ public sealed class BatchPostingTests
 
         public Task PostAsync(byte[] message, CancellationToken ct = default) { Single.Enqueue(message); return Task.CompletedTask; }
         public Task PostBatchAsync(IReadOnlyList<byte[]> messages, CancellationToken ct = default) { Batches.Enqueue(messages); return Task.CompletedTask; }
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     /// <summary>Implements only PostAsync, so it gets the interface's default PostBatchAsync.</summary>
@@ -42,7 +42,7 @@ public sealed class BatchPostingTests
     {
         public ConcurrentQueue<byte[]> Posted { get; } = new();
         public Task PostAsync(byte[] message, CancellationToken ct = default) { Posted.Enqueue(message); return Task.CompletedTask; }
-        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     public sealed class RecordingConsumer : IConsume<BatchOrder>

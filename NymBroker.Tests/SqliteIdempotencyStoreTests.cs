@@ -155,7 +155,7 @@ public sealed class SqliteIdempotencyStoreTests : IdempotencyStoreContractTests
         public EndpointMode Mode => EndpointMode.ReadWrite;
         public bool UsesNativeDeadLetter => true;
         public Task PostAsync(byte[] message, CancellationToken ct = default) => Task.CompletedTask;
-        public NymBroker.Core.Endpoint.HealthCheck.IHealthCheckResult HealthCheck() => NymBroker.Core.Endpoint.HealthCheck.HealthCheckResult.Healthy();
+        public System.Threading.Tasks.Task<NymBroker.Core.Endpoint.HealthCheck.IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => System.Threading.Tasks.Task.FromResult<NymBroker.Core.Endpoint.HealthCheck.IHealthCheckResult>(NymBroker.Core.Endpoint.HealthCheck.HealthCheckResult.Healthy());
         public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct) => Task.CompletedTask;
         public Task StopListeningAsync() => Task.CompletedTask;
     }
@@ -194,9 +194,9 @@ public sealed class SqliteIdempotencyStoreTests : IdempotencyStoreContractTests
             using (var reader = new StreamReader(stream))
                 json = await reader.ReadToEndAsync(Ct);
 
-            Assert.Equal(ProcessOutcome.Retry, (await broker.ProcessAsync(json, "Native", Ct)).Outcome);
-            Assert.Equal(ProcessOutcome.Completed, (await broker.ProcessAsync(json, "Native", Ct)).Outcome);
-            Assert.Equal(ProcessOutcome.Completed, (await broker.ProcessAsync(json, "Native", Ct)).Outcome);
+            Assert.IsType<ProcessResult.Retry>((await broker.ProcessAsync(json, "Native", Ct)).Value);
+            Assert.IsType<ProcessResult.Completed>((await broker.ProcessAsync(json, "Native", Ct)).Value);
+            Assert.IsType<ProcessResult.Completed>((await broker.ProcessAsync(json, "Native", Ct)).Value);
 
             Assert.Equal(2, FlakyOrderConsumer.CallsFor(order.Marker));
         }

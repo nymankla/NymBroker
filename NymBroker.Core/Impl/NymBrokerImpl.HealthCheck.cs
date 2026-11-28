@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using NymBroker.Core.Diagnostics;
 using NymBroker.Core.Endpoint;
@@ -60,9 +61,14 @@ internal sealed partial class NymBrokerImpl
     /// <summary>One endpoint's running check, with what is needed to report it if it doesn't finish in time.</summary>
     private sealed record EndpointCheck(string Name, EndpointMode Mode, Task<(EndpointHealth Health, string? FailureReason)> Task);
 
+    // Each endpoint's latest check. A check that outlives its timeout keeps running; the next health check reports on it
+    // instead of starting another, so an endpoint whose check hangs holds at most one task, not one per probe (#140).
+    private readonly ConcurrentDictionary<string, Task<(EndpointHealth Health, string? FailureReason)>> _runningChecks =
+        new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// Starts every endpoint's check in parallel, ordered by name, so the total time is about the slowest one. Task.Run
-    /// keeps an endpoint that only has the synchronous HealthCheck() (the default HealthCheckAsync) from blocking the caller.
+    /// keeps a HealthCheckAsync that blocks before its first await from holding up the caller and the other checks.
     /// </summary>
     private List<EndpointCheck> StartEndpointChecks(BrokerHealthCheckOptions options, CancellationToken ct)
         => _endpoints.OrderBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase)
@@ -70,11 +76,17 @@ internal sealed partial class NymBrokerImpl
             {
                 var (name, endpoint) = (kvp.Key, kvp.Value);
                 var mode = SafeMode(name, endpoint);
-                var critical = options.IsCritical(name);
-                return new EndpointCheck(name, mode,
-                    Task.Run(() => CheckEndpointAsync(name, endpoint, mode, critical, ct), CancellationToken.None));
+                return new EndpointCheck(name, mode, StartOrJoinCheck(name, endpoint, mode, options.IsCritical(name), ct));
             })
             .ToList();
+
+    /// <summary>The endpoint's check still running from an earlier health check, or a new one.</summary>
+    private Task<(EndpointHealth Health, string? FailureReason)> StartOrJoinCheck(string name, IEndPoint endpoint,
+        EndpointMode mode, bool critical, CancellationToken ct)
+    {
+        Task<(EndpointHealth, string?)> Start() => Task.Run(() => CheckEndpointAsync(name, endpoint, mode, critical, ct), CancellationToken.None);
+        return _runningChecks.AddOrUpdate(name, _ => Start(), (_, running) => running.IsCompleted ? Start() : running);
+    }
 
     /// <summary>Waits until every check has finished or the timeout has passed; only the caller's cancellation throws.</summary>
     private static async Task WaitForChecksAsync(List<EndpointCheck> checks, TimeSpan timeout, CancellationToken ct)

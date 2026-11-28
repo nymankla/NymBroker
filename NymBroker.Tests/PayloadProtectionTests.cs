@@ -150,7 +150,7 @@ public sealed class PayloadProtectionTests
 
         var result = await receiver.Broker.ProcessAsync(wire, "In", Ct);
 
-        Assert.Equal(ProcessOutcome.Completed, result.Outcome);
+        Assert.IsType<ProcessResult.Completed>(result.Value);
         using var forwarded = JsonDocument.Parse(Assert.Single(await DrainAsync(receiver["Plain"])));
         Assert.Equal(Secret, forwarded.RootElement.GetProperty("message").GetProperty("card").GetString());
         Assert.False(forwarded.RootElement.TryGetProperty("protection", out _));
@@ -190,7 +190,7 @@ public sealed class PayloadProtectionTests
 
         var result = await receiver.Broker.ProcessAsync(wire, "In", Ct);
 
-        Assert.Equal(ProcessOutcome.Completed, result.Outcome);   // Memory: the broker dead-letters it itself
+        Assert.IsType<ProcessResult.Completed>(result.Value);   // Memory: the broker dead-letters it itself
         Assert.Empty(await DrainAsync(receiver["Plain"]));
         var dead = Assert.Single(await DrainAsync(receiver["Dlq"]));
         Assert.DoesNotContain(Secret, dead);

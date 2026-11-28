@@ -15,7 +15,8 @@
     <PackageTags>NymBroker;messaging;message-processing;message-queue;message-broker;integration;eip;enterprise-integration-patterns;pubsub;routing;dead-letter</PackageTags>
     <Deterministic>true</Deterministic>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
-    <TreatWarningsAsErrors Condition="'$(CI)' == 'true'">true</TreatWarningsAsErrors>
+    <!-- Always, not only in CI: the definition of done is 0 warnings, so a local build fails the same way CI does. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'NymBroker.Core' Or $(MSBuildProjectName.StartsWith('NymBroker.Endpoint.')) Or $(MSBuildProjectName.StartsWith('NymBroker.Idempotency.')) Or $(MSBuildProjectName.StartsWith('NymBroker.Scheduling.')) Or $(MSBuildProjectName.StartsWith('NymBroker.Outbox.')) Or '$(MSBuildProjectName)' == 'NymBroker.Dashboard'">
@@ -29,6 +30,8 @@
   </ItemGroup>
   <PropertyGroup Condition="'$(IsNymBrokerPackage)' == 'true'">
     <EnablePackageValidation>true</EnablePackageValidation>
+    <!-- Trim and AOT analyzers (#147); a package whose dependency is not AOT-safe turns it off in its project file. -->
+    <IsAotCompatible>true</IsAotCompatible>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <!-- A comment on every public member is not required; a wrong cref or malformed comment still warns. -->
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
