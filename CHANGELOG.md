@@ -4,6 +4,10 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Fixed
+
+- A filter that returned a context of another type than the one it was given (for example a new `MessageContext<T>`) got the message completed and lost, with only a warning in the log (#139). It is now treated like a filter that throws: logged at `Error`, and the message is retried. Return the context (changed in place), a `RawMessageContext`, or `null` to discard.
+
 ## [0.28.1] - 2026-11-21
 
 ### Added

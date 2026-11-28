@@ -90,6 +90,25 @@ public sealed class MessageFlowTests
         Assert.Equal(7, Assert.Single(consumer.Received).Id);
     }
 
+    [Fact]
+    public async Task ProcessAsync_FilterReturnsAnotherContextType_ReturnsRetryInsteadOfDroppingTheMessage()
+    {
+        // #139: a filter that returned its own IMessageContext got the message acknowledged (Completed) and lost.
+        var consumer = new OrderConsumer();
+        var (broker, provider) = CreateBroker(nameof(OrderConsumer), consumer);
+        await using var _ = provider;
+        broker.AddFilter(new CallbackFilter(_ => new MessageContext<OrderMessage> { Message = new OrderMessage { Id = 1 } }));
+
+        var result = await broker.ProcessAsync(
+            await SerializeAsync(provider.GetRequiredService<MessageSerializerJson>(), new OrderMessage { Id = 7 }),
+            "Source",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(Core.Endpoint.ProcessOutcome.Retry, result.Outcome);
+        Assert.IsType<InvalidOperationException>(result.Exception);
+        Assert.Empty(consumer.Received);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData(" ")]

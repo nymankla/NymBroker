@@ -133,14 +133,9 @@ internal sealed partial class NymBrokerImpl
             return await DeadLetterAsync(raw, run, new DeadLetterCause(DeadLetterReasons.Expired, expired, null), ct);
 
         var context = ApplyFilters(decoded);
-        if (context == null) return ProcessResult.Completed;
-
-        if (context is not RawMessageContext rawContext)
-        {
-            _logger.LogWarning("Unexpected context type: {Type}", context.GetType().Name);
-            return ProcessResult.Completed;
-        }
-        return await ProcessFilteredAsync(raw, rawContext, run, ct);
+        return context == null
+            ? ProcessResult.Completed
+            : await ProcessFilteredAsync(raw, context, run, ct);
     }
 
     /// <summary>After the filters: reassembles a split part, or routes and dispatches (under an idempotency claim when configured).</summary>
@@ -253,12 +248,31 @@ internal sealed partial class NymBrokerImpl
     }
 
     /// <summary>Runs the filters in order; null when one of them drops the message.</summary>
-    private IMessageContext? ApplyFilters(IMessageContext context)
+    /// <summary>
+    /// Runs the filters in order. Returns null when one discards the message. A filter that returns a context other
+    /// than a <see cref="RawMessageContext"/> (the pipeline needs the undecoded payload it holds) fails the message like
+    /// a filter that throws: ProcessAsync logs it at Error and returns Retry, instead of acknowledging and losing it (#139).
+    /// </summary>
+    private RawMessageContext? ApplyFilters(IMessageContext decoded)
     {
+        // The serializer and input transformers always produce a RawMessageContext.
+        if (decoded is not RawMessageContext context)
+            throw new InvalidOperationException($"The decoded message has the unexpected context type '{decoded.GetType().FullName}'.");
+
         foreach (var filter in _filters)
         {
-            if (filter.Filter(context) is not { } filtered) return null;
-            context = filtered;
+            switch (filter.Filter(context))
+            {
+                case null:
+                    return null;
+                case RawMessageContext filtered:
+                    context = filtered;
+                    break;
+                case var other:
+                    throw new InvalidOperationException(
+                        $"Filter '{filter.GetType().FullName}' returned a context of type '{other.GetType().FullName}'. " +
+                        "A filter must return the context it was given (changed in place), a RawMessageContext, or null to discard the message.");
+            }
         }
         return context;
     }
