@@ -1,6 +1,5 @@
 using System.Data;
 using System.Data.Common;
-using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using NpgsqlTypes;
@@ -20,7 +19,6 @@ public sealed class PostgresIdempotencyStore : IExpiringIdempotencyStore, ITrans
     private readonly ILogger<PostgresIdempotencyStore> _logger;
     private readonly NpgsqlDataSource _dataSource;
     private readonly string _claimSql;
-    private readonly string _existingStatusSql;
     private readonly string _completeSql;
     private readonly string _releaseSql;
     private readonly string _deleteExpiredSql;
@@ -34,7 +32,6 @@ public sealed class PostgresIdempotencyStore : IExpiringIdempotencyStore, ITrans
         _logger = logger;
         _dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
         _claimSql = PostgresIdempotencySql.Claim(settings.TableName);
-        _existingStatusSql = PostgresIdempotencySql.ExistingStatus(settings.TableName);
         _completeSql = PostgresIdempotencySql.Complete(settings.TableName);
         _releaseSql = PostgresIdempotencySql.Release(settings.TableName);
         _deleteExpiredSql = PostgresIdempotencySql.DeleteExpired(settings.TableName);
@@ -48,14 +45,13 @@ public sealed class PostgresIdempotencyStore : IExpiringIdempotencyStore, ITrans
         AddGuid(command, messageId);
         command.Parameters.AddWithValue("leaseSeconds", _settings.LeaseSeconds);
 
-        if (await command.ExecuteScalarAsync(ct) is not null)
-            return IdempotencyClaimResult.Claimed;
-
-        await using var statusCommand = new NpgsqlCommand(_existingStatusSql, connection);
-        AddGuid(statusCommand, messageId);
-        return Convert.ToInt16(await statusCommand.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture) == PostgresIdempotencySql.Completed
-            ? IdempotencyClaimResult.Duplicate
-            : IdempotencyClaimResult.InProgress;
+        // One round trip on every path (#150); no row: the conflicting row vanished in between, so let the transport retry.
+        return await command.ExecuteScalarAsync(ct) switch
+        {
+            PostgresIdempotencySql.ClaimedResult => IdempotencyClaimResult.Claimed,
+            PostgresIdempotencySql.DuplicateResult => IdempotencyClaimResult.Duplicate,
+            _ => IdempotencyClaimResult.InProgress
+        };
     }
 
     public async ValueTask CompleteAsync(Guid messageId, CancellationToken ct = default)

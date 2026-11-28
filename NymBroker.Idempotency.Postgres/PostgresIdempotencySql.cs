@@ -33,27 +33,39 @@ internal static class PostgresIdempotencySql
             """;
     }
 
+    // Claim outcomes, the single column the Claim statement returns.
+    internal const int ClaimedResult = 0;
+    internal const int DuplicateResult = 1;
+    internal const int InProgressResult = 2;
+
+    /// <summary>
+    /// Claims in one statement (#150): the upsert takes a new or expired row; when it takes nothing, the live row's status
+    /// says Duplicate or InProgress. No row at all: the conflicting row is not visible to this statement yet (committed
+    /// after it started) or vanished in between, so the caller treats it as InProgress and the transport retries.
+    /// </summary>
     internal static string Claim(string tableName)
     {
         var table = QuoteQualifiedIdentifier(tableName);
         return $"""
-            INSERT INTO {table} AS target_row
-                (message_id, status, expires_at_utc, created_at_utc)
-            VALUES
-                (@id, {InProgress}, NOW() + (@leaseSeconds * INTERVAL '1 second'), NOW())
-            ON CONFLICT (message_id) DO UPDATE
-                SET status = {InProgress},
-                    expires_at_utc = NOW() + (@leaseSeconds * INTERVAL '1 second')
-                WHERE target_row.expires_at_utc <= NOW()
-            RETURNING message_id;
+            WITH claimed AS (
+                INSERT INTO {table} AS target_row
+                    (message_id, status, expires_at_utc, created_at_utc)
+                VALUES
+                    (@id, {InProgress}, NOW() + (@leaseSeconds * INTERVAL '1 second'), NOW())
+                ON CONFLICT (message_id) DO UPDATE
+                    SET status = {InProgress},
+                        expires_at_utc = NOW() + (@leaseSeconds * INTERVAL '1 second')
+                    WHERE target_row.expires_at_utc <= NOW()
+                RETURNING {ClaimedResult} AS outcome
+            )
+            SELECT outcome FROM claimed
+            UNION ALL
+            SELECT CASE WHEN status = {Completed} THEN {DuplicateResult} ELSE {InProgressResult} END
+            FROM {table}
+            WHERE message_id = @id AND expires_at_utc > NOW() AND NOT EXISTS (SELECT 1 FROM claimed)
+            LIMIT 1;
             """;
     }
-
-    internal static string ExistingStatus(string tableName)
-        => $"""
-            SELECT status FROM {QuoteQualifiedIdentifier(tableName)}
-            WHERE message_id = @id AND expires_at_utc > NOW()
-            """;
 
     internal static string Complete(string tableName)
     {
