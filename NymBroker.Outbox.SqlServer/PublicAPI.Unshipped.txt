@@ -1,1 +1,3 @@
 #nullable enable
+NymBroker.Outbox.SqlServer.NymBrokerBuilderSqlServerOutboxExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
+NymBroker.Outbox.SqlServer.NymBrokerBuilderSqlServerOutboxExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddSqlServerOutbox(NymBroker.Outbox.SqlServer.SqlServerOutboxSettings? settings = null, System.Action<NymBroker.Core.Outbox.OutboxOptions!>? configure = null) -> NymBroker.Core.Factory.NymBrokerBuilder!

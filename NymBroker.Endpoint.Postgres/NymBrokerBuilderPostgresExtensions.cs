@@ -9,40 +9,41 @@ namespace NymBroker.Endpoint.Postgres;
 
 public static class NymBrokerBuilderPostgresExtensions
 {
-    /// <summary>
-    /// Registers a PostgreSQL queue endpoint. Every PostgreSQL endpoint and store the builder registers with the same
-    /// connection string shares one <see cref="NpgsqlDataSource"/>, and so one connection pool (#138).
-    /// </summary>
-    public static NymBrokerBuilder AddPostgresEndPoint(
-        this NymBrokerBuilder builder, string name, PostgresSettings? settings = null,
-        EndpointMode mode = EndpointMode.ReadWrite)
+    extension(NymBrokerBuilder builder)
     {
-        var s = settings ?? new PostgresSettings();
-        return builder.AddPostgresEndPoint(name, s, PostgresDataSources.Shared(builder.Services, s.ConnectionString), mode);
-    }
-
-    // RS0026: the overloads differ in a required parameter (Func<IServiceProvider, NpgsqlDataSource>), so calls are never ambiguous.
+        // RS0026: the overloads differ in a required parameter (Func<IServiceProvider, NpgsqlDataSource>), so calls are never ambiguous.
 #pragma warning disable RS0026
-    /// <summary>
-    /// Registers a PostgreSQL queue endpoint on the application's own data source, for example
-    /// <c>sp =&gt; sp.GetRequiredService&lt;NpgsqlDataSource&gt;()</c> after <c>AddNpgsqlDataSource</c>, so the endpoint shares
-    /// the application's connection pool. The endpoint does not dispose it; <see cref="PostgresSettings.ConnectionString"/>
-    /// is not used.
-    /// </summary>
-    public static NymBrokerBuilder AddPostgresEndPoint(
-        this NymBrokerBuilder builder, string name, PostgresSettings settings, Func<IServiceProvider, NpgsqlDataSource> dataSource,
-        EndpointMode mode = EndpointMode.ReadWrite)
-    {
-        ArgumentNullException.ThrowIfNull(settings);
-        ArgumentNullException.ThrowIfNull(dataSource);
-        builder.Services.AddKeyedSingleton<IEndPoint>(name,
-            (sp, _) => new PostgresEndPoint(name, settings, sp.GetRequiredService<ILogger<PostgresEndPoint>>(), mode, dataSource(sp)));
-        builder.RegisterEndpoint(name);
-        return builder;
-    }
+        /// <summary>
+        /// Registers a PostgreSQL queue endpoint. Every PostgreSQL endpoint and store the builder registers with the same
+        /// connection string shares one <see cref="NpgsqlDataSource"/>, and so one connection pool (#138).
+        /// </summary>
+        public NymBrokerBuilder AddPostgresEndPoint(string name, PostgresSettings? settings = null,
+            EndpointMode mode = EndpointMode.ReadWrite)
+        {
+            var s = settings ?? new PostgresSettings();
+            return builder.AddPostgresEndPoint(name, s, PostgresDataSources.Shared(builder.Services, s.ConnectionString), mode);
+        }
+
+        /// <summary>
+        /// Registers a PostgreSQL queue endpoint on the application's own data source, for example
+        /// <c>sp =&gt; sp.GetRequiredService&lt;NpgsqlDataSource&gt;()</c> after <c>AddNpgsqlDataSource</c>, so the endpoint shares
+        /// the application's connection pool. The endpoint does not dispose it; <see cref="PostgresSettings.ConnectionString"/>
+        /// is not used.
+        /// </summary>
+        public NymBrokerBuilder AddPostgresEndPoint(string name, PostgresSettings settings, Func<IServiceProvider, NpgsqlDataSource> dataSource,
+            EndpointMode mode = EndpointMode.ReadWrite)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            ArgumentNullException.ThrowIfNull(dataSource);
+            builder.Services.AddKeyedSingleton<IEndPoint>(name,
+                (sp, _) => new PostgresEndPoint(name, settings, sp.GetRequiredService<ILogger<PostgresEndPoint>>(), mode, dataSource(sp)));
+            builder.RegisterEndpoint(name);
+            return builder;
+        }
 #pragma warning restore RS0026
 
-    public static NymBrokerBuilder WithPostgres(this NymBrokerBuilder builder)
-        => builder.AddConfiguredEndPoints(EndPointType.Postgres,
-            ep => builder.AddPostgresEndPoint(ep.Name, ep.GetSettings(PostgresJsonContext.Default.PostgresSettings), ep.Mode));
+        public NymBrokerBuilder WithPostgres()
+            => builder.AddConfiguredEndPoints(EndPointType.Postgres,
+                ep => builder.AddPostgresEndPoint(ep.Name, ep.GetSettings(PostgresJsonContext.Default.PostgresSettings), ep.Mode));
+    }
 }

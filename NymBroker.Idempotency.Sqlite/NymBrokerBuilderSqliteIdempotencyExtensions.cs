@@ -7,18 +7,21 @@ namespace NymBroker.Idempotency.Sqlite;
 
 public static class NymBrokerBuilderSqliteIdempotencyExtensions
 {
-    /// <summary>
-    /// Makes the broker an idempotent receiver backed by a SQLite table (single host). A hosted service deletes expired rows
-    /// unless <see cref="SqliteIdempotencySettings.CleanupInterval"/> is zero.
-    /// </summary>
-    public static NymBrokerBuilder AddSqliteIdempotency(this NymBrokerBuilder builder, SqliteIdempotencySettings? settings = null)
+    extension(NymBrokerBuilder builder)
     {
-        var s = settings ?? new SqliteIdempotencySettings();
-        s.Validate();
+        /// <summary>
+        /// Makes the broker an idempotent receiver backed by a SQLite table (single host). A hosted service deletes expired rows
+        /// unless <see cref="SqliteIdempotencySettings.CleanupInterval"/> is zero.
+        /// </summary>
+        public NymBrokerBuilder AddSqliteIdempotency(SqliteIdempotencySettings? settings = null)
+        {
+            var s = settings ?? new SqliteIdempotencySettings();
+            s.Validate();
 
-        builder.Services.RemoveAll<SqliteIdempotencySettings>();
-        builder.Services.AddSingleton(s);
-        return builder.AddIdempotencyStore(
-            sp => new SqliteIdempotencyStore(s, sp.GetRequiredService<ILogger<SqliteIdempotencyStore>>()), s.CleanupInterval, s.TableName);
+            builder.Services.RemoveAll<SqliteIdempotencySettings>();
+            builder.Services.AddSingleton(s);
+            return builder.AddIdempotencyStore(
+                sp => new SqliteIdempotencyStore(s, sp.GetRequiredService<ILogger<SqliteIdempotencyStore>>()), s.CleanupInterval, s.TableName);
+        }
     }
 }

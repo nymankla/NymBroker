@@ -1,2 +1,5 @@
 #nullable enable
 NymBroker.Endpoint.RabbitMq.RabbitMqEndPoint.HealthCheckAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NymBroker.Core.Endpoint.HealthCheck.IHealthCheckResult!>!
+NymBroker.Endpoint.RabbitMq.NymBrokerBuilderRabbitMqExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
+NymBroker.Endpoint.RabbitMq.NymBrokerBuilderRabbitMqExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddRabbitMqEndPoint(string! name, NymBroker.Endpoint.RabbitMq.RabbitMqSettings? settings = null, NymBroker.Core.Endpoint.EndpointMode mode = NymBroker.Core.Endpoint.EndpointMode.ReadWrite) -> NymBroker.Core.Factory.NymBrokerBuilder!
+NymBroker.Endpoint.RabbitMq.NymBrokerBuilderRabbitMqExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).WithRabbitMq() -> NymBroker.Core.Factory.NymBrokerBuilder!

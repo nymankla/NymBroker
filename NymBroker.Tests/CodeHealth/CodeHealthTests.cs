@@ -60,10 +60,6 @@ public sealed class CodeHealthTests
         new("NymBrokerImpl.PostBatchAsync", "Parameters", 5,
             ShippedApi + "It implements INymBroker.PostBatchAsync, whose optional splitThresholdBytes, compress and " +
             "correlationId match the other post methods."),
-        new("NymBrokerBuilderPostgresExtensions.AddPostgresEndPoint", "Parameters", 5,
-            "Every endpoint registers as Add…EndPoint(name, settings, mode); this overload (#138) adds only the application's " +
-            "data source. Dropping mode would leave no way to register a write-only endpoint on it, and a parameter object for " +
-            "one extra argument would be the only one among the endpoint registrations."),
         new("PostgresQueueSql.CreateSchema", "Lines", 39, SqlScript),
         new("SqlServerQueueSql.CreateSchema", "Lines", 45, SqlScript),
         new("SqlServerIdempotencySql.CreateSchema", "Lines", 41, SqlScript),
