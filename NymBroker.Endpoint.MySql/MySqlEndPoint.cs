@@ -4,6 +4,7 @@ using MySqlConnector;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Endpoint.HealthCheck;
 using NymBroker.Core.Endpoint.Queue;
+using NymBroker.Shared;
 
 namespace NymBroker.Endpoint.MySql;
 
@@ -26,7 +27,7 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
     private readonly AsyncOnce _schema = new();
     private readonly string _name;
     private readonly string _table;
-    private readonly Listener _listener;
+    private readonly QueueTableListener _listener;
     private readonly string _insertSql;
     private readonly string _insertDeferredSql;
     private readonly string _finalizeAndLockSql;
@@ -51,7 +52,8 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
         _finalizeSql = MySqlQueueSql.Finalize(_table);
         _deleteCompletedSql = MySqlQueueSql.DeleteCompleted(_table);
         _deleteFailedSql = MySqlQueueSql.DeleteFailed(_table);
-        _listener = new Listener(this);
+        _listener = new QueueTableListener(name, settings, logger,
+            new QueueTableOperations(FinalizeAndClaimAsync, FinalizeAsync, PromoteDueAsync, DeleteFinishedAsync));
     }
 
     /// <summary>Dead-letters by marking the row <c>Failed</c> immediately, with the reason in <c>last_error</c>.</summary>
@@ -105,12 +107,7 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
     public IHealthCheckResult HealthCheck() => HealthCheckAsync().GetAwaiter().GetResult();
 
     public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken cancellationToken = default)
-        => HealthCheckResult.FromProbeAsync("MySQL", _name, _logger, async ct =>
-        {
-            await using var conn = await OpenConnectionAsync(ct);
-            await using var cmd = new MySqlCommand("SELECT 1", conn);
-            _ = await cmd.ExecuteScalarAsync(ct);
-        }, cancellationToken: cancellationToken);
+        => QueueHealth.SelectOneAsync("MySQL", _name, _logger, async ct => await OpenConnectionAsync(ct), cancellationToken);
 
     public async ValueTask DisposeAsync() => await StopListeningAsync();
 
@@ -286,19 +283,4 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
     }
 
     private sealed record FinalizeItem(long Id, int Attempt, int Status, string? Error);
-
-    /// <summary>The shared queue loop over this endpoint's finalize-and-claim statements.</summary>
-    private sealed class Listener(MySqlEndPoint owner) : LeasedQueueListener(owner._name, owner._settings, owner._logger)
-    {
-        protected override Task<IReadOnlyList<QueueMessage>> FinalizeAndClaimAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
-            => owner.FinalizeAndClaimAsync(outcomes, ct);
-
-        protected override Task FinalizeAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
-            => owner.FinalizeAsync(outcomes, ct);
-
-        protected override Task<int> PromoteDueAsync(CancellationToken ct) => owner.PromoteDueAsync(ct);
-
-        protected override Task<int> DeleteFinishedAsync(QueueMessageStatus status, int olderThanSeconds, CancellationToken ct)
-            => owner.DeleteFinishedAsync(status, olderThanSeconds, ct);
-    }
 }

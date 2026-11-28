@@ -15,6 +15,7 @@
     <SharedSource Include="$(MSBuildThisFileDirectory)shared\SqlServer\*.cs" Condition="$(MSBuildProjectName.EndsWith('.SqlServer'))" />
     <SharedSource Include="$(MSBuildThisFileDirectory)shared\MySql\*.cs" Condition="$(MSBuildProjectName.EndsWith('.MySql'))" />
     <SharedSource Include="$(MSBuildThisFileDirectory)shared\Inspection\*.cs" Condition="$(MSBuildProjectName.StartsWith('NymBroker.Endpoint.')) And ($(MSBuildProjectName.EndsWith('.Sqlite')) Or $(MSBuildProjectName.EndsWith('.Postgres')) Or $(MSBuildProjectName.EndsWith('.SqlServer')) Or $(MSBuildProjectName.EndsWith('.MySql')))" />
+    <SharedSource Include="$(MSBuildThisFileDirectory)shared\Queue\*.cs" Condition="$(MSBuildProjectName.StartsWith('NymBroker.Endpoint.')) And ($(MSBuildProjectName.EndsWith('.Sqlite')) Or $(MSBuildProjectName.EndsWith('.Postgres')) Or $(MSBuildProjectName.EndsWith('.SqlServer')) Or $(MSBuildProjectName.EndsWith('.MySql')))" />
     <SharedSource Include="$(MSBuildThisFileDirectory)shared\Idempotency\*.cs" Condition="$(MSBuildProjectName.StartsWith('NymBroker.Idempotency.'))" />
     <SharedSource Include="$(MSBuildThisFileDirectory)shared\Scheduling\*.cs" Condition="$(MSBuildProjectName.StartsWith('NymBroker.Scheduling.'))" />
     <SharedSource Include="$(MSBuildThisFileDirectory)shared\Outbox\*.cs" Condition="$(MSBuildProjectName.StartsWith('NymBroker.Outbox.'))" />

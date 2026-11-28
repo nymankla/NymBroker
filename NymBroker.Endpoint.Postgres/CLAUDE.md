@@ -1,6 +1,6 @@
 # NymBroker.Endpoint.Postgres
 
-`PostgresEndPoint` — a lease-based queue table on Npgsql, same lifecycle as SQLite (`Pending → InProgress → Completed | Failed`). A private nested `Listener : LeasedQueueListener` overrides `FinalizeAndClaimAsync`, `FinalizeAsync`, `WaitWhenIdleAsync` (LISTEN/NOTIFY) and `OnLoopExitAsync`. SQL in `PostgresQueueSql`.
+`PostgresEndPoint` — a lease-based queue table on Npgsql, same lifecycle as SQLite (`Pending → InProgress → Completed | Failed`). A private nested `Listener` derives from the shared `QueueTableListener` (`shared/Queue`; the data access is passed as `QueueTableOperations`) and adds `WaitWhenIdleAsync` (LISTEN/NOTIFY) and `OnLoopExitAsync`. The health check is the shared `QueueHealth.SelectOneAsync`. SQL in `PostgresQueueSql`.
 
 - **Claim**: `SELECT … FOR UPDATE SKIP LOCKED`, so several application instances can poll one table without a process-wide lock.
 - **Polling**: back to back while batches are non-empty; only after an empty poll does it wait for `NOTIFY` or `PollInterval`. (Waiting after every batch capped throughput at `BatchSize / PollInterval`.) `MaxConcurrentCalls` (default 1, #126) handles a claimed batch in parallel inside `LeasedQueueListener`; nothing endpoint-specific.

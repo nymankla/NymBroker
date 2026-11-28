@@ -113,13 +113,7 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
     public IHealthCheckResult HealthCheck() => HealthCheckAsync().GetAwaiter().GetResult();
 
     public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken cancellationToken = default)
-        => HealthCheckResult.FromProbeAsync("PostgreSQL", _name, _logger, async ct =>
-        {
-            await using var conn = await OpenConnectionAsync(ct);
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT 1";
-            _ = await cmd.ExecuteScalarAsync(ct);
-        }, cancellationToken: cancellationToken);
+        => QueueHealth.SelectOneAsync("PostgreSQL", _name, _logger, async ct => await OpenConnectionAsync(ct), cancellationToken);
 
     public async ValueTask DisposeAsync()
     {
@@ -280,21 +274,11 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
         await transaction.CommitAsync(ct);
     }
 
-    /// <summary>The shared queue loop, plus waiting for a NOTIFY instead of the full poll interval when idle.</summary>
-    private sealed class Listener(PostgresEndPoint owner) : LeasedQueueListener(owner._name, owner._settings, owner._logger)
+    /// <summary>The shared queue loop over this table, plus waiting for a NOTIFY instead of the full poll interval when idle.</summary>
+    private sealed class Listener(PostgresEndPoint owner) : QueueTableListener(owner._name, owner._settings, owner._logger,
+        new QueueTableOperations(owner.FinalizeAndClaimAsync, owner.FinalizeAsync, owner.PromoteDueAsync, owner.DeleteFinishedAsync))
     {
         private NpgsqlConnection? _notificationConnection;
-
-        protected override Task<IReadOnlyList<QueueMessage>> FinalizeAndClaimAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
-            => owner.FinalizeAndClaimAsync(outcomes, ct);
-
-        protected override Task FinalizeAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
-            => owner.FinalizeAsync(outcomes, ct);
-
-        protected override Task<int> PromoteDueAsync(CancellationToken ct) => owner.PromoteDueAsync(ct);
-
-        protected override Task<int> DeleteFinishedAsync(QueueMessageStatus status, int olderThanSeconds, CancellationToken ct)
-            => owner.DeleteFinishedAsync(status, olderThanSeconds, ct);
 
         /// <summary>
         /// Waits for a NOTIFY (or <see cref="PostgresSettings.PollInterval"/>, whichever comes first). If the LISTEN
