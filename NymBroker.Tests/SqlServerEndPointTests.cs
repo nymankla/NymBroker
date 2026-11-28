@@ -416,6 +416,66 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
         Assert.Equal(0, await CountAsync("1 = 1"));
     }
 
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(3, 4)]
+    [InlineData(64, 64)]
+    [InlineData(65, 128)]
+    [InlineData(600, 1000)]
+    [InlineData(1000, 1000)]
+    public void InsertSlots_RoundsUpToAFewStatementSizes(int rows, int expected)
+        => Assert.Equal(expected, SqlServerQueueSql.InsertSlots(rows));
+
+    [Fact]
+    public void InsertMessages_BindsPayloadsAsParameters_NotJson()
+    {
+        // #146: base64 inside NVARCHAR JSON sent about 2.7 times the payload bytes.
+        var sql = SqlServerQueueSql.InsertMessages("dbo.queue", 4);
+
+        Assert.DoesNotContain("OPENJSON", sql);
+        Assert.Contains("(0, @p0), (1, @p1), (2, @p2), (3, @p3)", sql);
+        Assert.Contains("WHERE v.i < @count", sql);
+        Assert.Contains("ORDER BY v.i", sql);
+    }
+
+    [Fact]
+    public async Task PostBatch_LargerThanOneInsert_KeepsOrderAcrossChunks()
+    {
+        RequireSqlServer();
+        var ep = CreateEndPoint();
+        var sent = Enumerable.Range(0, SqlServerQueueSql.MaxRowsPerInsert + 500).Select(i => $"m{i}").ToList();
+        var received = new ConcurrentQueue<string>();
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await ep.PostBatchAsync(sent.Select(s => Encoding.UTF8.GetBytes(s)).ToList(), TestContext.Current.CancellationToken);
+        await ep.StartListeningAsync((raw, _) =>
+        {
+            received.Enqueue(Encoding.UTF8.GetString(raw));
+            if (received.Count == sent.Count) done.TrySetResult();
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
+        }, TestContext.Current.CancellationToken);
+
+        await done.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+        await ep.StopListeningAsync();
+
+        Assert.Equal(sent, received);
+    }
+
+    [Fact]
+    public async Task PostBatch_LargerThanOneInsert_IsAtomic_AFailingRowInTheSecondChunkInsertsNothing()
+    {
+        RequireSqlServer();
+        var ep = CreateEndPoint();
+        await TestWait.UntilHealthyAsync(ep);   // creates the table
+        await ExecuteAsync($"ALTER TABLE {_tableName} ADD CONSTRAINT ck_no_boom CHECK (DATALENGTH(payload) <> 4)");
+        var batch = Enumerable.Range(0, SqlServerQueueSql.MaxRowsPerInsert + 10).Select(_ => "ok!!!"u8.ToArray()).ToList();
+        batch[^1] = "boom"u8.ToArray();   // in the second chunk
+
+        await Assert.ThrowsAnyAsync<Exception>(() => ep.PostBatchAsync(batch, TestContext.Current.CancellationToken));
+
+        Assert.Equal(0, await CountAsync("1 = 1"));
+    }
+
     [Fact]
     public async Task PostBatch_BinaryPayloads_RoundTripUnchanged()
     {
