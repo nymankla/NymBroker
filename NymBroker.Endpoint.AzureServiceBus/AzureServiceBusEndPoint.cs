@@ -19,13 +19,26 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
     private readonly AzureServiceBusSettings _settings;
     private readonly ILogger<AzureServiceBusEndPoint> _logger;
     private readonly Lazy<ServiceBusClient> _client;
+    // False when the client comes from the builder's shared ServiceBusClients (#138), which disposes it.
+    private readonly bool _ownsClient;
     private readonly Lazy<ServiceBusSender> _sender;
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
     private ServiceBusProcessor? _processor;
 
+    /// <summary>Creates the endpoint with a <see cref="ServiceBusClient"/> (one AMQP connection) of its own.</summary>
     public AzureServiceBusEndPoint(string name, AzureServiceBusSettings settings, ILogger<AzureServiceBusEndPoint> logger,
         EndpointMode mode = EndpointMode.ReadWrite)
+        : this(name, settings, logger, mode, clients: null)
+    {
+    }
+
+    /// <summary>
+    /// Creates the endpoint on the client <paramref name="clients"/> holds for its namespace; <c>AddAzureServiceBusEndPoint</c>
+    /// passes the container's shared instance, which disposes the clients. Null: a client of its own.
+    /// </summary>
+    internal AzureServiceBusEndPoint(string name, AzureServiceBusSettings settings, ILogger<AzureServiceBusEndPoint> logger,
+        EndpointMode mode, ServiceBusClients? clients)
     {
         settings.Validate(name);
         _name = name;
@@ -33,7 +46,8 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
         _logger = logger;
         Mode = mode;
 
-        _client = new Lazy<ServiceBusClient>(CreateClient, LazyThreadSafetyMode.ExecutionAndPublication);
+        _ownsClient = clients is null;
+        _client = new Lazy<ServiceBusClient>(() => clients?.Get(settings) ?? ServiceBusClients.Create(settings), LazyThreadSafetyMode.ExecutionAndPublication);
         _sender = new Lazy<ServiceBusSender>(() => _client.Value.CreateSender(_settings.SendEntity), LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
@@ -198,7 +212,7 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
         await StopListeningAsync();
         if (_sender.IsValueCreated)
             await _sender.Value.DisposeAsync();
-        if (_client.IsValueCreated)
+        if (_ownsClient && _client.IsValueCreated)
             await _client.Value.DisposeAsync();
         _lifecycleLock.Dispose();
     }
@@ -284,8 +298,6 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
         => _settings.SubscriptionName
            ?? throw new InvalidOperationException($"Azure Service Bus endpoint '{_name}' needs a SubscriptionName to receive from topic '{_settings.TopicName}'.");
 
-    private ServiceBusClient CreateClient()
-        => _settings.ConnectionString is not null
-            ? new ServiceBusClient(_settings.ConnectionString)
-            : new ServiceBusClient(_settings.FullyQualifiedNamespace, _settings.Credential);
+    /// <summary>The client this endpoint uses: the builder's shared one, or its own (tests).</summary>
+    internal ServiceBusClient Client => _client.Value;
 }

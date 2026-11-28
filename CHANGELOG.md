@@ -6,6 +6,11 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ### Added
 
+- Shared connections (#138). The endpoints and stores the builder registers no longer open a pool or connection each:
+  - **PostgreSQL:** one `NpgsqlDataSource` per connection string for all endpoints, idempotency, outbox and schedule stores. An app with three queues and the three stores went from six pools of up to 100 connections to one. New overloads take the application's own data source: `AddPostgresEndPoint(name, settings, sp => …)`, `AddPostgresIdempotency(settings, sp => …)`, `AddPostgresOutbox(settings, sp => …, configure)`, `AddPostgresScheduleStore(settings, sp => …)`, and constructors that take an `NpgsqlDataSource` (not disposed by NymBroker).
+  - **RabbitMQ:** one publishing and one consuming connection per broker (`NymBroker publish` / `NymBroker consume`) instead of one connection per endpoint.
+  - **Azure Service Bus:** one `ServiceBusClient` per namespace instead of one per endpoint.
+  - An endpoint or store constructed directly still opens its own. See [docs/endpoints-and-configuration.md](docs/endpoints-and-configuration.md#connections-and-pools).
 - Background wire taps (#142): `AddWireTap("Audit", o => o.SendInBackground = true)` queues the copies (up to `BackgroundCapacity`, default 10 000) and sends them on their own loop, so a slow tap never holds up processing. A copy that does not fit is dropped, counted in the new `nymbroker.wiretap.dropped` counter and logged once per episode; queued copies are sent for up to 10 seconds when the broker stops. See [docs/reliability.md](docs/reliability.md#wire-tap).
 
 ### Changed

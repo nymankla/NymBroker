@@ -17,16 +17,47 @@ public sealed class PostgresOutboxStore : IOutboxStore, IAsyncDisposable
     private readonly PostgresOutboxSettings _settings;
     private readonly ILogger<PostgresOutboxStore> _logger;
     private readonly NpgsqlDataSource _dataSource;
+    // False when the data source was passed in (the builder's shared one, or the application's): its owner disposes it.
+    private readonly bool _ownsDataSource;
     private readonly OutboxStoreCore<NpgsqlConnection> _core;
     private readonly AsyncOnce _schema = new();
 
+    /// <summary>Creates the store with a data source (connection pool) of its own, from <c>ConnectionString</c>.</summary>
     public PostgresOutboxStore(PostgresOutboxSettings settings, ILogger<PostgresOutboxStore> logger)
+        : this(Validated(settings), logger, PostgresDataSources.Create(settings.ConnectionString), ownsDataSource: true)
+    {
+    }
+
+    /// <summary>
+    /// Creates the store on <paramref name="dataSource"/>, so it shares that connection pool (#138); the store does not
+    /// dispose it, and <c>ConnectionString</c> is not used. The builder passes one data source per connection string,
+    /// shared with the other PostgreSQL endpoints and stores.
+    /// </summary>
+    public PostgresOutboxStore(PostgresOutboxSettings settings, ILogger<PostgresOutboxStore> logger, NpgsqlDataSource dataSource)
+        : this(ValidatedWithoutConnectionString(settings), logger, dataSource ?? throw new ArgumentNullException(nameof(dataSource)), ownsDataSource: false)
+    {
+    }
+
+    private static PostgresOutboxSettings Validated(PostgresOutboxSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
         settings.Validate();
+        return settings;
+    }
+
+    private static PostgresOutboxSettings ValidatedWithoutConnectionString(PostgresOutboxSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        settings.ValidateWithoutConnectionString();
+        return settings;
+    }
+
+    private PostgresOutboxStore(PostgresOutboxSettings settings, ILogger<PostgresOutboxStore> logger, NpgsqlDataSource dataSource, bool ownsDataSource)
+    {
         _settings = settings;
         _logger = logger;
-        _dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
+        _dataSource = dataSource;
+        _ownsDataSource = ownsDataSource;
         _core = new OutboxStoreCore<NpgsqlConnection>(new Dialect(PostgresOutboxSql.Statements(settings.TableName)), OpenAsync, EnsureSchemaAsync);
     }
 
@@ -37,7 +68,7 @@ public sealed class PostgresOutboxStore : IOutboxStore, IAsyncDisposable
     public Task MarkFailedAsync(long id, Guid claimId, string error, CancellationToken ct = default) => _core.MarkFailedAsync(id, claimId, error, ct);
     public Task ReleaseAsync(long id, Guid claimId, CancellationToken ct = default) => _core.ReleaseAsync(id, claimId, ct);
 
-    public ValueTask DisposeAsync() => _dataSource.DisposeAsync();
+    public ValueTask DisposeAsync() => _ownsDataSource ? _dataSource.DisposeAsync() : ValueTask.CompletedTask;
 
     private async Task<StoreConnection> OpenAsync(CancellationToken ct) => new(await _dataSource.OpenConnectionAsync(ct));
 
@@ -59,4 +90,7 @@ public sealed class PostgresOutboxStore : IOutboxStore, IAsyncDisposable
 
         public override DateTimeOffset ReadTime(DbDataReader reader, int ordinal) => reader.GetFieldValue<DateTimeOffset>(ordinal);
     }
+
+    /// <summary>The data source this store opens its connections from (tests check it is the shared one).</summary>
+    internal NpgsqlDataSource DataSource => _dataSource;
 }

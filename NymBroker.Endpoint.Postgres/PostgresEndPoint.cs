@@ -35,15 +35,38 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
     private readonly string _deleteFailedSql;
 
     private readonly Lazy<NpgsqlDataSource> _dataSource;
+    // False when the data source was passed in (the builder's shared one, or the application's): its owner disposes it.
+    private readonly bool _ownsDataSource;
 
     public EndpointMode Mode { get; }
 
+    // RS0027: the overload that takes a data source has no optional parameter, so calls are never ambiguous.
+#pragma warning disable RS0027
+    /// <summary>Creates the endpoint with a data source (connection pool) of its own, created on first use from the connection string.</summary>
     public PostgresEndPoint(string name, PostgresSettings settings, ILogger<PostgresEndPoint> logger, EndpointMode mode = EndpointMode.ReadWrite)
+        : this(name, settings, logger, mode, new Lazy<NpgsqlDataSource>(() => PostgresDataSources.Create(settings.ConnectionString)), ownsDataSource: true)
+    {
+    }
+#pragma warning restore RS0027
+
+    /// <summary>
+    /// Creates the endpoint on <paramref name="dataSource"/>, so it shares that connection pool (#138); the endpoint does not
+    /// dispose it. <c>AddPostgresEndPoint</c> passes one data source per connection string, shared with the PostgreSQL stores.
+    /// <see cref="PostgresSettings.ConnectionString"/> is not used.
+    /// </summary>
+    public PostgresEndPoint(string name, PostgresSettings settings, ILogger<PostgresEndPoint> logger, EndpointMode mode, NpgsqlDataSource dataSource)
+        : this(name, settings, logger, mode, new Lazy<NpgsqlDataSource>(dataSource ?? throw new ArgumentNullException(nameof(dataSource))), ownsDataSource: false)
+    {
+    }
+
+    private PostgresEndPoint(string name, PostgresSettings settings, ILogger<PostgresEndPoint> logger, EndpointMode mode,
+        Lazy<NpgsqlDataSource> dataSource, bool ownsDataSource)
     {
         _name = name;
         Mode = mode;
         _settings = settings;
-        _dataSource = new Lazy<NpgsqlDataSource>(CreateDataSource);
+        _dataSource = dataSource;
+        _ownsDataSource = ownsDataSource;
         _logger = logger;
         _insertSql = PostgresQueueSql.InsertMessage(settings.TableName, settings.UseNotifications);
         _insertBatchSql = PostgresQueueSql.InsertMessages(settings.TableName, settings.UseNotifications);
@@ -118,7 +141,7 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
     public async ValueTask DisposeAsync()
     {
         await StopListeningAsync();
-        if (_dataSource.IsValueCreated)
+        if (_ownsDataSource && _dataSource.IsValueCreated)
             await _dataSource.Value.DisposeAsync();
     }
 
@@ -250,15 +273,8 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
         }
     }
 
-    private NpgsqlDataSource CreateDataSource()
-    {
-        var csb = new NpgsqlConnectionStringBuilder(_settings.ConnectionString)
-        {
-            MaxAutoPrepare = 32,
-            AutoPrepareMinUsages = 2
-        };
-        return new NpgsqlDataSourceBuilder(csb.ConnectionString).Build();
-    }
+    /// <summary>The data source this endpoint opens its connections from (tests check it is the shared one).</summary>
+    internal NpgsqlDataSource DataSource => _dataSource.Value;
 
     private async Task CreateSchemaAsync(NpgsqlConnection conn, CancellationToken ct)
     {

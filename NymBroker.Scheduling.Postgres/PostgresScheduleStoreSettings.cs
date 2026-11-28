@@ -18,6 +18,9 @@ public sealed class PostgresScheduleStoreSettings
         if (string.IsNullOrWhiteSpace(ConnectionString))
             throw new ArgumentException("ConnectionString is required.", nameof(ConnectionString));
 
-        PostgresStoreSchema.ValidateTableName(TableName, maxParts: 2);
+        ValidateWithoutConnectionString();
     }
+
+    /// <summary>Everything but the connection string, for a store given a data source (#138).</summary>
+    internal void ValidateWithoutConnectionString() => PostgresStoreSchema.ValidateTableName(TableName, maxParts: 2);
 }

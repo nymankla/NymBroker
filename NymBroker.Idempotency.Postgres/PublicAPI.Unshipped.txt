@@ -1,1 +1,3 @@
 #nullable enable
+NymBroker.Idempotency.Postgres.PostgresIdempotencyStore.PostgresIdempotencyStore(NymBroker.Idempotency.Postgres.PostgresIdempotencySettings! settings, Microsoft.Extensions.Logging.ILogger<NymBroker.Idempotency.Postgres.PostgresIdempotencyStore!>! logger, Npgsql.NpgsqlDataSource! dataSource) -> void
+static NymBroker.Idempotency.Postgres.NymBrokerBuilderPostgresIdempotencyExtensions.AddPostgresIdempotency(this NymBroker.Core.Factory.NymBrokerBuilder! builder, NymBroker.Idempotency.Postgres.PostgresIdempotencySettings! settings, System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>! dataSource) -> NymBroker.Core.Factory.NymBrokerBuilder!

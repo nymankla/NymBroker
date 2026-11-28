@@ -646,4 +646,36 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
         foreach (var ep in _endpoints)
             await ep.DisposeAsync();
     }
+
+    // --- #138: the builder's endpoints share one ServiceBusClient per namespace ---
+
+    private const string EmulatorA = "Endpoint=sb://a.example;SharedAccessKeyName=Root;SharedAccessKey=key;UseDevelopmentEmulator=true;";
+    private const string EmulatorB = "Endpoint=sb://b.example;SharedAccessKeyName=Root;SharedAccessKey=key;UseDevelopmentEmulator=true;";
+
+    [Fact]
+    public async Task BuilderEndpoints_OnOneConnectionString_ShareOneClient()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNymBroker()
+            .AddAzureServiceBusEndPoint("Orders", new AzureServiceBusSettings { ConnectionString = EmulatorA, QueueName = "orders" })
+            .AddAzureServiceBusEndPoint("Invoices", new AzureServiceBusSettings { ConnectionString = EmulatorA, QueueName = "invoices" })
+            .AddAzureServiceBusEndPoint("Elsewhere", new AzureServiceBusSettings { ConnectionString = EmulatorB, QueueName = "orders" })
+            .Build();
+        var sp = services.BuildServiceProvider();
+        await using var _ = sp;
+
+        AzureServiceBusEndPoint Get(string name) => Assert.IsType<AzureServiceBusEndPoint>(sp.GetRequiredKeyedService<IEndPoint>(name));
+
+        Assert.Same(Get("Orders").Client, Get("Invoices").Client);
+        Assert.NotSame(Get("Orders").Client, Get("Elsewhere").Client);
+        await using var direct = new AzureServiceBusEndPoint("Direct", new AzureServiceBusSettings { ConnectionString = EmulatorA, QueueName = "orders" },
+            new CapturingLogger<AzureServiceBusEndPoint>());
+        Assert.NotSame(Get("Orders").Client, direct.Client);
+    }
+
+    [Fact]
+    public void ClientKey_HidesTheConnectionString()
+        => Assert.DoesNotContain("key", Assert.IsType<string>(ServiceBusClients.Key(new AzureServiceBusSettings { ConnectionString = EmulatorA })),
+            StringComparison.OrdinalIgnoreCase);
 }

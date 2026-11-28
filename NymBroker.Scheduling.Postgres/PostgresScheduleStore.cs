@@ -19,16 +19,47 @@ public sealed class PostgresScheduleStore : IScheduleStore, IAsyncDisposable
     private readonly PostgresScheduleStoreSettings _settings;
     private readonly ILogger<PostgresScheduleStore> _logger;
     private readonly NpgsqlDataSource _dataSource;
+    // False when the data source was passed in (the builder's shared one, or the application's): its owner disposes it.
+    private readonly bool _ownsDataSource;
     private readonly ScheduleStoreCore _core;
     private readonly AsyncOnce _schema = new();
 
+    /// <summary>Creates the store with a data source (connection pool) of its own, from <c>ConnectionString</c>.</summary>
     public PostgresScheduleStore(PostgresScheduleStoreSettings settings, ILogger<PostgresScheduleStore> logger)
+        : this(Validated(settings), logger, PostgresDataSources.Create(settings.ConnectionString), ownsDataSource: true)
+    {
+    }
+
+    /// <summary>
+    /// Creates the store on <paramref name="dataSource"/>, so it shares that connection pool (#138); the store does not
+    /// dispose it, and <c>ConnectionString</c> is not used. The builder passes one data source per connection string,
+    /// shared with the other PostgreSQL endpoints and stores.
+    /// </summary>
+    public PostgresScheduleStore(PostgresScheduleStoreSettings settings, ILogger<PostgresScheduleStore> logger, NpgsqlDataSource dataSource)
+        : this(ValidatedWithoutConnectionString(settings), logger, dataSource ?? throw new ArgumentNullException(nameof(dataSource)), ownsDataSource: false)
+    {
+    }
+
+    private static PostgresScheduleStoreSettings Validated(PostgresScheduleStoreSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
         settings.Validate();
+        return settings;
+    }
+
+    private static PostgresScheduleStoreSettings ValidatedWithoutConnectionString(PostgresScheduleStoreSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        settings.ValidateWithoutConnectionString();
+        return settings;
+    }
+
+    private PostgresScheduleStore(PostgresScheduleStoreSettings settings, ILogger<PostgresScheduleStore> logger, NpgsqlDataSource dataSource, bool ownsDataSource)
+    {
         _settings = settings;
         _logger = logger;
-        _dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
+        _dataSource = dataSource;
+        _ownsDataSource = ownsDataSource;
         _core = new ScheduleStoreCore(
             new Dialect(new ScheduleStatements(PostgresScheduleSql.GetLastRun(settings.TableName), PostgresScheduleSql.Claim(settings.TableName))),
             OpenAsync, EnsureSchemaAsync);
@@ -39,7 +70,7 @@ public sealed class PostgresScheduleStore : IScheduleStore, IAsyncDisposable
     public ValueTask<bool> TryClaimAsync(string name, DateTimeOffset occurrence, CancellationToken ct = default)
         => _core.TryClaimAsync(name, occurrence, ct);
 
-    public ValueTask DisposeAsync() => _dataSource.DisposeAsync();
+    public ValueTask DisposeAsync() => _ownsDataSource ? _dataSource.DisposeAsync() : ValueTask.CompletedTask;
 
     private async Task<StoreConnection> OpenAsync(CancellationToken ct) => new(await _dataSource.OpenConnectionAsync(ct));
 
@@ -58,4 +89,7 @@ public sealed class PostgresScheduleStore : IScheduleStore, IAsyncDisposable
         public override void AddClaimParameters(DbCommand command, DateTimeOffset occurrence)
             => StoreCommand.Add(command, "@occurrence", DbType.DateTimeOffset, occurrence.ToUniversalTime());
     }
+
+    /// <summary>The data source this store opens its connections from (tests check it is the shared one).</summary>
+    internal NpgsqlDataSource DataSource => _dataSource;
 }

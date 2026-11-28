@@ -117,6 +117,17 @@ The default connection settings, and the connection strings in the samples, matc
 
 Local Docker containers for every transport: [Local infrastructure](samples.md#local-infrastructure).
 
+### Connections and pools
+
+The endpoints and stores the builder registers share their connections (#138):
+
+- **PostgreSQL.** One `NpgsqlDataSource` (one connection pool, up to `Maximum Pool Size` connections, 100 by default) per connection string, shared by every PostgreSQL endpoint, idempotency store, outbox store and schedule store. Size `Maximum Pool Size` against the server's `max_connections` for all application instances together. To use the application's own data source, and so its pool, pass it to the overload: `.AddPostgresEndPoint("Orders", settings, sp => sp.GetRequiredService<NpgsqlDataSource>())`, and likewise `AddPostgresIdempotency`, `AddPostgresOutbox` and `AddPostgresScheduleStore`; the connection string in the settings is then not used, and NymBroker does not dispose the data source.
+- **RabbitMQ.** One publishing and one consuming connection per broker (named `NymBroker publish` and `NymBroker consume` in the management UI), with a channel per endpoint on them. Separate connections keep a publisher that RabbitMQ throttles from stalling the consumers.
+- **Azure Service Bus.** One `ServiceBusClient` (one AMQP connection) per connection string, or per namespace and `TokenCredential` instance; each endpoint has its own senders and processors on it.
+- **SQL Server and MySQL** drivers pool connections per connection string by themselves; SQLite keeps one connection per endpoint or store. SQS and HTTP share their clients already.
+
+An endpoint or store constructed directly (`new PostgresEndPoint(...)`) keeps a connection or pool of its own.
+
 ### Amazon SQS notes
 
 - **Sample:** [NymBroker.AwsSqsSample](../samples/NymBroker.AwsSqsSample) shows a failed queue and a FIFO queue.

@@ -1,1 +1,3 @@
 #nullable enable
+NymBroker.Outbox.Postgres.PostgresOutboxStore.PostgresOutboxStore(NymBroker.Outbox.Postgres.PostgresOutboxSettings! settings, Microsoft.Extensions.Logging.ILogger<NymBroker.Outbox.Postgres.PostgresOutboxStore!>! logger, Npgsql.NpgsqlDataSource! dataSource) -> void
+static NymBroker.Outbox.Postgres.NymBrokerBuilderPostgresOutboxExtensions.AddPostgresOutbox(this NymBroker.Core.Factory.NymBrokerBuilder! builder, NymBroker.Outbox.Postgres.PostgresOutboxSettings! settings, System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>! dataSource, System.Action<NymBroker.Core.Outbox.OutboxOptions!>? configure = null) -> NymBroker.Core.Factory.NymBrokerBuilder!

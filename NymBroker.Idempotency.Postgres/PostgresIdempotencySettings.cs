@@ -28,6 +28,12 @@ public sealed class PostgresIdempotencySettings
         if (string.IsNullOrWhiteSpace(ConnectionString))
             throw new ArgumentException("ConnectionString is required.", nameof(ConnectionString));
 
+        ValidateWithoutConnectionString();
+    }
+
+    /// <summary>Everything but the connection string, for a store given a data source (#138).</summary>
+    internal void ValidateWithoutConnectionString()
+    {
         PostgresStoreSchema.ValidateTableName(TableName);
         ExpiringStore.ValidateTimes(Ttl, LeaseTimeout, CleanupInterval, CleanupBatchSize);
     }
