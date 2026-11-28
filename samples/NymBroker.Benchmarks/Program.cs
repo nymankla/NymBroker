@@ -21,6 +21,21 @@ using NymBroker.Endpoint.MySql;
 using NymBroker.Endpoint.Http;
 using NymBroker.Idempotency.Postgres;
 using NymBroker.Idempotency.Sqlite;
+using NymBroker.Idempotency.SqlServer;
+using NymBroker.Idempotency.MySql;
+using NymBroker.Outbox.Sqlite;
+using NymBroker.Outbox.Postgres;
+using NymBroker.Outbox.SqlServer;
+using NymBroker.Outbox.MySql;
+using NymBroker.Core.Consume;
+using NymBroker.Core.Diagnostics;
+using NymBroker.Core.Idempotency;
+using NymBroker.Core.Message;
+using NymBroker.Core.Outbox;
+using NymBroker.Core.Protection;
+using NymBroker.Core.Resilience;
+using System.Data.Common;
+using Microsoft.Data.Sqlite;
 using MySqlConnector;
 using Amazon.Runtime;
 using Amazon.SQS;
@@ -64,7 +79,15 @@ const string SqsServiceUrl = "http://localhost:9324";
 const string SqsQueue      = "nymbroker-bench";
 const string MySqlConnStr  = "Server=localhost;Port=3306;Database=nymbroker;User ID=root;Password=NymBroker!Dev123";
 const string MySqlTable    = "nymbroker_bench";
-const string PgIdempotencyTable = "nymbroker_bench_idempotency";
+const string IdempotencyTable   = "nymbroker_bench_idempotency";
+const string OutboxTable        = "nymbroker_bench_outbox";
+const string MssqlOutboxTable   = "dbo.nymbroker_bench_outbox";
+const string MssqlIdempotencyTable = "dbo.nymbroker_bench_idempotency";
+// The outbox and the inbox need a database file that the application's connection and the broker's share.
+var SqliteOutboxConnStr = $"Data Source={Path.Combine(AppContext.BaseDirectory, "bench-outbox.db")}";
+var SqliteInboxConnStr  = $"Data Source={Path.Combine(AppContext.BaseDirectory, "bench-inbox.db")}";
+// A committed row is sent within this time; the default 1 s would make the outbox rows show the poll interval.
+var OutboxPollInterval = TimeSpan.FromMilliseconds(10);
 var Settings = Path.Combine(AppContext.BaseDirectory, "benchmarksettings.json");
 // --latency: also collect the broker's own metrics (slows the run; see LatencyRecorder).
 var Latency = args.Contains("--latency");
@@ -130,6 +153,38 @@ var results = new List<BenchmarkResult?>
             AddSink(b, "Partner", signal: true).AddOutputTransformer<BareJsonOutputTransformer>("Partner");
             b.AddRoute<BenchmarkMessage>(r => r.To("Partner").WhenFrom("Memory"));
         }),
+    // The built-in filter logs at Debug; the benchmark logs at Error, so this is the filter stage as in production.
+    await RunAsync("Memory – logging filter", "Memory", MemoryCount, runs: InProcessRuns, warmup: InProcessWarmup,
+        configureBuilder: b => b.AddMessageLoggingFilter()),
+    await RunAsync("Memory – TTL check",   "Memory",  MemoryCount, runs: InProcessRuns, warmup: InProcessWarmup,
+        configureBuilder: b => b.DiscardMessagesOlderThan(TimeSpan.FromMinutes(5))),
+    // An ActivityListener that records every activity, as an OpenTelemetry exporter would.
+    await RunAsync("Memory – tracing",     "Memory",  MemoryCount, runs: InProcessRuns, warmup: InProcessWarmup, tracing: true),
+    await RunAsync("Memory – AES-GCM",     "Memory",  MemoryCount, runs: InProcessRuns, warmup: InProcessWarmup,
+        configureBuilder: b => b.ProtectPayloads(
+            new AesGcmPayloadProtector(new AesGcmPayloadProtectorOptions { CurrentKeyId = "bench" }.AddKey("bench", RandomNumberGenerator.GetBytes(32))),
+            o => o.ForEndpoints("Memory"))),
+    // Limits far above the rate reached, so the rows show what checking them costs, not a wait.
+    await RunAsync("Memory – send limit",  "Memory",  MemoryCount, runs: InProcessRuns, warmup: InProcessWarmup,
+        configureBuilder: b => b.LimitSendsTo("Memory", o =>
+        {
+            o.RateLimit        = new RateLimitOptions { PermitsPerPeriod = 10_000_000 };
+            o.ConcurrencyLimit = 64;
+        })),
+
+    // ── Consumer resilience ──────────────────────────────────────────────────────────────────────────────
+    await RunAsync("Consumer – timeout+breaker", "Memory", MemoryCount, runs: InProcessRuns, warmup: InProcessWarmup,
+        consumerOptions: o =>
+        {
+            o.Timeout        = TimeSpan.FromSeconds(30);
+            o.CircuitBreaker = new CircuitBreakerOptions();
+        }),
+    await RunAsync("Consumer – rate+concurrency", "Memory", MemoryCount, runs: InProcessRuns, warmup: InProcessWarmup,
+        consumerOptions: o =>
+        {
+            o.RateLimit        = new RateLimitOptions { PermitsPerPeriod = 10_000_000 };
+            o.ConcurrencyLimit = 64;
+        }),
 
     // ── Topics ───────────────────────────────────────────────────────────────────────────────────────────
     await RunAsync("PubSub – 3 subs",     "Memory",  MemoryCount, runs: InProcessRuns, warmup: InProcessWarmup, usePubSub: true,
@@ -137,6 +192,17 @@ var results = new List<BenchmarkResult?>
         configureBuilder: b =>
         {
             b.AddTopic<BenchmarkMessage>("bench.pubsub.3")
+                .SubscribeWith<BenchmarkSubscriberA>()
+                .SubscribeWith<BenchmarkSubscriberB>()
+                .SubscribeWith<BenchmarkSubscriberC>()
+                .Build();
+        }),
+
+    await RunAsync("PubSub – batch/100",  "Memory",  MemoryCount, runs: InProcessRuns, warmup: InProcessWarmup, usePubSub: true,
+        postBatchSize: 100, signalsPerMessage: 3,
+        configureBuilder: b =>
+        {
+            b.AddTopic<BenchmarkMessage>("bench.pubsub.batch")
                 .SubscribeWith<BenchmarkSubscriberA>()
                 .SubscribeWith<BenchmarkSubscriberB>()
                 .SubscribeWith<BenchmarkSubscriberC>()
@@ -169,6 +235,18 @@ var results = new List<BenchmarkResult?>
             b.Services.AddKeyedSingleton<IEndPoint>("Plain", (_, _) => new NonDeferringEndPoint("Plain"));
             b.RegisterEndpoint("Plain");
         }),
+    // Each message is written in its own committed transaction, then sent by the outbox dispatcher to the consumer.
+    await RunOutboxAsync("Outbox – SQLite", SqlCount, b => b.AddSqliteOutbox(
+            new SqliteOutboxSettings { ConnectionString = SqliteOutboxConnStr, TableName = OutboxTable }, o => o.PollInterval = OutboxPollInterval),
+        () => new SqliteConnection(SqliteOutboxConnStr), before: () => DeleteSqliteFile(SqliteOutboxConnStr)),
+    // The consumer records each message as handled in its own transaction, beside the broker's own claim and record.
+    await RunAsync("Inbox – SQLite",      "Memory",  SqlCount,
+        configureBuilder: b =>
+        {
+            DeleteSqliteFile(SqliteInboxConnStr);
+            b.AddSqliteIdempotency(new SqliteIdempotencySettings { ConnectionString = SqliteInboxConnStr, CleanupInterval = TimeSpan.Zero });
+        },
+        consumerWork: InboxWork(() => new SqliteConnection(SqliteInboxConnStr))),
 
     // ── Large messages ───────────────────────────────────────────────────────────────────────────────────
     await RunAsync("Split+Compress – direct", "Memory", SplitCount,
@@ -272,9 +350,13 @@ if (await IsPostgresAvailableAsync())
         configureBuilder: b => b.AddPostgresIdempotency(new PostgresIdempotencySettings
         {
             ConnectionString = PgConnStr,
-            TableName        = PgIdempotencyTable,
+            TableName        = IdempotencyTable,
             CleanupInterval  = TimeSpan.Zero
         })));
+    await CleanPgTableAsync();
+    results.Add(await RunOutboxAsync("Outbox – Postgres", PgCount, b => b.AddPostgresOutbox(
+            new PostgresOutboxSettings { ConnectionString = PgConnStr, TableName = OutboxTable }, o => o.PollInterval = OutboxPollInterval),
+        () => new NpgsqlConnection(PgConnStr)));
     await CleanPgTableAsync();
 }
 else
@@ -302,6 +384,35 @@ if (await IsSqlServerAvailableAsync())
     results.Add(await RunAsync("SqlServer – drain backlog", "MssqlBench", MssqlCount * BacklogFactor, drainBacklog: true,
         configureBuilder: b => b.AddSqlServerEndPoint("MssqlBench", mssqlSettings)));
     await CleanSqlServerTableAsync();
+    results.Add(await RunAsync("SqlServer – deferred", "MssqlBench", MssqlCount, deferBy: TimeSpan.FromMinutes(-1),
+        configureBuilder: b => b.AddSqlServerEndPoint("MssqlBench", mssqlSettings)));
+    await CleanSqlServerTableAsync();
+    results.Add(await RunAsync("SqlServer – 5 ms consumer", "MssqlBench", SlowConsumerCount, consumerDelay: SlowConsumerDelay, drainBacklog: true,
+        configureBuilder: b => b.AddSqlServerEndPoint("MssqlBench", mssqlSettings)));
+    await CleanSqlServerTableAsync();
+    results.Add(await RunAsync("SqlServer – 5 ms consumer ×8", "MssqlBench", SlowConsumerCount, consumerDelay: SlowConsumerDelay, drainBacklog: true,
+        configureBuilder: b => b.AddSqlServerEndPoint("MssqlBench", new SqlServerSettings
+        {
+            ConnectionString   = mssqlSettings.ConnectionString,
+            TableName          = mssqlSettings.TableName,
+            BatchSize          = mssqlSettings.BatchSize,
+            AutoCreateTable    = mssqlSettings.AutoCreateTable,
+            PollInterval       = mssqlSettings.PollInterval,
+            MaxConcurrentCalls = 8
+        })));
+    await CleanSqlServerTableAsync();
+    results.Add(await RunAsync("Idempotent – SqlServer", "Memory", MssqlCount,
+        configureBuilder: b => b.AddSqlServerIdempotency(new SqlServerIdempotencySettings
+        {
+            ConnectionString = MssqlConnStr,
+            TableName        = MssqlIdempotencyTable,
+            CleanupInterval  = TimeSpan.Zero
+        })));
+    await CleanSqlServerTableAsync();
+    results.Add(await RunOutboxAsync("Outbox – SqlServer", MssqlCount, b => b.AddSqlServerOutbox(
+            new SqlServerOutboxSettings { ConnectionString = MssqlConnStr, TableName = MssqlOutboxTable }, o => o.PollInterval = OutboxPollInterval),
+        () => new SqlConnection(MssqlConnStr)));
+    await CleanSqlServerTableAsync();
 }
 else
 {
@@ -327,6 +438,35 @@ if (await IsMySqlAvailableAsync())
     await CleanMySqlTableAsync();
     results.Add(await RunAsync("MySQL – drain backlog", "MySqlBench", MySqlCount * BacklogFactor, drainBacklog: true,
         configureBuilder: b => b.AddMySqlEndPoint("MySqlBench", mySqlSettings)));
+    await CleanMySqlTableAsync();
+    results.Add(await RunAsync("MySQL – deferred", "MySqlBench", MySqlCount, deferBy: TimeSpan.FromMinutes(-1),
+        configureBuilder: b => b.AddMySqlEndPoint("MySqlBench", mySqlSettings)));
+    await CleanMySqlTableAsync();
+    results.Add(await RunAsync("MySQL – 5 ms consumer", "MySqlBench", SlowConsumerCount, consumerDelay: SlowConsumerDelay, drainBacklog: true,
+        configureBuilder: b => b.AddMySqlEndPoint("MySqlBench", mySqlSettings)));
+    await CleanMySqlTableAsync();
+    results.Add(await RunAsync("MySQL – 5 ms consumer ×8", "MySqlBench", SlowConsumerCount, consumerDelay: SlowConsumerDelay, drainBacklog: true,
+        configureBuilder: b => b.AddMySqlEndPoint("MySqlBench", new MySqlSettings
+        {
+            ConnectionString   = mySqlSettings.ConnectionString,
+            TableName          = mySqlSettings.TableName,
+            BatchSize          = mySqlSettings.BatchSize,
+            AutoCreateTable    = mySqlSettings.AutoCreateTable,
+            PollInterval       = mySqlSettings.PollInterval,
+            MaxConcurrentCalls = 8
+        })));
+    await CleanMySqlTableAsync();
+    results.Add(await RunAsync("Idempotent – MySQL", "Memory", MySqlCount / 2,   // about 30 ms a message on Docker: 1 000 would pass the 30 s limit
+        configureBuilder: b => b.AddMySqlIdempotency(new MySqlIdempotencySettings
+        {
+            ConnectionString = MySqlConnStr,
+            TableName        = IdempotencyTable,
+            CleanupInterval  = TimeSpan.Zero
+        })));
+    await CleanMySqlTableAsync();
+    results.Add(await RunOutboxAsync("Outbox – MySQL", MySqlCount, b => b.AddMySqlOutbox(
+            new MySqlOutboxSettings { ConnectionString = MySqlConnStr, TableName = OutboxTable }, o => o.PollInterval = OutboxPollInterval),
+        () => new MySqlConnection(MySqlConnStr)));
     await CleanMySqlTableAsync();
 }
 else
@@ -452,7 +592,7 @@ async Task CleanPgTableAsync()
     await using var ds   = NpgsqlDataSource.Create(PgConnStr);
     await using var conn = await ds.OpenConnectionAsync();
     await using var cmd  = conn.CreateCommand();
-    cmd.CommandText = $"DROP TABLE IF EXISTS nymbroker_bench, nymbroker_bench_deferred, {PgIdempotencyTable}";
+    cmd.CommandText = $"DROP TABLE IF EXISTS nymbroker_bench, nymbroker_bench_deferred, {IdempotencyTable}, {OutboxTable}";
     await cmd.ExecuteNonQueryAsync();
 }
 
@@ -474,7 +614,7 @@ async Task CleanMySqlTableAsync()
 {
     await using var conn = new MySqlConnection(MySqlConnStr);
     await conn.OpenAsync();
-    await using var cmd = new MySqlCommand($"DROP TABLE IF EXISTS {MySqlTable}, {MySqlTable}_deferred", conn);
+    await using var cmd = new MySqlCommand($"DROP TABLE IF EXISTS {MySqlTable}, {MySqlTable}_deferred, {IdempotencyTable}, {OutboxTable}", conn);
     await cmd.ExecuteNonQueryAsync();
 }
 
@@ -497,7 +637,7 @@ async Task CleanSqlServerTableAsync()
     await using var conn = new SqlConnection(MssqlConnStr);
     await conn.OpenAsync();
     await using var cmd = conn.CreateCommand();
-    cmd.CommandText = $"DROP TABLE IF EXISTS {MssqlTable}, {MssqlTable}_deferred";
+    cmd.CommandText = $"DROP TABLE IF EXISTS {MssqlTable}, {MssqlTable}_deferred, {MssqlIdempotencyTable}, {MssqlOutboxTable}";
     await cmd.ExecuteNonQueryAsync();
 }
 
@@ -588,7 +728,11 @@ async Task<BenchmarkResult?> RunAsync(
     TimeSpan? deferBy = null,
     bool drainBacklog = false,
     TimeSpan? consumerDelay = null,
-    bool dashboard = false)
+    bool dashboard = false,
+    Action<ConsumerOptions>? consumerOptions = null,
+    bool tracing = false,
+    Func<IServiceProvider, BenchmarkMessage, Task>? post = null,
+    Func<IServiceProvider, Func<IMessageContext, CancellationToken, Task>>? consumerWork = null)
 {
     var isWarmup = name.StartsWith('_');
     if (!isWarmup && Filter != null && !name.Contains(Filter, StringComparison.OrdinalIgnoreCase))
@@ -602,26 +746,30 @@ async Task<BenchmarkResult?> RunAsync(
     services.AddLogging(b => b.SetMinimumLevel(LogLevel.Error));
     services.AddSingleton<CompletionTracker>();
 
-    var builder = services.AddNymBroker()
-        .LoadConfiguration(Settings)
-        .AddConsumer<BenchmarkConsumer>();
+    var builder = services.AddNymBroker().LoadConfiguration(Settings);
+    if (consumerOptions != null) builder.AddConsumer<BenchmarkConsumer>(consumerOptions);
+    else builder.AddConsumer<BenchmarkConsumer>();
 
     configureBuilder?.Invoke(builder);
     builder.Build();
     if (dashboard) services.AddNymBrokerDashboard();
 
+    using var activityListener = tracing ? StartTracing() : null;
     await using var provider = services.BuildServiceProvider();
-    // The dashboard's metric collector runs as a hosted service; start only those, since the scenario starts the broker itself.
-    var dashboardServices = provider.GetServices<IHostedService>().Where(s => s.GetType().Assembly == typeof(NymBrokerDashboardOptions).Assembly).ToList();
-    foreach (var service in dashboardServices) await service.StartAsync(CancellationToken.None);
     var broker  = provider.GetRequiredService<INymBroker>();
     var tracker = provider.GetRequiredService<CompletionTracker>();
     tracker.ConsumerFails = consumerFails;
     tracker.ConsumerDelay = consumerDelay ?? TimeSpan.Zero;
+    tracker.ConsumerWork  = consumerWork?.Invoke(provider);
 
     // A drain scenario starts the broker itself, once the backlog is there.
     if (!drainBacklog)
         await broker.StartAsync();
+
+    // The other hosted services (the dashboard's metric collector, the outbox dispatcher) are started here, after the
+    // broker as the host would, since the scenario starts the broker itself instead of through its hosted service.
+    var hostedServices = provider.GetServices<IHostedService>().Where(s => s.GetType().Name != "NymBrokerHostedService").ToList();
+    foreach (var service in hostedServices) await service.StartAsync(CancellationToken.None);
 
     // Warm up this scenario's own code path (filter, routing, topics…) and give tiered JIT time to install the
     // optimized code, so the measured runs don't include compilation.
@@ -636,8 +784,8 @@ async Task<BenchmarkResult?> RunAsync(
         measuredRuns.Add(await MeasureAsync(count, collectLatency: Latency && !isWarmup));
     var result = measuredRuns.OrderBy(r => r.ElapsedMs).ElementAt(runs / 2);   // median run
 
+    foreach (var service in hostedServices) await service.StopAsync(CancellationToken.None);
     await broker.StopAsync();
-    foreach (var service in dashboardServices) await service.StopAsync(CancellationToken.None);
 
     if (fileDir != null)
         CleanDir(fileDir);
@@ -693,27 +841,82 @@ async Task<BenchmarkResult?> RunAsync(
         for (var i = 0; i < messages; i++)
         {
             var msg = messageFactory != null ? messageFactory(i) : new BenchmarkMessage(i, payload);
-            if (bareInput)
+            if (post != null)
+                await post(provider, msg);
+            else if (bareInput)
                 await broker.PostRawAsync(endpoint, Encoding.UTF8.GetBytes($$"""{"seq":{{i}},"data":"{{payload}}"}""").AsMemory());
             else if (deferBy is { } delay)
                 await broker.PostDeferredAsync(endpoint, msg, DateTimeOffset.UtcNow + delay);
-            else if (usePubSub)
-                await broker.PublishAsync(msg);
             else if (batchSize.HasValue)
             {
                 pending.Add(msg);
                 if (pending.Count == batchSize.Value)
                 {
-                    await broker.PostBatchAsync(endpoint, pending, splitThresholdBytes: splitThresholdBytes, compress: compress);
+                    await SendBatchAsync(pending);
                     pending.Clear();
                 }
             }
+            else if (usePubSub)
+                await broker.PublishAsync(msg);
             else
                 await broker.PostAsync(endpoint, msg, splitThresholdBytes: splitThresholdBytes, compress: compress);
         }
         if (pending.Count > 0)
-            await broker.PostBatchAsync(endpoint, pending, splitThresholdBytes: splitThresholdBytes, compress: compress);
+            await SendBatchAsync(pending);
     }
+
+    Task SendBatchAsync(List<BenchmarkMessage> batch) => usePubSub
+        ? broker.PublishBatchAsync(batch)
+        : broker.PostBatchAsync(endpoint, batch, splitThresholdBytes: splitThresholdBytes, compress: compress);
+}
+
+// A scenario that writes each message through the outbox in its own committed transaction; the dispatcher sends it to
+// the Memory endpoint, whose consumer signals. Measures the whole way: insert, commit, claim, send, delete, consume.
+Task<BenchmarkResult?> RunOutboxAsync(string name, int count, Action<NymBrokerBuilder> addOutbox, Func<DbConnection> connect, Action? before = null)
+    => RunAsync(name, "Memory", count,
+        configureBuilder: b => { before?.Invoke(); addOutbox(b); },
+        post: async (sp, msg) =>
+        {
+            var outbox = sp.GetRequiredService<IOutbox>();
+            await using var connection = connect();
+            await connection.OpenAsync();
+            await using var transaction = await connection.BeginTransactionAsync();
+            await outbox.PostAsync("Memory", msg, transaction);
+            await transaction.CommitAsync();
+        });
+
+// Consumer work that records the message as handled through the inbox, in a transaction of its own.
+Func<IServiceProvider, Func<IMessageContext, CancellationToken, Task>> InboxWork(Func<DbConnection> connect) => sp =>
+{
+    var inbox = sp.GetRequiredService<IInbox>();
+    return async (context, ct) =>
+    {
+        await using var connection = connect();
+        await connection.OpenAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await inbox.MarkHandledAsync(context, transaction, ct);
+        await transaction.CommitAsync(ct);
+    };
+};
+
+// Records every NymBroker activity, as a tracing exporter would.
+ActivityListener StartTracing()
+{
+    var listener = new ActivityListener
+    {
+        ShouldListenTo = source => source.Name == NymBrokerActivitySource.InstrumentationName,
+        Sample         = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded
+    };
+    ActivitySource.AddActivityListener(listener);
+    return listener;
+}
+
+void DeleteSqliteFile(string connectionString)
+{
+    SqliteConnection.ClearAllPools();
+    var path = new SqliteConnectionStringBuilder(connectionString).DataSource;
+    foreach (var file in new[] { path, path + "-wal", path + "-shm", path + "-journal" })
+        if (File.Exists(file)) File.Delete(file);
 }
 
 // ─── output ─────────────────────────────────────────────────────────────────

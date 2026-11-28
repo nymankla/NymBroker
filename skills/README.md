@@ -14,6 +14,7 @@ Agent skills that help an AI coding agent (Claude Code, or any tool that reads `
 | [nymbroker-scheduled-recovery](nymbroker-scheduled-recovery/SKILL.md) | Named scheduled actions with a schedule store: run once across instances and catch up a run missed while the app was down |
 | [nymbroker-testing](nymbroker-testing/SKILL.md) | Unit and integration tests for consumers, routes and retries, without flaky delays |
 | [nymbroker-observability](nymbroker-observability/SKILL.md) | OpenTelemetry metrics and traces, health checks and probes, logging, alerts |
+| [nymbroker-dashboard](nymbroker-dashboard/SKILL.md) | Adds the live NymBroker dashboard to an ASP.NET Core app: message flow, queue contents, health and throughput, secured with an authorization policy |
 | [nymbroker-dead-letters](nymbroker-dead-letters/SKILL.md) | Finds, inspects and replays failed messages for each transport |
 | [nymbroker-troubleshoot](nymbroker-troubleshoot/SKILL.md) | Diagnoses messages not consumed, loops, stuck or failed rows, startup errors and more |
 

@@ -20,6 +20,12 @@
     <ProjectReference Include="..\..\NymBroker.Endpoint.Http\NymBroker.Endpoint.Http.csproj" />
     <ProjectReference Include="..\..\NymBroker.Idempotency.Postgres\NymBroker.Idempotency.Postgres.csproj" />
     <ProjectReference Include="..\..\NymBroker.Idempotency.Sqlite\NymBroker.Idempotency.Sqlite.csproj" />
+    <ProjectReference Include="..\..\NymBroker.Idempotency.SqlServer\NymBroker.Idempotency.SqlServer.csproj" />
+    <ProjectReference Include="..\..\NymBroker.Idempotency.MySql\NymBroker.Idempotency.MySql.csproj" />
+    <ProjectReference Include="..\..\NymBroker.Outbox.Sqlite\NymBroker.Outbox.Sqlite.csproj" />
+    <ProjectReference Include="..\..\NymBroker.Outbox.Postgres\NymBroker.Outbox.Postgres.csproj" />
+    <ProjectReference Include="..\..\NymBroker.Outbox.SqlServer\NymBroker.Outbox.SqlServer.csproj" />
+    <ProjectReference Include="..\..\NymBroker.Outbox.MySql\NymBroker.Outbox.MySql.csproj" />
   </ItemGroup>
 
   <ItemGroup>

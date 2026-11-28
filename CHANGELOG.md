@@ -4,6 +4,14 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- The benchmark (`samples/NymBroker.Benchmarks`) covers every feature that runs per message: the logging filter, message expiry, tracing, AES-GCM payload protection, `LimitSendsTo`, the consumer timeout, circuit breaker and rate and concurrency limits, `PublishBatchAsync`, the transactional outbox on all four databases, the inbox, the SQL Server and MySQL idempotency stores, and the deferred and 5 ms consumer scenarios on SQL Server and MySQL. See [docs/benchmarks.md](docs/benchmarks.md#scenarios).
+
+### Fixed
+
+- Documentation: the SQL Server deferred table's key and index names in [docs/endpoints-and-configuration.md](docs/endpoints-and-configuration.md#deferred-messages-table) include the schema (`pk_dbo_orders_queue_deferred`, `ix_dbo_orders_queue_deferred_due`), as the endpoint creates them; with the old names, `AutoCreateTable` added a second index next to a hand-made one. The Amazon SQS `MaxConcurrentCalls` setting is documented, and the skills index lists `nymbroker-dashboard`.
+
 ## [0.29.0] - 2026-11-28
 
 ### Added

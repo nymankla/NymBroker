@@ -107,6 +107,7 @@ The most important shared settings are:
 | `MaxConcurrentCalls`, `PrefetchCount` | Azure Service Bus | parallel handlers (above 1 gives up ordering); messages fetched ahead |
 | `ReadDeadLetterQueue` | Azure Service Bus | read the entity's dead-letter queue instead (repair / replay) |
 | `WaitTimeSeconds`, `MaxNumberOfMessages`, `VisibilityTimeout` | Amazon SQS | long-poll wait (default 20 s); messages per receive (1–10); invisibility while a receive batch is handled (must cover the whole batch) |
+| `MaxConcurrentCalls` | Amazon SQS | messages of a receive batch handled at the same time, default 1. Above 1 they finish in any order; the batch is settled when all are done, so `VisibilityTimeout` must cover about `MaxNumberOfMessages` × handler time / `MaxConcurrentCalls` |
 | `RetryDelay`, `MessageGroupId` | Amazon SQS | how long a failed message stays invisible before redelivery (default 0); FIFO group (default: the envelope's correlation id) |
 | `Url`, `Method`, `Headers`, `Timeout` | HTTP | where and how each message is sent; extra headers (never logged); timeout per attempt |
 | `BodyFormat`, `SigningSecret` | HTTP | `Envelope` (default) or only the `Payload`; HMAC signature for the receiver to verify |
@@ -246,11 +247,11 @@ CREATE INDEX ix_orders_queue_deferred_due ON orders_queue_deferred (deliver_at_u
 
 -- SQL Server
 CREATE TABLE dbo.orders_queue_deferred (
-    deferred_id    BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT pk_orders_queue_deferred PRIMARY KEY CLUSTERED,
+    deferred_id    BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT pk_dbo_orders_queue_deferred PRIMARY KEY CLUSTERED,
     deliver_at_utc DATETIME2(7)     NOT NULL,
     message_id     UNIQUEIDENTIFIER NOT NULL,
     payload        VARBINARY(MAX)   NOT NULL);
-CREATE INDEX ix_orders_queue_deferred_due ON dbo.orders_queue_deferred (deliver_at_utc);
+CREATE INDEX ix_dbo_orders_queue_deferred_due ON dbo.orders_queue_deferred (deliver_at_utc);
 
 -- MySQL
 CREATE TABLE orders_queue_deferred (

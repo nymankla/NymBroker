@@ -2,7 +2,7 @@
 
 [← Samples](samples.md) · [User guide](user-guide.md)
 
-[`samples/NymBroker.Benchmarks`](../samples/NymBroker.Benchmarks) is a console app that measures end-to-end throughput and allocations for each endpoint and for the broker features that cost something per message (routing, wire tap, transformers, publish/subscribe, idempotency, dead-lettering, deferred posts, batching, splitting and compression). Use it to compare transports, to see what a feature costs, and to check a change for performance regressions.
+[`samples/NymBroker.Benchmarks`](../samples/NymBroker.Benchmarks) is a console app that measures end-to-end throughput and allocations for each endpoint and for the broker features that cost something per message: routing, wire tap, filters, transformers, message expiry, tracing, payload protection, send limits, consumer timeout / circuit breaker / rate and concurrency limits, publish/subscribe, idempotency on every store, the transactional outbox on every store and the inbox, dead-lettering, deferred posts, batching, splitting and compression. Features that do not run per message (scheduled actions, health checks, queue inspection and replay, the configuration readers) are not measured. Use it to compare transports, to see what a feature costs, and to check a change for performance regressions.
 
 It is a throughput harness, not a BenchmarkDotNet micro-benchmark: scenarios use a fixed message count, so expect some variation between runs. The fast in-process scenarios are measured five times and report the median run; the others run once.
 
@@ -26,7 +26,7 @@ The scenarios that need no service always run. The Postgres, SQL Server, MySQL, 
 ./scripts/setup-sqs.ps1           # ElasticMQ; the benchmark creates its queue nymbroker-bench
 ```
 
-The benchmark drops and recreates its own tables (`nymbroker_bench` in PostgreSQL and MySQL, `dbo.nymbroker_bench`) and drains or purges its own queues (`nymbroker.bench`, `nymbroker-bench`) before each scenario, so it does not touch the samples' data.
+The benchmark drops and recreates its own tables (`nymbroker_bench`, `nymbroker_bench_idempotency` and `nymbroker_bench_outbox` in PostgreSQL and MySQL, the same names under `dbo.` in SQL Server) and drains or purges its own queues (`nymbroker.bench`, `nymbroker-bench`) before each scenario, so it does not touch the samples' data.
 
 ## How a scenario is measured
 
@@ -60,10 +60,20 @@ The fast in-process scenarios finish in a few hundred milliseconds, so warm-up m
 | Memory – background tap | 50 000 | The copy queued and sent in the background (`SendInBackground`) |
 | Input transformer | 50 000 | `PostRawAsync` of bare JSON turned into a message by an `IInputTransformer`. It skips serializing an envelope, so it can beat direct |
 | Output transformer | 50 000 | A route to a send-only endpoint with an `IOutputTransformer` |
+| Memory – logging filter | 50 000 | `AddMessageLoggingFilter`: the filter stage, with its Debug log switched off as in production |
+| Memory – TTL check | 50 000 | `DiscardMessagesOlderThan` on every message (none is expired) |
+| Memory – tracing | 50 000 | An `ActivityListener` that records every NymBroker activity, as a tracing exporter would: what tracing costs per message |
+| Memory – AES-GCM | 50 000 | `ProtectPayloads` with `AesGcmPayloadProtector` on the endpoint: every payload is encrypted when posted and decrypted when received |
+| Memory – send limit | 50 000 | `LimitSendsTo` with a rate and a concurrency limit far above the rate reached: the cost of the check, not of waiting |
+| Consumer – timeout+breaker | 50 000 | A consumer with `Timeout` and a `CircuitBreaker` (it never fails, so the circuit stays closed) |
+| Consumer – rate+concurrency | 50 000 | A consumer with `RateLimit` and `ConcurrencyLimit` far above the rate reached |
 | PubSub – 3 subs | 50 000 | `PublishAsync` to a topic with three subscribers (every message is handled three times) |
+| PubSub – batch/100 | 50 000 | The same with `PublishBatchAsync` in batches of 100 |
 | PubSub – endpoint | 50 000 | A topic that forwards to an endpoint, consumed there |
 | Idempotent – memory | 50 000 | The default in-memory duplicate check on each message |
-| Idempotent – SQLite / Postgres | 1 000 | A durable duplicate check on a Memory endpoint: all the time above direct is the store |
+| Idempotent – SQLite / Postgres / SqlServer / MySQL | 1 000 (MySQL 500) | A durable duplicate check on a Memory endpoint: all the time above direct is the store |
+| Outbox – SQLite / Postgres / SqlServer / MySQL | 1 000 | Each message written through `IOutbox` in its own committed transaction, then sent by the dispatcher (`PollInterval` 10 ms) to a Memory endpoint and consumed: insert, commit, claim, send and delete. The SQLite outbox uses a database file (`bench-outbox.db`), since it cannot use an in-memory database |
+| Inbox – SQLite | 1 000 | The SQLite idempotency store on a database file (`bench-inbox.db`), and a consumer that records each message through `IInbox` in a transaction of its own |
 | Consumer fails → DLQ | 10 000 | Every consumer call throws and the message goes to the dead-letter endpoint: what a run of poison messages costs |
 | Deferred – in broker | 20 000 | Deferred one second on an endpoint that cannot defer. Msg/sec mostly shows that wait; read Alloc/msg, the cost of holding a message |
 | Split+Compress – direct | 200 | ~270 KB compressible messages split at 16 KB, compressed first with the default Zstandard |
@@ -73,8 +83,8 @@ The fast in-process scenarios finish in a few hundred milliseconds, so warm-up m
 | File – direct | 100 | File endpoint: one file written and picked up per message |
 | HTTP – no network | 10 000 | HTTP endpoint with a handler that answers at once: what the endpoint and `HttpClient` add per request, without a server |
 | SQLite – direct / batch/100 | 1 000 | SQLite queue table (in-memory database, `BatchSize = 100`), single posts and batches of 100 |
-| SQLite / Postgres – 5 ms consumer, … ×8 | 400 | A consumer that waits 5 ms per message, as one doing I/O would, with `MaxConcurrentCalls` 1 and then 8 (`BatchSize` 100 and 50), draining a backlog like the `drain backlog` rows (posting one by one would feed the queue more slowly than eight handlers empty it). Shows what parallel handling gains when the consumer, not the transport, is the limit. `Task.Delay(5)` waits about 15 ms on Windows, so read the ratio between the two rows, not the absolute numbers |
-| SQLite – deferred, Postgres – deferred | 1 000 | `PostDeferredAsync` with a time in the past: each message goes through the deferred table and is moved to the queue. The move runs about four times a second, so short SQLite runs show that interval |
+| SQLite / Postgres / SqlServer / MySQL – 5 ms consumer, … ×8 | 400 | A consumer that waits 5 ms per message, as one doing I/O would, with `MaxConcurrentCalls` 1 and then 8 (`BatchSize` 100 on SQLite, 50 on the others), draining a backlog like the `drain backlog` rows (posting one by one would feed the queue more slowly than eight handlers empty it). Shows what parallel handling gains when the consumer, not the transport, is the limit. `Task.Delay(5)` waits about 15 ms on Windows, so read the ratio between the two rows, not the absolute numbers |
+| \<SQL endpoint\> – deferred | 1 000 | `PostDeferredAsync` with a time in the past: each message goes through the deferred table and is moved to the queue. The move runs about four times a second, so short SQLite runs show that interval |
 | Postgres – direct / batch/100 | 1 000 | PostgreSQL queue table with single `PostAsync`, then `PostBatchAsync` in batches of 100 |
 | SqlServer – direct / batch/100 | 1 000 | SQL Server queue table, single posts and batches of 100 |
 | MySQL – direct / batch/100 | 1 000 | MySQL queue table (`BatchSize = 50`), single posts and batches of 100 |
@@ -113,7 +123,7 @@ Things to keep in mind when comparing:
 
 ### Example run on .NET 11
 
-One full run of the benchmark on .NET 11 (SDK 11.0.100), before the 0.25 release (November 2026): a laptop with an Intel Core Ultra 7 165H (22 logical cores, 64 GB RAM) on Windows 11, with every service in Docker Desktop 29 on the same machine. Use it to see the order of magnitude and the relations between rows, not as a target for your own hardware.
+One full run of the benchmark on .NET 11 (SDK 11.0.100), before the 0.25 release (November 2026): a laptop with an Intel Core Ultra 7 165H (22 logical cores, 64 GB RAM) on Windows 11, with every service in Docker Desktop 29 on the same machine. Use it to see the order of magnitude and the relations between rows, not as a target for your own hardware. Scenarios added since (the dashboard, wire tap variants, filter, TTL, tracing, payload protection, limits, outbox, inbox, and the SQL Server and MySQL deferred, 5 ms consumer and idempotency rows) are not in it.
 
 ```
 Scenario                        Msg/sec     Elapsed   Gen0   Gen1   Gen2     Alloc/msg
@@ -194,4 +204,4 @@ The listener runs a callback for every measurement, so `Msg/sec` is lower with `
 
 ## Adding a scenario
 
-Add a call to `RunAsync` in `Program.cs`. Its optional parameters cover most cases: `configureBuilder` to register endpoints, topics or routes (`b => b.AddRoute<T>(r => r.To("X"))`), `usePubSub` with `signalsPerMessage`, `messageFactory` for a different payload, `splitThresholdBytes` / `compress`, `postBatchSize` to post with `PostBatchAsync`, `producers` for several posting tasks, `bareInput` to post raw JSON, `consumerFails` to make the consumer throw, `deferBy` to post deferred, `drainBacklog` to measure only the receive side, `consumerDelay` for a consumer that waits per message, and `runs` / `warmup` for a median of several runs after a warm-up (use them for fast in-process scenarios). `AddSink` adds a send-only endpoint with no transport, which can signal the tracker. Messages are handled by `BenchmarkConsumer` (or the `BenchmarkSubscriber*` classes for topics), which signal the tracker. For an external service, add an availability check and a cleanup step like the existing Postgres, SQL Server, Service Bus and RabbitMQ helpers, so the scenario is skipped when the service is not running.
+Add a call to `RunAsync` in `Program.cs`. Its optional parameters cover most cases: `configureBuilder` to register endpoints, topics or routes (`b => b.AddRoute<T>(r => r.To("X"))`), `usePubSub` with `signalsPerMessage`, `messageFactory` for a different payload, `splitThresholdBytes` / `compress`, `postBatchSize` to post with `PostBatchAsync`, `producers` for several posting tasks, `bareInput` to post raw JSON, `consumerFails` to make the consumer throw, `deferBy` to post deferred, `drainBacklog` to measure only the receive side, `consumerDelay` for a consumer that waits per message, `consumerOptions` for the consumer's `ConsumerOptions` (timeout, circuit breaker, limits), `consumerWork` for work the consumer does per message (the inbox scenario), `post` to send each message another way (the outbox scenarios, through `RunOutboxAsync`), `tracing` to record activities, `dashboard` to run the dashboard's collector, and `runs` / `warmup` for a median of several runs after a warm-up (use them for fast in-process scenarios). `AddSink` adds a send-only endpoint with no transport, which can signal the tracker. Messages are handled by `BenchmarkConsumer` (or the `BenchmarkSubscriber*` classes for topics), which signal the tracker. Hosted services the scenario registers (the dashboard's collector, the outbox dispatcher) are started after the broker and stopped before it, as the host would. For an external service, add an availability check and a cleanup step like the existing Postgres, SQL Server, MySQL, Service Bus, RabbitMQ and SQS helpers, so the scenario is skipped when the service is not running.
