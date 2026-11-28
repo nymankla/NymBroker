@@ -140,7 +140,7 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
             received.Add(System.Text.Encoding.UTF8.GetString(msg));
             if (received.Count >= 2) tcs.TrySetResult();
             await Task.CompletedTask;
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, cts.Token);
 
         await tcs.Task;
@@ -176,7 +176,7 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
                 throw new InvalidOperationException("Transient failure");
 
             completed.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, cts.Token);
 
         await completed.Task;
@@ -292,7 +292,7 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
         var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await ep.PostAsync(payload, TestContext.Current.CancellationToken);
-        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult(ProcessResult.Completed); },
+        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); },
             TestContext.Current.CancellationToken);
 
         Assert.Equal(payload, await received.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
@@ -319,7 +319,7 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
 
         await using var ep = FileEndPoint(db.ConnectionString);
         var received = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        await ep.StartListeningAsync((raw, _) => { received.Enqueue(Encoding.UTF8.GetString(raw)); return Task.FromResult(ProcessResult.Completed); },
+        await ep.StartListeningAsync((raw, _) => { received.Enqueue(Encoding.UTF8.GetString(raw)); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); },
             TestContext.Current.CancellationToken);
         await WaitUntilAsync(() => Task.FromResult(received.Count >= 2));
         await ep.StopListeningAsync();
@@ -377,11 +377,11 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
         {
             // Stop after the first batch so its outcomes are written on shutdown, before anything is claimed again.
             if (Interlocked.Increment(ref calls) == 3) listening.Cancel();
-            return Task.FromResult(Encoding.UTF8.GetString(raw) switch
+            return Task.FromResult<ProcessResult>(Encoding.UTF8.GetString(raw) switch
             {
-                "completed" => ProcessResult.Completed,
-                "retry" => ProcessResult.Retry(description: "later"),
-                _ => ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old")
+                "completed" => ProcessResult.Completed.Instance,
+                "retry" => new ProcessResult.Retry(Description: "later"),
+                _ => new ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old")
             });
         }, listening.Token);
         await WaitUntilAsync(() => Task.FromResult(Volatile.Read(ref calls) >= 3));
@@ -425,7 +425,7 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
         await ep.StartListeningAsync((_, _) =>
         {
             if (Interlocked.Increment(ref handled) == 50) all.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
         await all.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         sw.Stop();
@@ -446,7 +446,7 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
         Task<ProcessResult> Handle(byte[] raw, CancellationToken _)
         {
             counts.AddOrUpdate(Encoding.UTF8.GetString(raw), 1, (_, n) => n + 1);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }
         await ep1.StartListeningAsync(Handle, TestContext.Current.CancellationToken);
         await ep2.StartListeningAsync(Handle, TestContext.Current.CancellationToken);

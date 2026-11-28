@@ -286,7 +286,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     // Must be called while holding _deliveryLock.
     private async Task SettleAsync(IChannel channel, BasicDeliverEventArgs ea, ProcessResult result)
     {
-        if (result.Outcome == ProcessOutcome.Completed)
+        if (result is ProcessResult.Completed)
         {
             _lastGoodTag = ea.DeliveryTag;
             // At PrefetchCount at the latest: the server sends nothing more until something is acked, so a larger batch never fills.
@@ -304,7 +304,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     /// <summary>Settles a failed message: dead-letter it, or requeue it unless it already failed after a redelivery.</summary>
     private async Task RejectAsync(IChannel channel, BasicDeliverEventArgs ea, ProcessResult result)
     {
-        if (result.Outcome == ProcessOutcome.DeadLetter)
+        if (result is ProcessResult.DeadLetter)
         {
             // Reject without requeue: RabbitMQ routes it to the queue's dead-letter exchange, if one is configured.
             _logger.LogWarning("Message {DeliveryTag} from {Queue} rejected without requeue (dead-lettered if the queue has a DLX): {Failure}",

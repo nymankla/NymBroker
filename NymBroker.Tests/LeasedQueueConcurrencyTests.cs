@@ -82,7 +82,7 @@ public sealed class LeasedQueueConcurrencyTests
             try
             {
                 await work();
-                return ProcessResult.Completed;
+                return ProcessResult.Completed.Instance;
             }
             finally
             {
@@ -143,10 +143,10 @@ public sealed class LeasedQueueConcurrencyTests
 
         listener.Start((raw, _) => raw[0] switch
         {
-            1 => Task.FromResult(ProcessResult.Retry(description: "try later")),
+            1 => Task.FromResult<ProcessResult>(new ProcessResult.Retry(Description: "try later")),
             2 => throw new InvalidOperationException("consumer failed"),
-            3 => Task.FromResult(ProcessResult.DeadLetter("Poison", "never works")),
-            _ => Task.FromResult(ProcessResult.Completed)
+            3 => Task.FromResult<ProcessResult>(new ProcessResult.DeadLetter("Poison", "never works")),
+            _ => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance)
         }, Ct);
         await WaitUntilAsync(() => listener.Written.Count == 6);
         await listener.StopAsync();
@@ -170,10 +170,10 @@ public sealed class LeasedQueueConcurrencyTests
         listener.Start(async (raw, ct) =>
         {
             started.Enqueue(raw[0]);
-            if (raw[0] == 0) return ProcessResult.Completed;
+            if (raw[0] == 0) return ProcessResult.Completed.Instance;
             Interlocked.Increment(ref blocked);
             await Task.Delay(System.Threading.Timeout.Infinite, ct);
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, Ct);
         await WaitUntilAsync(() => Volatile.Read(ref blocked) == 2);
         await listener.StopAsync();
@@ -196,7 +196,7 @@ public sealed class LeasedQueueConcurrencyTests
         var logger = new CapturingLogger<OneBatchListener>();
         var listener = new OneBatchListener(new Settings { BatchSize = 4, MaxConcurrentCalls = 8 }, logger, count: 0);
 
-        listener.Start((_, _) => Task.FromResult(ProcessResult.Completed), Ct);
+        listener.Start((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), Ct);
         await listener.StopAsync();
 
         var warning = Assert.Single(logger.Entries, e => e.Level == LogLevel.Warning);

@@ -12,7 +12,7 @@ public interface IEndPointEventDriven : IEndPoint
 
     /// <summary>
     /// True when the transport can dead-letter a received message itself (and the endpoint's settings enable it).
-    /// The broker then returns <see cref="ProcessOutcome.Retry"/> / <see cref="ProcessOutcome.DeadLetter"/> for failures
+    /// The broker then returns <see cref="ProcessResult.Retry"/> / <see cref="ProcessResult.DeadLetter"/> for failures
     /// instead of posting the message to its own dead-letter endpoint.
     /// </summary>
     bool UsesNativeDeadLetter => false;

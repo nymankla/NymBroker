@@ -230,7 +230,7 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
         {
             // Typically a lost lock: the message is redelivered after the lock expires.
             _logger.LogError(ex, "Could not settle message {MessageId} ({Outcome}) on endpoint '{Name}'; it will be redelivered when its lock expires",
-                message.MessageId, result.Outcome, _name);
+                message.MessageId, result.Value?.GetType().Name, _name);
         }
     }
 

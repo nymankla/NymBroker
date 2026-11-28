@@ -141,7 +141,7 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             delivered.TrySetResult(DateTimeOffset.UtcNow);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, Ct);
         var deliverAt = DateTimeOffset.UtcNow.AddSeconds(2);
 
@@ -316,7 +316,7 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
         var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         var payload = Encoding.UTF8.GetBytes("""{"id":"1","message":{"text":"åäö"}}""");
 
-        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult(ProcessResult.Completed); }, Ct);
+        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); }, Ct);
         await ep.PostAsync(payload, Ct);
 
         Assert.Equal(payload, await received.Task.WaitAsync(Timeout, Ct));
@@ -332,7 +332,7 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
         var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         byte[] payload = [0x00, 0xFF, 0x10, 0x80, 0x7F];
 
-        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult(ProcessResult.Completed); }, Ct);
+        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); }, Ct);
         await ep.PostAsync(payload, Ct);
 
         Assert.Equal(payload, await received.Task.WaitAsync(Timeout, Ct));
@@ -349,7 +349,7 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref calls);
-            return Task.FromResult(ProcessResult.Retry(new InvalidOperationException("transient")));
+            return Task.FromResult<ProcessResult>(new ProcessResult.Retry(new InvalidOperationException("transient")));
         }, Ct);
         await ep.PostAsync("retry-me"u8.ToArray(), Ct);
 
@@ -375,7 +375,7 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
             if (Interlocked.Increment(ref calls) == 1)
                 throw new InvalidOperationException("boom");
             done.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, Ct);
         await ep.PostAsync("throw-once"u8.ToArray(), Ct);
 
@@ -399,7 +399,7 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
         {
             Interlocked.Increment(ref calls);
             first.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, Ct);
         await ep.PostAsync("before-stop"u8.ToArray(), Ct);
         await first.Task.WaitAsync(Timeout, Ct);
@@ -426,7 +426,7 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
             Interlocked.Increment(ref calls);
             started.TrySetResult();
             await release.Task;   // ignores the stop token, like a handler finishing its work
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, Ct);
         await ep.PostAsync("in-flight"u8.ToArray(), Ct);
         await started.Task.WaitAsync(Timeout, Ct);
@@ -453,7 +453,7 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
         {
             started.TrySetResult();
             await Task.Delay(System.Threading.Timeout.Infinite, ct);   // honours the stop
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, Ct);
         await started.Task.WaitAsync(Timeout, Ct);
         await ep.StopListeningAsync();
@@ -480,7 +480,7 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
                 received.Add(raw);
                 if (received.Count == messages.Count) done.TrySetResult();
             }
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, Ct);
 
         await done.Task.WaitAsync(Timeout, Ct);
@@ -497,7 +497,7 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
 
         await ep.PostAsync(envelope, Ct);
         await ep.PostAsync(envelope, Ct);   // a producer retry: same message id
-        await ep.StartListeningAsync((_, _) => { Interlocked.Increment(ref calls); return Task.FromResult(ProcessResult.Completed); }, Ct);
+        await ep.StartListeningAsync((_, _) => { Interlocked.Increment(ref calls); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); }, Ct);
         await Task.Delay(2500, Ct);
 
         Assert.Equal(1, Volatile.Read(ref calls));
@@ -545,7 +545,7 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
         var ep = CreateEndPoint(queue, byName: true);
         var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult(ProcessResult.Completed); }, Ct);
+        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); }, Ct);
         await ep.PostAsync("by-name"u8.ToArray(), Ct);
 
         Assert.Equal("by-name"u8.ToArray(), await received.Task.WaitAsync(Timeout, Ct));

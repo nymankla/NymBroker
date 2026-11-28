@@ -31,7 +31,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         var logger = new CapturingLogger<RabbitMqEndPoint>();
         var ep = CreateEndPoint(logger, port: 1);   // nothing listens on port 1: every connect attempt fails
 
-        await ep.StartListeningAsync((_, _) => Task.FromResult(ProcessResult.Completed), TestContext.Current.CancellationToken);
+        await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), TestContext.Current.CancellationToken);
         // One attempt takes the reconnect delay plus the failed connect (about 2 s for a refused localhost port on
         // Windows), so measure it instead of assuming it.
         await WaitUntilAsync(() => ReconnectWarnings(logger) >= 1);
@@ -102,7 +102,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
             Interlocked.Increment(ref calls);
             started.TrySetResult();
             await release.Task;   // ignores the token on purpose: the handler finishes after stop has begun
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, TestContext.Current.CancellationToken);
         await ep.PostAsync("in-flight"u8.ToArray(), TestContext.Current.CancellationToken);
         await started.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
@@ -128,7 +128,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref handled);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
         for (var i = 0; i < 3; i++)
             await ep.PostAsync([(byte)i], TestContext.Current.CancellationToken);
@@ -149,7 +149,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
             new RabbitMqSettings { HostName = Host!, Port = 5672, UseTls = true, ReadQueueName = _queue, ReconnectDelaySeconds = 1 }, logger);
         _endpoints.Add(ep);
 
-        await ep.StartListeningAsync((_, _) => Task.FromResult(ProcessResult.Completed), TestContext.Current.CancellationToken);
+        await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), TestContext.Current.CancellationToken);
         await WaitUntilAsync(() => ReconnectWarnings(logger) > 0);
 
         Assert.False((await ep.HealthCheckAsync(TestContext.Current.CancellationToken)).IsHealthy);
@@ -165,7 +165,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         Func<byte[], CancellationToken, Task<ProcessResult>> handler = (_, _) =>
         {
             received.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         };
 
         await ep.StartListeningAsync(handler, TestContext.Current.CancellationToken);
@@ -186,7 +186,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref handled);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
         await ep.PostAsync("before"u8.ToArray(), TestContext.Current.CancellationToken);
         await WaitUntilAsync(() => Volatile.Read(ref handled) == 1);
@@ -215,7 +215,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
                 started.TrySetResult();
                 await release.Task;
             }
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, TestContext.Current.CancellationToken);
         await ep.PostAsync("slow"u8.ToArray(), TestContext.Current.CancellationToken);
         await started.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
@@ -245,7 +245,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
             received.Enqueue(Encoding.UTF8.GetString(raw));
             if (started.TrySetResult())
                 await release.Task;
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, TestContext.Current.CancellationToken);
         await started.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
         await WaitUntilAsync(async () => await ReadyMessageCountAsync() == 0);   // "next" has been delivered too
@@ -269,7 +269,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref handled);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
         await ep.PostAsync("before"u8.ToArray(), TestContext.Current.CancellationToken);
         await WaitUntilAsync(() => Volatile.Read(ref handled) == 1);
@@ -297,7 +297,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref handled);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
         await ep.PostAsync("first"u8.ToArray(), TestContext.Current.CancellationToken);
         await WaitUntilAsync(() => Volatile.Read(ref handled) == 1);
@@ -334,7 +334,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync(async (_, _) =>
         {
             await release.Task;
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, TestContext.Current.CancellationToken);
 
         try
@@ -361,7 +361,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref handled);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
 
         await WaitUntilAsync(() => Volatile.Read(ref handled) == 20);

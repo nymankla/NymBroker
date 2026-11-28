@@ -38,17 +38,17 @@ internal static class ServiceBusSettlement
     {
         var (logger, endpointName, _) = endpoint;
         var (settler, messageId, deliveryCount) = message;
-        switch (result.Outcome)
+        switch (result)
         {
-            case ProcessOutcome.Completed:
+            case ProcessResult.Completed:
                 await settler.CompleteAsync(ct);
                 break;
 
-            case ProcessOutcome.DeadLetter:
-                await DeadLetterAsync(result, endpoint, message, ct);
+            case ProcessResult.DeadLetter dead:
+                await DeadLetterAsync(dead, endpoint, message, ct);
                 break;
 
-            default:
+            case ProcessResult.Retry:
                 // Retry: abandon so Service Bus redelivers it; the entity's MaxDeliveryCount dead-letters it
                 // (reason "MaxDeliveryCountExceeded") once it keeps failing.
                 logger.LogWarning("Message {MessageId} on endpoint '{Name}' abandoned for redelivery (delivery {DeliveryCount}): {Failure}",
@@ -58,9 +58,10 @@ internal static class ServiceBusSettlement
         }
     }
 
-    private static async Task DeadLetterAsync(ProcessResult result, ServiceBusSettlementEndpoint endpoint, ServiceBusSettlementMessage message,
+    private static async Task DeadLetterAsync(ProcessResult.DeadLetter dead, ServiceBusSettlementEndpoint endpoint, ServiceBusSettlementMessage message,
         CancellationToken ct)
     {
+        ProcessResult result = dead;
         var (logger, endpointName, readingDeadLetterQueue) = endpoint;
         if (readingDeadLetterQueue)
         {
@@ -72,7 +73,7 @@ internal static class ServiceBusSettlement
         }
 
         logger.LogWarning("Message {MessageId} on endpoint '{Name}' dead-lettered: {Failure}", message.MessageId, endpointName, result.FailureText);
-        await message.Settler.DeadLetterAsync(Truncate(result.Reason ?? DeadLetterReasons.ConsumerFailed)!, Truncate(result.Description), ct);
+        await message.Settler.DeadLetterAsync(Truncate(dead.Reason)!, Truncate(dead.Description), ct);
     }
 
     internal static string? Truncate(string? value)

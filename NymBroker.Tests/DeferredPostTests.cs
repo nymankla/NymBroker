@@ -34,7 +34,7 @@ internal static class DeferredContract
         await endpoint.StartListeningAsync((raw, _) =>
         {
             deliveries.Enqueue((Encoding.UTF8.GetString(raw), DateTimeOffset.UtcNow));
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, Ct);
 
         await WaitUntilAsync(() => deliveries.Count >= 2, TimeSpan.FromSeconds(45));
@@ -542,7 +542,7 @@ public sealed class DeferredPostTests : IAsyncDisposable
         await endpoint.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref calls);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, Ct);
         await DeferredContract.WaitUntilAsync(() => Volatile.Read(ref calls) > 0, Timeout);
         await Task.Delay(200, Ct);
@@ -569,7 +569,7 @@ public sealed class DeferredPostTests : IAsyncDisposable
         await second.StartListeningAsync((_, _) =>
         {
             delivered.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, Ct);
 
         await delivered.Task.WaitAsync(Timeout, Ct);
@@ -621,7 +621,7 @@ public sealed class DeferredPostTests : IAsyncDisposable
         await endpoint.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref calls);
-            return Task.FromResult(ProcessResult.Retry(description: "again"));
+            return Task.FromResult<ProcessResult>(new ProcessResult.Retry(Description: "again"));
         }, Ct);
 
         await DeferredContract.WaitUntilAsync(() => Volatile.Read(ref calls) >= 2, Timeout);
@@ -641,7 +641,7 @@ public sealed class DeferredPostTests : IAsyncDisposable
         await endpoint.StartListeningAsync((raw, _) =>
         {
             received.Add(Encoding.UTF8.GetString(raw));
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, Ct);
 
         await DeferredContract.WaitUntilAsync(() => received.Count >= 35, Timeout);
@@ -729,7 +729,7 @@ public sealed class DeferredPostTests : IAsyncDisposable
         await endpoint.StartListeningAsync((_, _) =>
         {
             delivered.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, Ct);
 
         await delivered.Task.WaitAsync(Timeout, Ct);

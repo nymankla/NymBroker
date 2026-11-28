@@ -335,9 +335,9 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
                 var result = await EndpointHandler.InvokeAsync(handler, Encoding.UTF8.GetBytes(content), _logger, _name, handlerToken, file.Name);
                 // The file was already renamed to .processed, so it cannot be redelivered; the broker never
                 // asks this endpoint to dead-letter (UsesNativeDeadLetter is false).
-                if (result.Outcome != ProcessOutcome.Completed)
-                    _logger.LogError(result.Exception, "File '{File}' was not processed ({Outcome}: {Failure}) and will not be retried",
-                        file.Name, result.Outcome, result.FailureText);
+                if (result is not ProcessResult.Completed)
+                    _logger.LogError(result.Exception, "File '{File}' was not processed ({Failure}) and will not be retried",
+                        file.Name, result.FailureText);
             }
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested || handlerToken.IsCancellationRequested) { }

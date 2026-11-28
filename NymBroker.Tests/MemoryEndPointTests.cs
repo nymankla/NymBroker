@@ -18,7 +18,7 @@ public sealed class MemoryEndPointTests
             received = Encoding.UTF8.GetString(msg);
             cts.Cancel();
             await Task.CompletedTask;
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, cts.Token);
 
         var payload = "{\"test\":true}";

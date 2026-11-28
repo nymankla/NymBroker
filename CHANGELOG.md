@@ -10,6 +10,16 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ### Changed
 
+- **Breaking:** `ProcessResult` and `QueueMessageOutcome` are C# 15 unions (#148), so a `switch` over them is checked by the compiler for a missing case.
+  - **`ProcessResult`** is exactly one of the nested records `ProcessResult.Completed`, `ProcessResult.Retry(Exception?, Description?)` or `ProcessResult.DeadLetter(Reason, Description?, Exception?)`. `FailureText` remains, and a new `Exception` property returns the exception of either failure case. The `ProcessOutcome` enum, the `Outcome`, `Reason` and `Description` properties, and the `ProcessResult.Completed` / `Retry(...)` / `DeadLetter(...)` factories are removed.
+  - **`QueueMessageOutcome`** is exactly one of `Completed(Message)`, `RetryLater(Message, Error)` or `Failed(Message, Error)`. Its `Message`, `Status` (never `InProgress`) and `Error` properties remain, so finalize SQL is unchanged. The constructor and the `Completed(message)` factory are removed.
+  - **Migration.**
+    - `ProcessResult.Completed` → `ProcessResult.Completed.Instance`; `ProcessResult.Retry(ex)` → `new ProcessResult.Retry(ex)`; `ProcessResult.DeadLetter(reason, …)` → `new ProcessResult.DeadLetter(reason, …)` (named arguments are now `Exception:`, `Description:`, `Reason:`).
+    - `switch (result.Outcome) { case ProcessOutcome.Completed: … }` → `switch (result) { case ProcessResult.Completed: … case ProcessResult.DeadLetter dead: … dead.Reason … case ProcessResult.Retry: … }`, without a `default` arm.
+    - `result.Outcome == ProcessOutcome.Retry` → `result is ProcessResult.Retry`.
+    - A handler that returns `Task.FromResult(...)` needs the type argument: `Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance)`.
+    - `new QueueMessageOutcome(message, QueueMessageStatus.Pending, error)` → `new QueueMessageOutcome.RetryLater(message, error)`.
+  - See [docs/writing-an-endpoint.md](docs/writing-an-endpoint.md#settling-a-message-the-processresult).
 - **Breaking:** health checks are async-first (#140). `IEndPoint.HealthCheckAsync` is now the member an endpoint must implement; the synchronous `IEndPoint.HealthCheck()` is an `[Obsolete]` default that waits for it, and `HealthCheckResult.FromProbe` is `[Obsolete]`. The built-in endpoints' public `HealthCheck()` methods remain, marked `[Obsolete]`. Migration for a custom endpoint: rename `IHealthCheckResult HealthCheck() => …` to `Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult(…)`, or return `HealthCheckResult.FromProbeAsync(…)` when the check contacts a server, and delete a `HealthCheck()` that only waited for `HealthCheckAsync`. Callers of `HealthCheck()` get a warning: call `await HealthCheckAsync()`.
 - An endpoint health check that does not finish within the timeout is no longer started again by every later health check (#140): the broker reports on the running check (timed out) until it finishes, so a hanging check holds one task instead of one per probe.
 - Copies to several wire taps are sent at the same time (#142): a message now waits for the slowest tap instead of each tap in turn. Taps still receive every copy before the message is processed. A wire tap stopped by the broker's own cancellation no longer logs an error.

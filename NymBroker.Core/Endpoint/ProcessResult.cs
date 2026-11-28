@@ -1,46 +1,65 @@
 namespace NymBroker.Core.Endpoint;
 
-/// <summary>What the source endpoint should do with a received message after <c>ProcessAsync</c>.</summary>
-public enum ProcessOutcome
+/// <summary>
+/// Result of processing one received message, returned to the source endpoint's listener: exactly one of
+/// <see cref="Completed"/>, <see cref="Retry"/> or <see cref="DeadLetter"/>. Settle with a <c>switch</c> over the cases
+/// and no discard arm, so the compiler checks that every case is handled:
+/// <code>
+/// switch (result)
+/// {
+///     case ProcessResult.Completed: await AckAsync(); break;
+///     case ProcessResult.Retry retry: await NackAsync(requeue: true); break;
+///     case ProcessResult.DeadLetter dead: await DeadLetterAsync(dead.Reason, dead.Description); break;
+/// }
+/// </code>
+/// <c>default(ProcessResult)</c> holds no case; the broker never returns it.
+/// </summary>
+public union ProcessResult(ProcessResult.Completed, ProcessResult.Retry, ProcessResult.DeadLetter)
 {
-    /// <summary>Done — ack / complete / delete the message.</summary>
-    Completed,
+    /// <summary>Done: ack / complete / delete the message. Use <see cref="Instance"/>.</summary>
+    public sealed record Completed
+    {
+        public static readonly Completed Instance = new();
 
-    /// <summary>Processing failed transiently — let the transport redeliver it (nack, abandon, back to Pending).</summary>
-    Retry,
+        private Completed() { }
+    }
 
-    /// <summary>The message can never succeed — dead-letter it natively (only returned to endpoints with <see cref="IEndPointEventDriven.UsesNativeDeadLetter"/>).</summary>
-    DeadLetter
-}
+    /// <summary>Processing failed transiently: let the transport redeliver it (nack, abandon, back to Pending).</summary>
+    /// <param name="Exception">The exception behind the failure, if any.</param>
+    /// <param name="Description">Human-readable detail; defaults to the exception's message.</param>
+    public sealed record Retry(Exception? Exception = null, string? Description = null)
+    {
+        public string? Description { get; init; } = Description ?? Exception?.Message;
+    }
 
-/// <summary>Result of processing one received message; returned to the source endpoint's listener.</summary>
-/// <param name="Outcome">How the endpoint should settle the message.</param>
-/// <param name="Reason">For <see cref="ProcessOutcome.DeadLetter"/>: one of <see cref="DeadLetterReasons"/>.</param>
-/// <param name="Description">Human-readable detail, typically the exception message.</param>
-/// <param name="Exception">The exception behind a <see cref="ProcessOutcome.Retry"/> or <see cref="ProcessOutcome.DeadLetter"/>, if any.</param>
-public readonly record struct ProcessResult(
-    ProcessOutcome Outcome,
-    string? Reason = null,
-    string? Description = null,
-    Exception? Exception = null)
-{
-    public static ProcessResult Completed { get; } = new(ProcessOutcome.Completed);
+    /// <summary>
+    /// The message can never succeed: dead-letter it natively. Only returned to endpoints with
+    /// <see cref="IEndPointEventDriven.UsesNativeDeadLetter"/>.
+    /// </summary>
+    /// <param name="Reason">One of <see cref="DeadLetterReasons"/>.</param>
+    /// <param name="Description">Human-readable detail; defaults to the exception's message.</param>
+    /// <param name="Exception">The exception behind the failure, if any.</param>
+    public sealed record DeadLetter(string Reason, string? Description = null, Exception? Exception = null)
+    {
+        public string? Description { get; init; } = Description ?? Exception?.Message;
+    }
 
-    public static ProcessResult Retry(Exception? exception = null, string? description = null)
-        => new(ProcessOutcome.Retry, null, description ?? exception?.Message, exception);
+    /// <summary>The exception behind a <see cref="Retry"/> or <see cref="DeadLetter"/>, if any; for logging.</summary>
+    public Exception? Exception => this switch
+    {
+        Completed => null,
+        Retry retry => retry.Exception,
+        DeadLetter dead => dead.Exception
+    };
 
-    public static ProcessResult DeadLetter(string reason, string? description = null, Exception? exception = null)
-        => new(ProcessOutcome.DeadLetter, reason, description ?? exception?.Message, exception);
-
-    /// <summary><c>"{Reason}: {Description}"</c> (or whichever part is present) — for logs and error columns.</summary>
-    public string? FailureText
-        => (Reason, Description) switch
-        {
-            (null, null) => null,
-            (null, var d) => d,
-            (var r, null) => r,
-            var (r, d) => $"{r}: {d}"
-        };
+    /// <summary><c>"{Reason}: {Description}"</c> (or whichever part is present) for logs and error columns; null for <see cref="Completed"/>.</summary>
+    public string? FailureText => this switch
+    {
+        Completed => null,
+        Retry retry => retry.Description,
+        DeadLetter { Description: null } dead => dead.Reason,
+        DeadLetter dead => $"{dead.Reason}: {dead.Description}"
+    };
 }
 
 /// <summary>Reasons the broker gives when it asks an endpoint to dead-letter a message.</summary>
@@ -55,13 +74,13 @@ public static class DeadLetterReasons
     /// <summary>A reassembled split message used a compression codec this broker does not have.</summary>
     public const string UnknownCompression = "UnknownCompression";
 
-    /// <summary>A consumer threw. Only used on the broker dead-letter endpoint path; native endpoints get <see cref="ProcessOutcome.Retry"/>.</summary>
+    /// <summary>A consumer threw. Only used on the broker dead-letter endpoint path; native endpoints get <see cref="ProcessResult.Retry"/>.</summary>
     public const string ConsumerFailed = "ConsumerFailed";
 
     /// <summary>A consumer did not finish within its <c>ConsumerOptions.Timeout</c>. Like <see cref="ConsumerFailed"/>, only used on the broker dead-letter endpoint path, or when retry is off for the consumer.</summary>
     public const string ConsumerTimedOut = "ConsumerTimedOut";
 
-    /// <summary>Topic fan-out failed. Only used on the broker dead-letter endpoint path; native endpoints get <see cref="ProcessOutcome.Retry"/>.</summary>
+    /// <summary>Topic fan-out failed. Only used on the broker dead-letter endpoint path; native endpoints get <see cref="ProcessResult.Retry"/>.</summary>
     public const string TopicDeliveryFailed = "TopicDeliveryFailed";
 
     /// <summary>

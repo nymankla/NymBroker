@@ -43,13 +43,19 @@ public interface IEndPointEventDriven : IEndPoint
     bool UsesNativeDeadLetter => false;   // true if the transport can dead-letter a received message itself
 }
 
-public enum ProcessOutcome { Completed, Retry, DeadLetter }
-
-public readonly record struct ProcessResult(ProcessOutcome Outcome, string? Reason, string? Description, Exception? Exception)
+// A C# 15 union: exactly one of the three cases.
+public union ProcessResult(ProcessResult.Completed, ProcessResult.Retry, ProcessResult.DeadLetter)
 {
+    public sealed record Completed { public static readonly Completed Instance; }
+    public sealed record Retry(Exception? Exception = null, string? Description = null);
+    public sealed record DeadLetter(string Reason, string? Description = null, Exception? Exception = null);
+
     public string? FailureText { get; }   // "{Reason}: {Description}" — for logs and error columns
+    public Exception? Exception { get; }  // of a Retry or DeadLetter, for logging
 }
 ```
+
+Settle with a `switch` over the cases and **no discard (`_`) or `default` arm**: the compiler then tells you when a case is not handled. A handler you write yourself (in a test, say) returns `Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance)`: without the type argument, `Task.FromResult` infers `Task<ProcessResult.Completed>`.
 
 ### What the broker does with your endpoint
 
@@ -72,13 +78,13 @@ If your transport has a size limit (UDP datagrams, some queue services), callers
 
 ### Settling a message: the `ProcessResult`
 
-The handler returns a `ProcessResult` that says what to do with the message you received. Map each outcome to your transport's own operation:
+The handler returns a `ProcessResult` that says what to do with the message you received. It is exactly one of three cases; map each to your transport's own operation:
 
-| Outcome | Meaning | Transport with redelivery (RabbitMQ, SQL lease tables, cloud queues) | No redelivery (UDP, in-memory, webhooks) |
+| Case | Meaning | Transport with redelivery (RabbitMQ, SQL lease tables, cloud queues) | No redelivery (UDP, in-memory, webhooks) |
 |---|---|---|---|
-| `Completed` | Done | ack / complete / mark completed | nothing to do |
-| `Retry` | Failed, may succeed later (a consumer threw, a route's destination failed) | nack / abandon / release the lease so it is **redelivered**; stop after a max delivery count | log at `Error`: the message is lost |
-| `DeadLetter` | Can never succeed (`Reason` is one of `DeadLetterReasons`: undecodable, expired, …) | move it to the transport's **dead-letter queue** now, recording `Reason` / `Description` | never returned (see below) |
+| `ProcessResult.Completed` | Done | ack / complete / mark completed | nothing to do |
+| `ProcessResult.Retry` | Failed, may succeed later (a consumer threw, a route's destination failed) | nack / abandon / release the lease so it is **redelivered**; stop after a max delivery count | log at `Error`: the message is lost |
+| `ProcessResult.DeadLetter` | Can never succeed (`Reason` is one of `DeadLetterReasons`: undecodable, expired, …) | move it to the transport's **dead-letter queue** now, recording `Reason` / `Description` | never returned (see below) |
 
 - **`ProcessAsync` doesn't throw** (except on cancellation), but still wrap the handler call in a try/catch and treat an exception as `Retry`.
 - **Keep the listener loop alive** whatever the outcome. One bad message must never stop the endpoint.
@@ -245,7 +251,7 @@ public sealed class UdpEndPoint : IEndPointEventDriven, IAsyncDisposable
 
                 // UDP has no redelivery and no dead-letter queue (UsesNativeDeadLetter stays false), so anything
                 // but Completed means the message is lost — log it and keep the loop alive.
-                if (result.Outcome != ProcessOutcome.Completed)
+                if (result is not ProcessResult.Completed)
                     _logger.LogError(result.Exception, "Message on endpoint '{Name}' was not processed ({Failure}) and cannot be redelivered",
                         _name, result.FailureText);
             }
@@ -417,19 +423,19 @@ public sealed class BrokeredQueueEndPoint : IEndPointEventDriven
         // Defensive: ProcessAsync does not throw, but a handler might — InvokeAsync logs it and returns Retry.
         var result = await EndpointHandler.InvokeAsync(handler, message.Body, _logger, _name, token, message.LockToken);
 
-        switch (result.Outcome)
+        switch (result)
         {
-            case ProcessOutcome.Completed:
+            case ProcessResult.Completed:
                 await _client.CompleteAsync(message, token);
                 break;
 
-            case ProcessOutcome.DeadLetter:
+            case ProcessResult.DeadLetter dead:
                 // The message can never succeed — move it to the queue's dead-letter queue with the reason.
                 _logger.LogWarning("Message on endpoint '{Name}' dead-lettered: {Failure}", _name, result.FailureText);
-                await _client.DeadLetterAsync(message, result.Reason!, result.Description, token);
+                await _client.DeadLetterAsync(message, dead.Reason, dead.Description, token);
                 break;
 
-            default:
+            case ProcessResult.Retry:
                 // Retry — hand it back; the queue redelivers it and dead-letters it at its max delivery count.
                 _logger.LogWarning("Message on endpoint '{Name}' will be redelivered (delivery {Count}): {Failure}",
                     _name, message.DeliveryCount, result.FailureText);
@@ -471,7 +477,7 @@ What this sample adds beyond Sample B:
 
   When the loop stops, write the outcomes of messages already handled with a fresh token. Measured gains were 10× to 1 000× over a per-message design; see the `CLAUDE.md` in each SQL endpoint folder.
 
-  **Don't write that loop yourself:** derive from `LeasedQueueListener` (`NymBroker.Core.Endpoint.Queue`), which the four SQL endpoints use. It runs the drain/idle loop, calls the handler, maps each `ProcessResult` to a row outcome (`Completed`; `DeadLetter` → `Failed`; `Retry` → `Pending`, or `Failed` at `MaxRetryCount`) with the standard log messages, and writes the handled outcomes on shutdown. You supply the data access; your settings class implements `ILeasedQueueSettings`:
+  **Don't write that loop yourself:** derive from `LeasedQueueListener` (`NymBroker.Core.Endpoint.Queue`), which the four SQL endpoints use. It runs the drain/idle loop, calls the handler, maps each `ProcessResult` to a `QueueMessageOutcome` (a union: `Completed`; `DeadLetter` → `Failed`; `Retry` → `RetryLater`, or `Failed` at `MaxRetryCount`; your SQL reads its `Message`, `Status` and `Error`) with the standard log messages, and writes the handled outcomes on shutdown. You supply the data access; your settings class implements `ILeasedQueueSettings`:
 
   ```csharp
   private sealed class Listener(MyQueueEndPoint owner) : LeasedQueueListener(owner._name, owner._settings, owner._logger)
@@ -622,7 +628,7 @@ public async Task PostedMessage_IsDeliveredToHandler()
         new UdpSettings { ListenPort = 50511, RemotePort = 50511 }, NullLogger<UdpEndPoint>.Instance);
 
     var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-    await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult(ProcessResult.Completed); },
+    await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); },
         TestContext.Current.CancellationToken);
 
     var payload = Encoding.UTF8.GetBytes("""{"id":"1"}""");

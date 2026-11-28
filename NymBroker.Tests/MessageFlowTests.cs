@@ -1,5 +1,6 @@
 using NymBroker.Core.Aggregator;
 using NymBroker.Core.Consume;
+using NymBroker.Core.Endpoint;
 using NymBroker.Core.Endpoint.File;
 using NymBroker.Core.Filter;
 using NymBroker.Core.Impl;
@@ -104,7 +105,7 @@ public sealed class MessageFlowTests
             "Source",
             TestContext.Current.CancellationToken);
 
-        Assert.Equal(Core.Endpoint.ProcessOutcome.Retry, result.Outcome);
+        Assert.IsType<ProcessResult.Retry>(result.Value);
         Assert.IsType<InvalidOperationException>(result.Exception);
         Assert.Empty(consumer.Received);
     }

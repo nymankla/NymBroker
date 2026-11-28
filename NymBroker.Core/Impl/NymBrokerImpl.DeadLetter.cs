@@ -43,9 +43,9 @@ internal sealed partial class NymBrokerImpl
         {
             case FailureSettlement.EndpointDeadLetters:
                 RecordDeadLettered(cause.Reason, run.Source, "native");
-                return ProcessResult.DeadLetter(cause.Reason, cause.Description, cause.Exception);
+                return new ProcessResult.DeadLetter(cause.Reason, cause.Description, cause.Exception);
             case FailureSettlement.EndpointRetries:
-                return ProcessResult.Retry(cause.Exception);
+                return new ProcessResult.Retry(cause.Exception);
             default:
                 return await TryPostToDeadLetterAsync(raw, run.Source, cause, ct);
         }
@@ -57,7 +57,7 @@ internal sealed partial class NymBrokerImpl
            && endpoint is IEndPointEventDriven { UsesNativeDeadLetter: true };
 
     /// <summary>
-    /// A message that can never succeed: native endpoints get <see cref="ProcessOutcome.DeadLetter"/>; otherwise it is
+    /// A message that can never succeed: native endpoints get <see cref="ProcessResult.DeadLetter"/>; otherwise it is
     /// posted to the broker's dead-letter endpoint (if configured) and reported as Completed, or Retry if that post failed.
     /// </summary>
     private async Task<ProcessResult> DeadLetterAsync(byte[] raw, ProcessingRun run, DeadLetterCause cause, CancellationToken ct)
@@ -67,10 +67,10 @@ internal sealed partial class NymBrokerImpl
             _logger.LogWarning("Message from {Source} is dead-lettered by the endpoint ({Reason}: {Description})",
                 run.Source, cause.Reason, cause.Description);
             RecordDeadLettered(cause.Reason, run.Source, "native");
-            return ProcessResult.DeadLetter(cause.Reason, cause.Description, cause.Exception);
+            return new ProcessResult.DeadLetter(cause.Reason, cause.Description, cause.Exception);
         }
 
-        return await TryPostToDeadLetterAsync(raw, run.Source, cause, ct) ?? ProcessResult.Completed;
+        return await TryPostToDeadLetterAsync(raw, run.Source, cause, ct) ?? ProcessResult.Completed.Instance;
     }
 
     private static void RecordDeadLettered(string reason, string? sourceEndpoint, string mode)
@@ -88,7 +88,7 @@ internal sealed partial class NymBrokerImpl
         if (!_endpoints.TryGetValue(_deadLetterEndpoint, out var dlq))
         {
             _logger.LogError("Dead letter endpoint '{Endpoint}' not found", _deadLetterEndpoint);
-            return ProcessResult.Retry(description: $"Dead letter endpoint '{_deadLetterEndpoint}' not found.");
+            return new ProcessResult.Retry(Description: $"Dead letter endpoint '{_deadLetterEndpoint}' not found.");
         }
         using var activity = StartSendActivity(_deadLetterEndpoint, context: null);
         try
@@ -104,7 +104,7 @@ internal sealed partial class NymBrokerImpl
         {
             RecordSendFailure(activity, ex);
             _logger.LogError(ex, "Failed to post message to dead letter endpoint '{Endpoint}'; returning Retry to the source endpoint", _deadLetterEndpoint);
-            return ProcessResult.Retry(ex);
+            return new ProcessResult.Retry(ex);
         }
     }
 }

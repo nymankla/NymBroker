@@ -110,8 +110,8 @@ public sealed class IdempotentReceiverTests
         var s = BuildBroker();
         var json = Serialize(s.Serializer, new Ping { Id = 1 });
 
-        Assert.Equal(ProcessOutcome.Completed, (await s.Broker.ProcessAsync(json, "In", Ct)).Outcome);
-        Assert.Equal(ProcessOutcome.Completed, (await s.Broker.ProcessAsync(json, "In", Ct)).Outcome);
+        Assert.IsType<ProcessResult.Completed>((await s.Broker.ProcessAsync(json, "In", Ct)).Value);
+        Assert.IsType<ProcessResult.Completed>((await s.Broker.ProcessAsync(json, "In", Ct)).Value);
 
         Assert.Single(s.Consumer.Received);
     }
@@ -153,9 +153,9 @@ public sealed class IdempotentReceiverTests
         var redelivery = await s.Broker.ProcessAsync(json, "Native", Ct);
         var duplicate = await s.Broker.ProcessAsync(json, "Native", Ct);
 
-        Assert.Equal(ProcessOutcome.Retry, first.Outcome);
-        Assert.Equal(ProcessOutcome.Completed, redelivery.Outcome);
-        Assert.Equal(ProcessOutcome.Completed, duplicate.Outcome);
+        Assert.IsType<ProcessResult.Retry>(first.Value);
+        Assert.IsType<ProcessResult.Completed>(redelivery.Value);
+        Assert.IsType<ProcessResult.Completed>(duplicate.Value);
         Assert.Equal(7, Assert.Single(s.Consumer.Received).Id);   // processed exactly once, on the redelivery
         Assert.Equal(2, s.Consumer.Calls);                        // the duplicate never reached the consumer
     }
@@ -168,8 +168,8 @@ public sealed class IdempotentReceiverTests
         s.Consumer.FailNext(1);
         var json = Serialize(s.Serializer, new Ping { Id = 8 });
 
-        Assert.Equal(ProcessOutcome.Completed, (await s.Broker.ProcessAsync(json, "In", Ct)).Outcome);
-        Assert.Equal(ProcessOutcome.Completed, (await s.Broker.ProcessAsync(json, "In", Ct)).Outcome);
+        Assert.IsType<ProcessResult.Completed>((await s.Broker.ProcessAsync(json, "In", Ct)).Value);
+        Assert.IsType<ProcessResult.Completed>((await s.Broker.ProcessAsync(json, "In", Ct)).Value);
 
         Assert.Equal(1, s.Consumer.Calls);
         Assert.Empty(s.Consumer.Received);
@@ -184,9 +184,9 @@ public sealed class IdempotentReceiverTests
         s.Broker.Route<Ping>().To("Out").Build();
         var json = Serialize(s.Serializer, new Ping { Id = 9 });
 
-        Assert.Equal(ProcessOutcome.Retry, (await s.Broker.ProcessAsync(json, "Native", Ct)).Outcome);
-        Assert.Equal(ProcessOutcome.Completed, (await s.Broker.ProcessAsync(json, "Native", Ct)).Outcome);
-        Assert.Equal(ProcessOutcome.Completed, (await s.Broker.ProcessAsync(json, "Native", Ct)).Outcome);
+        Assert.IsType<ProcessResult.Retry>((await s.Broker.ProcessAsync(json, "Native", Ct)).Value);
+        Assert.IsType<ProcessResult.Completed>((await s.Broker.ProcessAsync(json, "Native", Ct)).Value);
+        Assert.IsType<ProcessResult.Completed>((await s.Broker.ProcessAsync(json, "Native", Ct)).Value);
 
         Assert.Equal(1, failing.Delivered);
     }
@@ -217,7 +217,7 @@ public sealed class IdempotentReceiverTests
 
         var result = await s.Broker.ProcessAsync(json, "Native", Ct);
 
-        Assert.Equal(ProcessOutcome.Retry, result.Outcome);
+        Assert.IsType<ProcessResult.Retry>(result.Value);
         Assert.Equal(0, s.Consumer.Calls);
     }
 
@@ -229,7 +229,7 @@ public sealed class IdempotentReceiverTests
 
         var result = await s.Broker.ProcessAsync(Serialize(s.Serializer, new Ping { Id = 11 }), "Native", Ct);
 
-        Assert.Equal(ProcessOutcome.Retry, result.Outcome);
+        Assert.IsType<ProcessResult.Retry>(result.Value);
         Assert.Equal(0, s.Consumer.Calls);
         Assert.Contains(logger.Entries, e => e.Level == LogLevel.Error && e.Message.Contains("claim"));
     }
@@ -242,7 +242,7 @@ public sealed class IdempotentReceiverTests
 
         var result = await s.Broker.ProcessAsync(Serialize(s.Serializer, new Ping { Id = 12 }), "Native", Ct);
 
-        Assert.Equal(ProcessOutcome.Completed, result.Outcome);
+        Assert.IsType<ProcessResult.Completed>(result.Value);
         Assert.Single(s.Consumer.Received);
         Assert.Contains(logger.Entries, e => e.Level == LogLevel.Error && e.Message.Contains("complete"));
     }

@@ -70,7 +70,7 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
             new CapturingLogger<AzureServiceBusEndPoint>());
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ep.StartListeningAsync((_, _) => Task.FromResult(ProcessResult.Completed), TestContext.Current.CancellationToken));
+            ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), TestContext.Current.CancellationToken));
     }
 
     [Theory]
@@ -111,11 +111,11 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
     [MemberData(nameof(SettlementCases))]
     public async Task Settlement_MapsResultToServiceBusOperation(string outcome, bool readingDeadLetterQueue, string expectedCall)
     {
-        var result = outcome switch
+        ProcessResult result = outcome switch
         {
-            "completed" => ProcessResult.Completed,
-            "retry" => ProcessResult.Retry(new InvalidOperationException("transient")),
-            _ => ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old")
+            "completed" => ProcessResult.Completed.Instance,
+            "retry" => new ProcessResult.Retry(new InvalidOperationException("transient")),
+            _ => new ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old")
         };
         var settler = new FakeSettler();
         var logger = new CapturingLogger<AzureServiceBusEndPoint>();
@@ -213,7 +213,7 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
         var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         var payload = Encoding.UTF8.GetBytes("""{"id":"1","message":{"text":"åäö"}}""");
 
-        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult(ProcessResult.Completed); },
+        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); },
             TestContext.Current.CancellationToken);
         await ep.PostAsync(payload, TestContext.Current.CancellationToken);
 
@@ -232,7 +232,7 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref calls);
-            return Task.FromResult(ProcessResult.Retry(new InvalidOperationException("transient")));
+            return Task.FromResult<ProcessResult>(new ProcessResult.Retry(new InvalidOperationException("transient")));
         }, TestContext.Current.CancellationToken);
         await ep.PostAsync("retry-me"u8.ToArray(), TestContext.Current.CancellationToken);
 
@@ -254,7 +254,7 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref calls);
-            return Task.FromResult(ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old"));
+            return Task.FromResult<ProcessResult>(new ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old"));
         }, TestContext.Current.CancellationToken);
         await ep.PostAsync("dead"u8.ToArray(), TestContext.Current.CancellationToken);
 
@@ -280,7 +280,7 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
             if (Interlocked.Increment(ref calls) == 1)
                 throw new InvalidOperationException("boom");
             done.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
         await ep.PostAsync("throw-once"u8.ToArray(), TestContext.Current.CancellationToken);
 
@@ -304,7 +304,7 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
         {
             Interlocked.Increment(ref calls);
             first.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
         await ep.PostAsync("before-stop"u8.ToArray(), TestContext.Current.CancellationToken);
         await first.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
@@ -344,7 +344,7 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
             Interlocked.Increment(ref calls);
             started.TrySetResult();
             await release.Task;   // ignores the token on purpose: the handler finishes after stop has begun
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, TestContext.Current.CancellationToken);
         await ep.PostAsync("in-flight"u8.ToArray(), TestContext.Current.CancellationToken);
         await started.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
@@ -365,7 +365,7 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
     {
         RequireServiceBus();
         var ep = CreateEndPoint();
-        await ep.StartListeningAsync((_, _) => Task.FromResult(ProcessResult.DeadLetter(DeadLetterReasons.DeserializationFailed, "bad bytes")),
+        await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(new ProcessResult.DeadLetter(DeadLetterReasons.DeserializationFailed, "bad bytes")),
             TestContext.Current.CancellationToken);
         await ep.PostAsync("to-dlq"u8.ToArray(), TestContext.Current.CancellationToken);
         await WaitUntilAsync(async () => await PeekAsync(SubQueue.DeadLetter) is not null);
@@ -376,7 +376,7 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
         await dlqReader.StartListeningAsync((raw, _) =>
         {
             received.TrySetResult(raw);
-            return Task.FromResult(ProcessResult.DeadLetter(DeadLetterReasons.DeserializationFailed, "still bad"));
+            return Task.FromResult<ProcessResult>(new ProcessResult.DeadLetter(DeadLetterReasons.DeserializationFailed, "still bad"));
         }, TestContext.Current.CancellationToken);
 
         var body = await received.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
@@ -424,7 +424,7 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
         await receiver.StartListeningAsync((raw, _) =>
         {
             received.TrySetResult(Encoding.UTF8.GetString(raw));
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
         await sender.PostAsync("via-topic"u8.ToArray(), TestContext.Current.CancellationToken);
 
@@ -490,7 +490,7 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
         {
             received.Enqueue(Encoding.UTF8.GetString(raw, 0, 2));
             if (received.Count == sent.Count) done.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
 
         await done.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);

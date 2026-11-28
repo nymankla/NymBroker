@@ -390,7 +390,7 @@ public sealed class NymBrokerAdditionalTests
         Assert.All(parts, p => Assert.Contains($"\"compression\":\"{senderCodec}\"", p));
 
         foreach (var part in parts)
-            Assert.Equal(ProcessResult.Completed, await receiver.ProcessAsync(part, null, TestContext.Current.CancellationToken));
+            Assert.Equal(ProcessResult.Completed.Instance, await receiver.ProcessAsync(part, null, TestContext.Current.CancellationToken));
 
         var received = Assert.Single(consumer.Received);
         Assert.Equal(payload, received.Payload);

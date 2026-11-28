@@ -121,7 +121,7 @@ public sealed class ConsumerResilienceTests
 
         var result = await h.ProcessAsync(Native).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
-        Assert.Equal(ProcessOutcome.Retry, result.Outcome);
+        Assert.IsType<ProcessResult.Retry>(result.Value);
         Assert.IsType<TimeoutException>(result.Exception, exactMatch: false);
         HangingConsumer.Release.TrySetResult();   // the abandoned call ends; its outcome is only logged
     }
@@ -133,8 +133,8 @@ public sealed class ConsumerResilienceTests
 
         var result = await h.ProcessAsync(Native);
 
-        Assert.Equal(ProcessOutcome.DeadLetter, result.Outcome);
-        Assert.Equal(DeadLetterReasons.ConsumerTimedOut, result.Reason);
+        var dead = Assert.IsType<ProcessResult.DeadLetter>(result.Value);
+        Assert.Equal(DeadLetterReasons.ConsumerTimedOut, dead.Reason);
     }
 
     [Fact]
@@ -144,7 +144,7 @@ public sealed class ConsumerResilienceTests
 
         var result = await h.ProcessAsync(Plain);
 
-        Assert.Equal(ProcessResult.Completed, result);
+        Assert.Equal(ProcessResult.Completed.Instance, result);
         var item = Assert.Single(await h.DrainDeadLettersAsync());
         var ctx = (RawMessageContext)new MessageSerializerJson().Deserialize(item);
         Assert.Equal(DeadLetterReasons.ConsumerTimedOut, ctx.DeadLetter!.Reason);
@@ -155,7 +155,7 @@ public sealed class ConsumerResilienceTests
     {
         var h = Build(b => b.AddConsumer<QuickConsumer>(o => o.Timeout = TimeSpan.FromSeconds(30)));
 
-        Assert.Equal(ProcessResult.Completed, await h.ProcessAsync(Native));
+        Assert.Equal(ProcessResult.Completed.Instance, await h.ProcessAsync(Native));
     }
 
     [Fact]
@@ -187,8 +187,8 @@ public sealed class ConsumerResilienceTests
         FlakyConsumer.Calls = 0;
         var time = new FakeTimeProvider();
         var h = Build(WithFlakyBreaker(time));
-        Assert.Equal(ProcessOutcome.Retry, (await h.ProcessAsync(Native)).Outcome);
-        Assert.Equal(ProcessOutcome.Retry, (await h.ProcessAsync(Native)).Outcome);
+        Assert.IsType<ProcessResult.Retry>((await h.ProcessAsync(Native)).Value);
+        Assert.IsType<ProcessResult.Retry>((await h.ProcessAsync(Native)).Value);
         Assert.Equal(CircuitState.Open, Assert.Single(h.Broker.Describe().Consumers).CircuitState);
 
         var held = h.ProcessAsync(Native);
@@ -199,7 +199,7 @@ public sealed class ConsumerResilienceTests
         FlakyConsumer.Failing = false;
         time.Advance(Break);
 
-        Assert.Equal(ProcessResult.Completed, await held.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        Assert.Equal(ProcessResult.Completed.Instance, await held.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
         Assert.Equal(3, FlakyConsumer.Calls);
         Assert.Equal(CircuitState.Closed, Assert.Single(h.Broker.Describe().Consumers).CircuitState);
     }

@@ -50,7 +50,7 @@ internal static class RetentionContract
         await endpoint.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref delivered);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, Ct);
 
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
@@ -126,7 +126,7 @@ public sealed class SqliteRetentionTests : IDisposable
         await SetRowAsync(1, QueueMessageStatus.Completed, 1_000_000);
         await SetRowAsync(2, QueueMessageStatus.Failed, 1_000_000);
 
-        await endpoint.StartListeningAsync((_, _) => Task.FromResult(ProcessResult.Completed), Ct);
+        await endpoint.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), Ct);
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
         while (await RemainingIdsAsync() != "1")
         {
@@ -242,7 +242,7 @@ public sealed class LeasedQueueCleanupTests
             return delete?.Invoke(status, olderThanSeconds, ct) ?? Task.FromResult(0);
         }
 
-        public void Start() => Start((_, _) => Task.FromResult(ProcessResult.Completed), Ct);
+        public void Start() => Start((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), Ct);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

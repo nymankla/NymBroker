@@ -55,13 +55,13 @@ internal sealed partial class NymBrokerImpl
     {
         run.RecordFailure(ex);
         _logger.LogError(ex, "Processing failed for a message from {Source}; returning Retry to the endpoint", run.Source);
-        return ProcessResult.Retry(ex);
+        return new ProcessResult.Retry(ex);
     }
 
     private static void RecordProcessingDuration(TagList tags, ProcessingRun run, ProcessResult? result, long startedAt)
     {
         tags.Add("outcome", run.Failed ? "failure" : "success");
-        tags.Add("result", result is { } done ? ResultTag(done.Outcome) : "cancelled");
+        tags.Add("result", result is { } done ? ResultTag(done) : "cancelled");
         NymBrokerDiagnostics.ProcessingDuration.Record(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, tags);
     }
 
@@ -79,7 +79,7 @@ internal sealed partial class NymBrokerImpl
         catch (BrokerStartFailedException ex)
         {
             _logger.LogWarning("A message from {Source} arrived while the broker failed to start; returning Retry to the endpoint", sourceEndpoint);
-            return ProcessResult.Retry(ex);
+            return new ProcessResult.Retry(ex);
         }
     }
 
@@ -121,7 +121,7 @@ internal sealed partial class NymBrokerImpl
         return decoding switch
         {
             Decoding.Decoded d => await ProcessDecodedAsync(raw, d.Context, run, ct),
-            Decoding.Dropped => ProcessResult.Completed,   // the input transformer dropped it
+            Decoding.Dropped => ProcessResult.Completed.Instance,   // the input transformer dropped it
             Decoding.Undecodable u => await DeadLetterUndecodableAsync(raw, u.Error, run, ct),
             Decoding.TransformerFailed f => Rethrow(f.Failure)
         };
@@ -147,7 +147,7 @@ internal sealed partial class NymBrokerImpl
 
         var context = ApplyFilters(decoded);
         return context is null
-            ? ProcessResult.Completed
+            ? ProcessResult.Completed.Instance
             : await ProcessFilteredAsync(raw, context, run, ct);
     }
 
@@ -159,7 +159,7 @@ internal sealed partial class NymBrokerImpl
         if (messageType == typeof(SplitMessage))
         {
             var split = _serializer.DeserializeMessageRegistered<SplitMessage>(context);
-            return split == null ? ProcessResult.Completed : await ProcessSplitPartAsync(raw, split, context, run, ct);
+            return split == null ? ProcessResult.Completed.Instance : await ProcessSplitPartAsync(raw, split, context, run, ct);
         }
 
         // Claimed after reassembly, so a split message is claimed once by its own ID, not per part.
@@ -299,7 +299,7 @@ internal sealed partial class NymBrokerImpl
     {
         // Earlier parts are Completed; the part that completes the group carries the reassembled message's result.
         var reassembled = await _aggregator.AddAsync(split, context, ct);
-        if (reassembled == null) return ProcessResult.Completed;
+        if (reassembled == null) return ProcessResult.Completed.Instance;
 
         var decoded = Decompress(split, reassembled);
         if (decoded is null)
@@ -321,7 +321,7 @@ internal sealed partial class NymBrokerImpl
             throw;
         }
 
-        if (result.Outcome == ProcessOutcome.Retry)
+        if (result is ProcessResult.Retry)
             _aggregator.KeepForRetry(split.CorrelationId, reassembled);
         return result;
     }
@@ -339,12 +339,12 @@ internal sealed partial class NymBrokerImpl
         var (wasFannedOut, topicFailure) = await FanOutToTopicsAsync(raw, context, messageType, run, ct);
 
         if (wasRouted || wasFannedOut)
-            return topicFailure ?? ProcessResult.Completed;
+            return topicFailure ?? ProcessResult.Completed.Instance;
 
         if (messageType == null)
         {
             _logger.LogWarning("No consumer or route for unresolved message type '{MessageType}' from {Source}", context.MessageType, run.Source);
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }
 
         return await DispatchToConsumerAsync(raw, context, messageType, run, ct);
@@ -354,19 +354,19 @@ internal sealed partial class NymBrokerImpl
     private async ValueTask<ProcessResult> DispatchToConsumerAsync(byte[] raw, RawMessageContext context, Type messageType, ProcessingRun run, CancellationToken ct)
     {
         var message = _serializer.DeserializeMessageObjectRegistered(context, messageType);
-        if (message == null) return ProcessResult.Completed;
+        if (message == null) return ProcessResult.Completed.Instance;
 
         try
         {
             await InvokeConsumerAsync(messageType, message, context, ct);
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             run.RecordFailure(ex);
             var settlement = SettlementFor(run, retryOff: _noRetryMessageTypes.Contains(messageType));
             LogConsumerFailure(ex, messageType, settlement);
-            return await SettleFailureAsync(settlement, raw, run, DeadLetterCause.Of(ex is ConsumerTimeoutException ? DeadLetterReasons.ConsumerTimedOut : DeadLetterReasons.ConsumerFailed, ex), ct) ?? ProcessResult.Completed;
+            return await SettleFailureAsync(settlement, raw, run, DeadLetterCause.Of(ex is ConsumerTimeoutException ? DeadLetterReasons.ConsumerTimedOut : DeadLetterReasons.ConsumerFailed, ex), ct) ?? ProcessResult.Completed.Instance;
         }
     }
 
@@ -386,11 +386,11 @@ internal sealed partial class NymBrokerImpl
         }
     }
 
-    private static string ResultTag(ProcessOutcome outcome) => outcome switch
+    private static string ResultTag(ProcessResult result) => result switch
     {
-        ProcessOutcome.Completed => "completed",
-        ProcessOutcome.Retry => "retry",
-        _ => "dead_letter"
+        ProcessResult.Completed => "completed",
+        ProcessResult.Retry => "retry",
+        ProcessResult.DeadLetter => "dead_letter"
     };
 
     /// <summary>The log scope of one message: allocates one small object, and a boxed id only if a logger reads the scope.</summary>

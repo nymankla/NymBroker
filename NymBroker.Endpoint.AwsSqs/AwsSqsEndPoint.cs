@@ -257,7 +257,7 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
     private async Task HandleBatchAsync(string queueUrl, List<Message> messages,
         Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken token)
     {
-        var outcomes = new ProcessOutcome?[messages.Count];   // null: not handled (stopping)
+        var outcomes = new ProcessResult?[messages.Count];   // null: not handled (stopping)
 
         await Parallel.ForAsync(0, messages.Count, new ParallelOptions { MaxDegreeOfParallelism = _settings.MaxConcurrentCalls },
             async (i, _) => outcomes[i] = await HandleOneAsync(messages[i], handler, token));
@@ -267,7 +267,7 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
     }
 
     /// <summary>The outcome of one message, or null when it was not handled because the endpoint is stopping.</summary>
-    private async Task<ProcessOutcome?> HandleOneAsync(Message message, Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken token)
+    private async Task<ProcessResult?> HandleOneAsync(Message message, Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken token)
     {
         if (token.IsCancellationRequested) return null;
         ProcessResult result;
@@ -280,17 +280,17 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
             return null;   // the handler saw the stop: leave the message for redelivery
         }
 
-        if (result.Outcome != ProcessOutcome.Completed)
+        if (result is not ProcessResult.Completed)
         {
             // A DeadLetter result only reaches here from a custom handler (the broker dead-letters itself for
             // this endpoint); SQS can't dead-letter on request, so it is retried and redrive takes over.
             _logger.LogWarning("Message {MessageId} on endpoint '{Name}' will be redelivered (receive {ReceiveCount}): {Failure}",
                 message.MessageId, _name, ReceiveCount(message), result.FailureText);
         }
-        return result.Outcome;
+        return result;
     }
 
-    private async Task SettleAsync(string queueUrl, List<Message> messages, ProcessOutcome?[] outcomes)
+    private async Task SettleAsync(string queueUrl, List<Message> messages, ProcessResult?[] outcomes)
     {
         var delete = new List<DeleteMessageBatchRequestEntry>();
         var retry = new List<ChangeMessageVisibilityBatchRequestEntry>();
@@ -300,12 +300,14 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
         {
             var id = i.ToString(CultureInfo.InvariantCulture);
             var receipt = messages[i].ReceiptHandle;
-            switch (outcomes[i])
-            {
-                case ProcessOutcome.Completed: delete.Add(new DeleteMessageBatchRequestEntry(id, receipt)); break;
-                case null: release.Add(new ChangeMessageVisibilityBatchRequestEntry(id, receipt) { VisibilityTimeout = 0 }); break;
-                default: retry.Add(new ChangeMessageVisibilityBatchRequestEntry(id, receipt) { VisibilityTimeout = (int)_settings.RetryDelay.TotalSeconds }); break;
-            }
+            // Null: not handled because the endpoint is stopping. Retry, or a custom handler's DeadLetter (SQS can't
+            // dead-letter on request): back after RetryDelay, and the queue's redrive policy takes over.
+            if (outcomes[i] is not { } result)
+                release.Add(new ChangeMessageVisibilityBatchRequestEntry(id, receipt) { VisibilityTimeout = 0 });
+            else if (result is ProcessResult.Completed)
+                delete.Add(new DeleteMessageBatchRequestEntry(id, receipt));
+            else
+                retry.Add(new ChangeMessageVisibilityBatchRequestEntry(id, receipt) { VisibilityTimeout = (int)_settings.RetryDelay.TotalSeconds });
         }
 
         if (delete.Count > 0)

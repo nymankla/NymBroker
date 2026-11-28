@@ -76,9 +76,9 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
             }
             finally
             {
-                var outcome = completed
-                    ? QueueMessageOutcome.Completed(message)
-                    : new QueueMessageOutcome(message, QueueMessageStatus.Pending, ReadAsyncLeaseReturnedMessage);
+                QueueMessageOutcome outcome = completed
+                    ? new QueueMessageOutcome.Completed(message)
+                    : new QueueMessageOutcome.RetryLater(message, ReadAsyncLeaseReturnedMessage);
                 await FinalizeAndClaimAsync([outcome], claim: false, CancellationToken.None);
             }
         }

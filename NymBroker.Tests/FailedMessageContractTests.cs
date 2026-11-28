@@ -67,7 +67,7 @@ public abstract class FailedMessageContractTests<TEndPoint> : IAsyncLifetime
         await ep.StartListeningAsync((raw, _) =>
         {
             handled.Add(Encoding.UTF8.GetString(raw));
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, Ct);
         await TestWait.UntilAsync(async () => (await ep.GetCountsAsync(Ct)).Completed == 2, Timeout);
         Assert.Equal(["a", "b"], handled.Order());
@@ -84,7 +84,7 @@ public abstract class FailedMessageContractTests<TEndPoint> : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref attempts);
-            return Task.FromResult(ProcessResult.Retry(new InvalidOperationException("still broken")));
+            return Task.FromResult<ProcessResult>(new ProcessResult.Retry(new InvalidOperationException("still broken")));
         }, Ct);
         var failed = await WaitForFailedAsync(ep, 1);
         Assert.Equal(3, failed[0].Attempts);
@@ -292,7 +292,7 @@ public abstract class FailedMessageContractTests<TEndPoint> : IAsyncLifetime
         var counts = await ep.GetCountsAsync(Ct);
         var listener = EndPoint();
         await listener.StartListeningAsync((_, _) =>
-            Task.FromResult(ProcessResult.DeadLetter(DeadLetterReasons.ConsumerFailed, "broken")), Ct);
+            Task.FromResult<ProcessResult>(new ProcessResult.DeadLetter(DeadLetterReasons.ConsumerFailed, "broken")), Ct);
         var failed = await WaitForFailedAsync(ep, (int)(counts.Failed + counts.Pending));
         await listener.StopListeningAsync();
         return failed;

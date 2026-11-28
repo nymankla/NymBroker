@@ -57,7 +57,7 @@ internal sealed partial class NymBrokerImpl
             throw;
         }
 
-        await SettleClaimAsync(store, messageId, complete: result.Outcome != ProcessOutcome.Retry);
+        await SettleClaimAsync(store, messageId, complete: result is not ProcessResult.Retry);
         return result;
     }
 
@@ -73,7 +73,7 @@ internal sealed partial class NymBrokerImpl
         {
             run.RecordFailure(ex);
             _logger.LogError(ex, "Idempotency store failed to claim message {MessageId}; returning Retry so it is not processed without the duplicate check", messageId);
-            return ProcessResult.Retry(ex);
+            return new ProcessResult.Retry(ex);
         }
         return UnclaimedResult(claim, messageId, run.Source);
     }
@@ -86,11 +86,11 @@ internal sealed partial class NymBrokerImpl
             case IdempotencyClaimResult.Duplicate:
                 LogDuplicate(messageId, sourceEndpoint);
                 NymBrokerDiagnostics.MessagesDuplicate.Add(1, new TagList { { "source", sourceEndpoint ?? "unknown" } });
-                return ProcessResult.Completed;
+                return ProcessResult.Completed.Instance;
 
             case IdempotencyClaimResult.InProgress:
                 _logger.LogInformation("Message {MessageId} is already being processed; returning Retry", messageId);
-                return ProcessResult.Retry(description: $"Message {messageId} is already being processed.");
+                return new ProcessResult.Retry(Description: $"Message {messageId} is already being processed.");
 
             default:
                 return null;

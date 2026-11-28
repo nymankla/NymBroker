@@ -350,8 +350,8 @@ public sealed class HttpEndPointTests
         var first = await broker.ProcessAsync(Envelope(Guid.NewGuid(), Guid.NewGuid(), """{"orderId":"R-1"}""", "tests.http.order"), "In", Ct);
         var second = await broker.ProcessAsync(Envelope(Guid.NewGuid(), Guid.NewGuid(), """{"orderId":"R-2"}""", "tests.http.order"), "In", Ct);
 
-        Assert.Equal(ProcessOutcome.Retry, first.Outcome);
-        Assert.Equal(ProcessOutcome.Completed, second.Outcome);
+        Assert.IsType<ProcessResult.Retry>(first.Value);
+        Assert.IsType<ProcessResult.Completed>(second.Value);
         Assert.Equal(2, handler.Requests.Count);
     }
 

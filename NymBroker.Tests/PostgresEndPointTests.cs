@@ -123,7 +123,7 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
         var ep = CreateEndPoint(maxRetryCount: 2);
         await ep.PostDeferredAsync("{}"u8.ToArray(), DateTimeOffset.UtcNow.AddMilliseconds(200), TestContext.Current.CancellationToken);
 
-        await ep.StartListeningAsync((_, _) => Task.FromResult(ProcessResult.Retry(description: "again")), TestContext.Current.CancellationToken);
+        await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(new ProcessResult.Retry(Description: "again")), TestContext.Current.CancellationToken);
 
         await WaitUntilAsync(async () => await CountAsync("status = 3 AND attempt_count = 2") == 1);
     }
@@ -140,7 +140,7 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((raw, _) =>
         {
             received.Add(Encoding.UTF8.GetString(raw));
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
 
         await WaitUntilAsync(() => Task.FromResult(received.Count >= 35));
@@ -159,7 +159,7 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
         Func<byte[], CancellationToken, Task<ProcessResult>> handler = (raw, _) =>
         {
             received.Add(Encoding.UTF8.GetString(raw));
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         };
         for (var i = 0; i < 40; i++)
             await first.PostDeferredAsync(Encoding.UTF8.GetBytes($"{{\"n\":{i}}}"), DateTimeOffset.UtcNow.AddMilliseconds(300), TestContext.Current.CancellationToken);
@@ -184,7 +184,7 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
         var payload = Encoding.UTF8.GetBytes("""{"id":"1","message":{"text":"åäö"}}""");
 
         await ep.PostAsync(payload, TestContext.Current.CancellationToken);
-        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult(ProcessResult.Completed); },
+        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); },
             TestContext.Current.CancellationToken);
 
         Assert.Equal(payload, await received.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken));
@@ -212,7 +212,7 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
                 throw new InvalidOperationException("boom failed");
             }
             ok.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
 
         await ok.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
@@ -235,7 +235,7 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
         var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await TestWait.UntilHealthyAsync(ep);   // also creates the table
-        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(Encoding.UTF8.GetString(raw)); return Task.FromResult(ProcessResult.Completed); },
+        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(Encoding.UTF8.GetString(raw)); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); },
             TestContext.Current.CancellationToken);
 
         await ExecuteAsync($"DROP TABLE {_tableName}");
@@ -258,7 +258,7 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
         var calls = 0;
         var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        await ep.StartListeningAsync((_, _) => { Interlocked.Increment(ref calls); first.TrySetResult(); return Task.FromResult(ProcessResult.Completed); },
+        await ep.StartListeningAsync((_, _) => { Interlocked.Increment(ref calls); first.TrySetResult(); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); },
             TestContext.Current.CancellationToken);
         await ep.PostAsync(Encoding.UTF8.GetBytes("before-stop"), TestContext.Current.CancellationToken);
         await first.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
@@ -286,9 +286,9 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
         await ep.PostAsync(Encoding.UTF8.GetBytes("slow"), TestContext.Current.CancellationToken);
         await ep.StartListeningAsync(async (raw, _) =>
         {
-            if (Encoding.UTF8.GetString(raw) == "fast") { fastHandled.TrySetResult(); return ProcessResult.Completed; }
+            if (Encoding.UTF8.GetString(raw) == "fast") { fastHandled.TrySetResult(); return ProcessResult.Completed.Instance; }
             await releaseSlow.Task;   // still running when stop is requested; completes normally
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, TestContext.Current.CancellationToken);
 
         await fastHandled.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
@@ -313,7 +313,7 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref calls);
-            return Task.FromResult(ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old"));
+            return Task.FromResult<ProcessResult>(new ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old"));
         }, TestContext.Current.CancellationToken);
 
         await WaitUntilAsync(async () => await CountAsync("status = 3 AND attempt_count = 1 AND last_error = 'Expired: too old'") == 1);
@@ -366,7 +366,7 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             if (Interlocked.Increment(ref handled) == messageCount) done.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
         await done.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
 
@@ -382,7 +382,7 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
         RequirePostgres();
         var ep = CreateEndPoint(pollInterval: TimeSpan.FromSeconds(30));
         var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await ep.StartListeningAsync((_, _) => { received.TrySetResult(); return Task.FromResult(ProcessResult.Completed); },
+        await ep.StartListeningAsync((_, _) => { received.TrySetResult(); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); },
             TestContext.Current.CancellationToken);
         await Task.Delay(500, TestContext.Current.CancellationToken);   // let the loop go idle and LISTEN
 
@@ -433,7 +433,7 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
         Task<ProcessResult> Handler(byte[] raw, CancellationToken _)
         {
             seen.AddOrUpdate(Encoding.UTF8.GetString(raw), 1, (_, n) => n + 1);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }
 
         await CreateEndPoint(batchSize: 5).StartListeningAsync(Handler, TestContext.Current.CancellationToken);
@@ -460,7 +460,7 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
         {
             received.Enqueue(raw);
             if (received.Count == sent.Length) done.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
 
         await done.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);

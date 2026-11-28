@@ -132,14 +132,14 @@ public sealed partial class ThrottlingTests
         GatedConsumer.Reset(hold: false);
         var time = new FakeTimeProvider();
         var h = Build(b => b.AddConsumer<GatedConsumer>(o => o.RateLimit = OnePerSecond(time)));
-        Assert.Equal(ProcessResult.Completed, await h.ProcessAsync(Native));
+        Assert.Equal(ProcessResult.Completed.Instance, await h.ProcessAsync(Native));
 
         var second = h.ProcessAsync(Native);
         await AssertStillWaitingAsync(second);
         Assert.Equal(1, GatedConsumer.Calls);
 
         time.Advance(TimeSpan.FromSeconds(1));
-        Assert.Equal(ProcessResult.Completed, await second.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+        Assert.Equal(ProcessResult.Completed.Instance, await second.WaitAsync(TimeSpan.FromSeconds(10), Ct));
         Assert.Equal(2, GatedConsumer.Calls);
     }
 
@@ -177,7 +177,7 @@ public sealed partial class ThrottlingTests
         Assert.False(second.IsCompleted);
 
         time.Advance(TimeSpan.FromSeconds(1));
-        Assert.Equal(ProcessResult.Completed, await second.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+        Assert.Equal(ProcessResult.Completed.Instance, await second.WaitAsync(TimeSpan.FromSeconds(10), Ct));
     }
 
     [Fact]
@@ -273,13 +273,13 @@ public sealed partial class ThrottlingTests
             b.AddRoute<Job>(r => r.To(Out).WhenFrom(Native));
             b.LimitSendsTo(Out, o => o.RateLimit = OnePerSecond(time));
         });
-        Assert.Equal(ProcessResult.Completed, await h.ProcessAsync(Native));
+        Assert.Equal(ProcessResult.Completed.Instance, await h.ProcessAsync(Native));
 
         var second = h.ProcessAsync(Native);
         await AssertStillWaitingAsync(second);
 
         time.Advance(TimeSpan.FromSeconds(1));
-        Assert.Equal(ProcessResult.Completed, await second.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+        Assert.Equal(ProcessResult.Completed.Instance, await second.WaitAsync(TimeSpan.FromSeconds(10), Ct));
         Assert.Equal(2, h.OutEndPoint.Posted.Count);
     }
 

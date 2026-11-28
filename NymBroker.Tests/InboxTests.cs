@@ -84,8 +84,8 @@ public sealed class InboxTests : IAsyncDisposable
 
         var results = await DeliverTwiceAsync(message);
 
-        Assert.Equal(ProcessOutcome.Retry, results[0].Outcome);
-        Assert.Equal(ProcessOutcome.Completed, results[1].Outcome);
+        Assert.IsType<ProcessResult.Retry>(results[0].Value);
+        Assert.IsType<ProcessResult.Completed>(results[1].Value);
         Assert.Equal(expectedCalls, CrashAfterCommitConsumer.CallsFor(message.Marker));
         Assert.Equal(expectedCalls, await CountReservationsAsync(message.Marker));
     }

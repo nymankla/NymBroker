@@ -183,7 +183,7 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
         var ep = CreateEndPoint(maxRetryCount: 2);
         await ep.PostDeferredAsync("{}"u8.ToArray(), DateTimeOffset.UtcNow.AddMilliseconds(200), TestContext.Current.CancellationToken);
 
-        await ep.StartListeningAsync((_, _) => Task.FromResult(ProcessResult.Retry(description: "again")), TestContext.Current.CancellationToken);
+        await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(new ProcessResult.Retry(Description: "again")), TestContext.Current.CancellationToken);
 
         await WaitUntilAsync(async () => await CountAsync("status = 3 AND attempt_count = 2") == 1);
     }
@@ -200,7 +200,7 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((raw, _) =>
         {
             received.Add(Encoding.UTF8.GetString(raw));
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, TestContext.Current.CancellationToken);
 
         await WaitUntilAsync(() => Task.FromResult(received.Count >= 35));
@@ -219,7 +219,7 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
         Func<byte[], CancellationToken, Task<ProcessResult>> handler = (raw, _) =>
         {
             received.Add(Encoding.UTF8.GetString(raw));
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         };
         for (var i = 0; i < 40; i++)
             await first.PostDeferredAsync(Encoding.UTF8.GetBytes($"{{\"n\":{i}}}"), DateTimeOffset.UtcNow.AddMilliseconds(300), TestContext.Current.CancellationToken);
@@ -242,7 +242,7 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
         var payload = Encoding.UTF8.GetBytes("""{"id":"1","message":{"text":"åäö"}}""");
 
         await ep.PostAsync(payload, Ct);
-        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult(ProcessResult.Completed); }, Ct);
+        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); }, Ct);
 
         Assert.Equal(payload, await received.Task.WaitAsync(Timeout, Ct));
         await WaitUntilAsync(async () => await CountAsync("status = 2 AND completed_at_utc IS NOT NULL AND locked_until_utc IS NULL") == 1);
@@ -267,7 +267,7 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
                 throw new InvalidOperationException("boom failed");
             }
             ok.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, Ct);
 
         await ok.Task.WaitAsync(Timeout, Ct);
@@ -288,7 +288,7 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
         var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await TestWait.UntilHealthyAsync(ep);   // also creates the table
-        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(Encoding.UTF8.GetString(raw)); return Task.FromResult(ProcessResult.Completed); }, Ct);
+        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(Encoding.UTF8.GetString(raw)); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); }, Ct);
 
         await ExecuteAsync($"DROP TABLE {_tableName}");
         await WaitUntilAsync(() => Task.FromResult(logger.Entries.Any(e => e.Level == LogLevel.Error && e.Message.Contains("Poll error"))));
@@ -308,7 +308,7 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
         var calls = 0;
         var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        await ep.StartListeningAsync((_, _) => { Interlocked.Increment(ref calls); first.TrySetResult(); return Task.FromResult(ProcessResult.Completed); }, Ct);
+        await ep.StartListeningAsync((_, _) => { Interlocked.Increment(ref calls); first.TrySetResult(); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); }, Ct);
         await ep.PostAsync("before-stop"u8.ToArray(), Ct);
         await first.Task.WaitAsync(Timeout, Ct);
 
@@ -333,9 +333,9 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
         await ep.PostAsync("slow"u8.ToArray(), Ct);
         await ep.StartListeningAsync(async (raw, _) =>
         {
-            if (Encoding.UTF8.GetString(raw) == "fast") { fastHandled.TrySetResult(); return ProcessResult.Completed; }
+            if (Encoding.UTF8.GetString(raw) == "fast") { fastHandled.TrySetResult(); return ProcessResult.Completed.Instance; }
             await releaseSlow.Task;   // still running when stop is requested; completes normally
-            return ProcessResult.Completed;
+            return ProcessResult.Completed.Instance;
         }, Ct);
 
         await fastHandled.Task.WaitAsync(Timeout, Ct);
@@ -358,7 +358,7 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
         await ep.StartListeningAsync((_, _) =>
         {
             Interlocked.Increment(ref calls);
-            return Task.FromResult(ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old"));
+            return Task.FromResult<ProcessResult>(new ProcessResult.DeadLetter(DeadLetterReasons.Expired, "too old"));
         }, Ct);
 
         await WaitUntilAsync(async () => await CountAsync("status = 3 AND attempt_count = 1 AND last_error = 'Expired: too old'") == 1);
@@ -377,7 +377,7 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
         await ExecuteAsync($"UPDATE {_tableName} SET status = 1, attempt_count = 1, locked_until_utc = UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE");
         var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(Encoding.UTF8.GetString(raw)); return Task.FromResult(ProcessResult.Completed); }, Ct);
+        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(Encoding.UTF8.GetString(raw)); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); }, Ct);
 
         Assert.Equal("orphan", await received.Task.WaitAsync(Timeout, Ct));
         await WaitUntilAsync(async () => await CountAsync("status = 2 AND attempt_count = 2") == 1);
@@ -392,7 +392,7 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
         await ExecuteAsync($"UPDATE {_tableName} SET status = 1, attempt_count = 1, locked_until_utc = UTC_TIMESTAMP(6) + INTERVAL 5 MINUTE");
         var calls = 0;
 
-        await ep.StartListeningAsync((_, _) => { Interlocked.Increment(ref calls); return Task.FromResult(ProcessResult.Completed); }, Ct);
+        await ep.StartListeningAsync((_, _) => { Interlocked.Increment(ref calls); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); }, Ct);
         await Task.Delay(500, Ct);
 
         Assert.Equal(0, Volatile.Read(ref calls));
@@ -452,7 +452,7 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
         Task<ProcessResult> Handler(byte[] raw, CancellationToken _)
         {
             seen.AddOrUpdate(Encoding.UTF8.GetString(raw), 1, (_, n) => n + 1);
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }
 
         await CreateEndPoint(batchSize: 5).StartListeningAsync(Handler, Ct);
@@ -477,7 +477,7 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
         {
             received.Enqueue(raw);
             if (received.Count == sent.Length) done.TrySetResult();
-            return Task.FromResult(ProcessResult.Completed);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
         }, Ct);
 
         await done.Task.WaitAsync(Timeout, Ct);
@@ -509,7 +509,7 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
         var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await ep.PostBatchAsync([payload], Ct);
-        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult(ProcessResult.Completed); }, Ct);
+        await ep.StartListeningAsync((raw, _) => { received.TrySetResult(raw); return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance); }, Ct);
 
         Assert.Equal(payload, await received.Task.WaitAsync(Timeout, Ct));
     }

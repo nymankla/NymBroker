@@ -346,27 +346,26 @@ public abstract class LeasedQueueListener
             throw new ArgumentException($"{name} must be zero (keep forever) or positive, and at most {int.MaxValue} seconds.", name);
     }
 
-    private QueueMessageOutcome ToOutcome(QueueMessage message, ProcessResult result)
+    private QueueMessageOutcome ToOutcome(QueueMessage message, ProcessResult result) => result switch
     {
-        switch (result.Outcome)
-        {
-            case ProcessOutcome.Completed:
-                return QueueMessageOutcome.Completed(message);
+        ProcessResult.Completed => new QueueMessageOutcome.Completed(message),
+        ProcessResult.DeadLetter => DeadLettered(message, result),
+        ProcessResult.Retry when message.AttemptCount >= Settings.MaxRetryCount => RetriesExhausted(message, result),
+        ProcessResult.Retry => new QueueMessageOutcome.RetryLater(message, result.FailureText)
+    };
 
-            case ProcessOutcome.DeadLetter:
-                Logger.LogWarning("Message {MessageId} on endpoint '{Name}' dead-lettered (marked Failed): {Failure}",
-                    message.MessageId, EndpointName, result.FailureText);
-                return new QueueMessageOutcome(message, QueueMessageStatus.Failed, result.FailureText);
+    private QueueMessageOutcome.Failed DeadLettered(QueueMessage message, ProcessResult result)
+    {
+        Logger.LogWarning("Message {MessageId} on endpoint '{Name}' dead-lettered (marked Failed): {Failure}",
+            message.MessageId, EndpointName, result.FailureText);
+        return new QueueMessageOutcome.Failed(message, result.FailureText);
+    }
 
-            default:
-                if (message.AttemptCount >= Settings.MaxRetryCount)
-                {
-                    Logger.LogWarning("Message {MessageId} on endpoint '{Name}' marked Failed after {Attempts} attempts (terminal state); last error: {Error}",
-                        message.MessageId, EndpointName, message.AttemptCount, result.FailureText);
-                    return new QueueMessageOutcome(message, QueueMessageStatus.Failed, result.FailureText);
-                }
-                return new QueueMessageOutcome(message, QueueMessageStatus.Pending, result.FailureText);
-        }
+    private QueueMessageOutcome.Failed RetriesExhausted(QueueMessage message, ProcessResult result)
+    {
+        Logger.LogWarning("Message {MessageId} on endpoint '{Name}' marked Failed after {Attempts} attempts (terminal state); last error: {Error}",
+            message.MessageId, EndpointName, message.AttemptCount, result.FailureText);
+        return new QueueMessageOutcome.Failed(message, result.FailureText);
     }
 
     /// <summary>The messages were handled, so record their outcomes even though the loop is stopping (fresh token).</summary>
