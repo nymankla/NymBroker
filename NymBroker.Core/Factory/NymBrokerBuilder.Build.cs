@@ -100,7 +100,7 @@ public sealed partial class NymBrokerBuilder
         private readonly List<IMessageFilter> _filterInstances = builder._filterInstances.ToList();
         private readonly List<RouteContext> _routes = builder._routes.ToList();
         private readonly List<Action<NymBrokerImpl, IServiceProvider>> _scheduledActions = builder._scheduledActions.ToList();
-        private readonly List<string> _wireTapEndpoints = builder._wireTapEndpoints.ToList();
+        private readonly List<(string Endpoint, WireTapOptions? Options)> _wireTaps = builder._wireTaps.ToList();
         private readonly string? _deadLetterEndpoint = builder._deadLetterEndpoint;
         private readonly List<KeyValuePair<string, (Resilience.RateLimitOptions? RateLimit, int? ConcurrencyLimit)>> _sendLimits = builder._sendLimits.ToList();
         private readonly TimeSpan? _maxMessageAge = builder._maxMessageAge;
@@ -179,8 +179,8 @@ public sealed partial class NymBrokerBuilder
 
         private void AddPolicies(NymBrokerImpl broker, IServiceProvider sp)
         {
-            foreach (var tap in _wireTapEndpoints)
-                broker.AddWireTap(tap);
+            foreach (var (tap, options) in _wireTaps)
+                broker.AddWireTap(tap, options);
 
             if (_deadLetterEndpoint != null)
                 broker.SetDeadLetterEndpoint(_deadLetterEndpoint);

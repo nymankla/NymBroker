@@ -1,1 +1,8 @@
 #nullable enable
+NymBroker.Core.Factory.NymBrokerBuilder.AddWireTap(string! endpointName, System.Action<NymBroker.Core.Factory.WireTapOptions!>! configure) -> NymBroker.Core.Factory.NymBrokerBuilder!
+NymBroker.Core.Factory.WireTapOptions
+NymBroker.Core.Factory.WireTapOptions.BackgroundCapacity.get -> int
+NymBroker.Core.Factory.WireTapOptions.BackgroundCapacity.set -> void
+NymBroker.Core.Factory.WireTapOptions.SendInBackground.get -> bool
+NymBroker.Core.Factory.WireTapOptions.SendInBackground.set -> void
+NymBroker.Core.Factory.WireTapOptions.WireTapOptions() -> void

@@ -169,24 +169,6 @@ internal sealed partial class NymBrokerImpl
     }
 
     /// <summary>
-    /// Copies raw bytes to every tap endpoint before processing. Tap endpoints see
-    /// all messages including those that will be filtered, expired, or dead-lettered.
-    /// </summary>
-    private async Task WireTapAsync(byte[] raw, CancellationToken ct)
-    {
-        foreach (var tapName in _wireTapEndpoints)
-        {
-            if (!_endpoints.TryGetValue(tapName, out var tapEndpoint))
-            {
-                _logger.LogWarning("Wire tap references unknown endpoint '{Endpoint}'", tapName);
-                continue;
-            }
-            try { await SendAsync(tapName, tapEndpoint, raw, ct); }
-            catch (Exception ex) { _logger.LogError(ex, "Wire tap failed for endpoint '{Endpoint}'", tapName); }
-        }
-    }
-
-    /// <summary>
     /// The received bytes decoded before processing starts: exactly one of the cases, so a <c>switch</c> over it is
     /// checked for completeness. <c>default</c> holds no case and is never produced.
     /// </summary>

@@ -105,7 +105,7 @@ internal sealed partial class NymBrokerImpl
     private BrokerFeatures DescribeFeatures() => new()
     {
         DeadLetterEndpoint = _deadLetterEndpoint,
-        WireTaps = [.. _wireTapEndpoints],
+        WireTaps = [.. WireTapEndpoints],
         MaxMessageAge = _maxMessageAge,
         IdempotencyStore = _idempotencyStore?.GetType().Name,
         Compressor = _compressor.Name,

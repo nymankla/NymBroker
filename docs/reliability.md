@@ -251,3 +251,11 @@ services.AddNymBroker()
 ```
 
 Taps see everything, including messages that are later filtered, expired or dead-lettered. A failing tap is logged and does not affect processing.
+
+By default each copy is sent before the message is processed, so a tap has every message before anything else happens to it. Copies to several taps are sent at the same time, and the message waits for the slowest one. A slow tap (an HTTP audit service, a remote queue) therefore slows processing down. To keep it out of the way, send its copies in the background:
+
+```csharp
+    .AddWireTap("Audit", o => o.SendInBackground = true)          // BackgroundCapacity = 10 000 by default
+```
+
+Copies then wait in a queue of `BackgroundCapacity` and are sent on their own loop. The tap may lag behind, and when the queue is full a copy is dropped: it is counted in `nymbroker.wiretap.dropped` {`endpoint`}, and a warning is logged once while it keeps happening. When the broker stops, the queued copies are sent for up to 10 seconds; the rest are logged as not sent. Before the broker has started (a direct `ProcessAsync` call), a background tap sends inline.

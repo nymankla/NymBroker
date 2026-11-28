@@ -4,6 +4,14 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- Background wire taps (#142): `AddWireTap("Audit", o => o.SendInBackground = true)` queues the copies (up to `BackgroundCapacity`, default 10 000) and sends them on their own loop, so a slow tap never holds up processing. A copy that does not fit is dropped, counted in the new `nymbroker.wiretap.dropped` counter and logged once per episode; queued copies are sent for up to 10 seconds when the broker stops. See [docs/reliability.md](docs/reliability.md#wire-tap).
+
+### Changed
+
+- Copies to several wire taps are sent at the same time (#142): a message now waits for the slowest tap instead of each tap in turn. Taps still receive every copy before the message is processed. A wire tap stopped by the broker's own cancellation no longer logs an error.
+
 ### Fixed
 
 - A filter that returned a context of another type than the one it was given (for example a new `MessageContext<T>`) got the message completed and lost, with only a warning in the log (#139). It is now treated like a filter that throws: logged at `Error`, and the message is retried. Return the context (changed in place), a `RawMessageContext`, or `null` to discard.

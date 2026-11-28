@@ -1,7 +1,10 @@
 using NymBroker.Core.Aggregator;
 using NymBroker.Core.Consume;
 using NymBroker.Core.DI;
+using NymBroker.Core.Endpoint;
+using NymBroker.Core.Endpoint.HealthCheck;
 using NymBroker.Core.Endpoint.Memory;
+using NymBroker.Core.Factory;
 using NymBroker.Core.PubSub;
 using NymBroker.Core.Impl;
 using NymBroker.Core.Message;
@@ -103,6 +106,149 @@ public sealed class WireTapTests
         await foreach (var item in tap2.ReadAsync(TestContext.Current.CancellationToken)) items2.Add(item);
         Assert.Single(items2);
     }
+
+    /// <summary>A send-only tap whose sends wait until <see cref="Release"/>, so a test can see what runs at the same time.</summary>
+    private sealed class GatedTap : IEndPoint
+    {
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly SemaphoreSlim _sendStarted = new(0);
+        private readonly List<byte[]> _received = [];
+
+        public EndpointMode Mode => EndpointMode.WriteOnly;
+
+        public int ReceivedCount { get { lock (_received) return _received.Count; } }
+
+        public async Task PostAsync(byte[] message, CancellationToken ct = default)
+        {
+            _sendStarted.Release();
+            await _release.Task.WaitAsync(ct);
+            lock (_received) _received.Add(message);
+        }
+
+        public async Task WaitForSendStartAsync()
+            => Assert.True(await _sendStarted.WaitAsync(TimeSpan.FromSeconds(5)), "The tap's send did not start.");
+
+        public void Release() => _release.TrySetResult();
+
+        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+    }
+
+    private static (NymBrokerImpl Broker, EventConsumer Consumer, MessageSerializerJson Serializer) BuildBroker(
+        params (string Name, IEndPoint Tap, WireTapOptions? Options)[] taps)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        var consumer = new EventConsumer();
+        services.AddKeyedSingleton<IMessageConsumer>(nameof(EventConsumer), consumer);
+        services.AddSingleton<MessageSerializerJson>();
+        services.AddSingleton<IAggregator, AggregatorImpl>();
+        var sp = services.BuildServiceProvider();
+
+        var broker = TestBroker.Create(sp);
+        broker.RegisterConsumer(typeof(Event), nameof(EventConsumer));
+        foreach (var (name, tap, options) in taps)
+        {
+            broker.AddEndpoint(name, tap);
+            broker.AddWireTap(name, options);
+        }
+        return (broker, consumer, sp.GetRequiredService<MessageSerializerJson>());
+    }
+
+    private static WireTapOptions Background(int capacity = 10_000) => new() { SendInBackground = true, BackgroundCapacity = capacity };
+
+    [Fact]
+    public async Task SynchronousTaps_AreSentAtTheSameTime_AndProcessingWaitsForBoth()
+    {
+        // #142: taps were awaited one after another, so each added its full send time to every message.
+        var (tap1, tap2) = (new GatedTap(), new GatedTap());
+        var (broker, consumer, serializer) = BuildBroker(("Tap1", tap1, null), ("Tap2", tap2, null));
+
+        var processing = broker.ProcessAsync(await SerializeAsync(serializer, new Event { Name = "x" }), "In", TestContext.Current.CancellationToken);
+
+        await tap1.WaitForSendStartAsync();
+        await tap2.WaitForSendStartAsync();   // started while tap1's send is still waiting
+        Assert.False(processing.IsCompleted);
+        Assert.Empty(consumer.Received);
+
+        tap1.Release();
+        tap2.Release();
+        await processing;
+        Assert.Single(consumer.Received);
+        Assert.Equal((1, 1), (tap1.ReceivedCount, tap2.ReceivedCount));
+    }
+
+    [Fact]
+    public async Task BackgroundTap_DoesNotHoldUpProcessing_AndSendsTheCopyLater()
+    {
+        var tap = new GatedTap();
+        var (broker, consumer, serializer) = BuildBroker(("Tap", tap, Background()));
+        await broker.StartAsync(TestContext.Current.CancellationToken);
+
+        await broker.ProcessAsync(await SerializeAsync(serializer, new Event { Name = "x" }), "In", TestContext.Current.CancellationToken);
+
+        Assert.Single(consumer.Received);   // processed while the tap's send is still waiting
+        await tap.WaitForSendStartAsync();
+        tap.Release();
+        await broker.StopAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1, tap.ReceivedCount);
+    }
+
+    [Fact]
+    public async Task BackgroundTap_WhenItsQueueIsFull_DropsTheCopy_AndStillProcessesTheMessage()
+    {
+        var tap = new GatedTap();
+        var (broker, consumer, serializer) = BuildBroker(("Tap", tap, Background(capacity: 1)));
+        await broker.StartAsync(TestContext.Current.CancellationToken);
+        var json = await SerializeAsync(serializer, new Event { Name = "x" });
+
+        await broker.ProcessAsync(json, "In", TestContext.Current.CancellationToken);
+        await tap.WaitForSendStartAsync();   // copy 1 is being sent
+        await broker.ProcessAsync(json, "In", TestContext.Current.CancellationToken);   // copy 2 waits in the queue
+        await broker.ProcessAsync(json, "In", TestContext.Current.CancellationToken);   // copy 3 does not fit: dropped
+
+        tap.Release();
+        await broker.StopAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(3, consumer.Received.Count);
+        Assert.Equal(2, tap.ReceivedCount);
+    }
+
+    [Fact]
+    public async Task BackgroundTap_SendsWhatIsQueued_WhenTheBrokerStops()
+    {
+        var tap = new GatedTap();
+        var (broker, _, serializer) = BuildBroker(("Tap", tap, Background()));
+        await broker.StartAsync(TestContext.Current.CancellationToken);
+        var json = await SerializeAsync(serializer, new Event { Name = "x" });
+        await broker.ProcessAsync(json, "In", TestContext.Current.CancellationToken);
+        await broker.ProcessAsync(json, "In", TestContext.Current.CancellationToken);
+        await tap.WaitForSendStartAsync();
+
+        var stopping = broker.StopAsync(TestContext.Current.CancellationToken);
+        Assert.False(stopping.IsCompleted);   // waits for the queued copies
+        tap.Release();
+        await stopping;
+
+        Assert.Equal(2, tap.ReceivedCount);
+    }
+
+    [Fact]
+    public async Task BackgroundTap_BeforeTheBrokerStarts_SendsTheCopyInline()
+    {
+        var tap = new MemoryQueueEndPoint("Tap");
+        var (broker, consumer, serializer) = BuildBroker(("Tap", tap, Background()));
+
+        await broker.ProcessAsync(await SerializeAsync(serializer, new Event { Name = "x" }), "In", TestContext.Current.CancellationToken);
+
+        Assert.Single(consumer.Received);
+        var tapItems = new List<string>();
+        await foreach (var item in tap.ReadAsync(TestContext.Current.CancellationToken)) tapItems.Add(item);
+        Assert.Single(tapItems);
+    }
+
+    [Fact]
+    public void AddWireTap_RejectsACapacityBelowOne()
+        => Assert.Throws<ArgumentOutOfRangeException>(() => new NymBrokerBuilder(new ServiceCollection())
+            .AddWireTap("Tap", o => o.BackgroundCapacity = 0));
 
     [Fact]
     public async Task TapContainsRawJsonPayload()

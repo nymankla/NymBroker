@@ -35,7 +35,7 @@ public sealed partial class NymBrokerBuilder
     private readonly HashSet<string> _scheduledActionNames = new(StringComparer.OrdinalIgnoreCase);
     private bool _scheduleStore;
     private readonly List<Type> _builderFilterTypes = [];
-    private readonly List<string> _wireTapEndpoints = [];
+    private readonly List<(string Endpoint, WireTapOptions? Options)> _wireTaps = [];
     private string? _deadLetterEndpoint;
     private TimeSpan? _maxMessageAge;
     private readonly BrokerHealthCheckOptions _healthCheckOptions = new();
