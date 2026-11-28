@@ -140,7 +140,10 @@ public sealed class MessageSerializerJson : IMessageSerializer
     public IMessageContext Deserialize(Stream stream)
         => ToRawContext(JsonSerializer.Deserialize(stream, _options.GetTypeInfo<MessageContextDto<JsonElement>>()));
 
-    public IMessageContext Deserialize(ReadOnlySpan<byte> utf8Json)
+    public IMessageContext Deserialize(ReadOnlySpan<byte> utf8Json) => DeserializeRaw(utf8Json);
+
+    /// <summary><see cref="Deserialize(ReadOnlySpan{byte})"/> with the concrete type the broker pipeline continues with.</summary>
+    internal RawMessageContext DeserializeRaw(ReadOnlySpan<byte> utf8Json)
         => ToRawContext(JsonSerializer.Deserialize(utf8Json, _options.GetTypeInfo<MessageContextDto<JsonElement>>()));
 
     /// <summary>Typed deserialization of the message payload from an already-deserialized context using reflection-based metadata.</summary>

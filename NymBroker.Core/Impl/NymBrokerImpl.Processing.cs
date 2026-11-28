@@ -117,13 +117,26 @@ internal sealed partial class NymBrokerImpl
     {
         await WireTapAsync(raw, ct);
 
-        decoding.TransformerFailure?.Throw();   // as if thrown here: ProcessAsync logs it and returns Retry
-        var decoded = decoding.Context;
-        if (decoded == null)
-            return decoding.DeserializeError is { } error
-                ? await DeadLetterUndecodableAsync(raw, error, run, ct)
-                : ProcessResult.Completed;   // the input transformer dropped it
+        // No discard arm: adding a Decoding case is a compile error here until it is handled.
+        return decoding switch
+        {
+            Decoding.Decoded d => await ProcessDecodedAsync(raw, d.Context, run, ct),
+            Decoding.Dropped => ProcessResult.Completed,   // the input transformer dropped it
+            Decoding.Undecodable u => await DeadLetterUndecodableAsync(raw, u.Error, run, ct),
+            Decoding.TransformerFailed f => Rethrow(f.Failure)
+        };
+    }
 
+    /// <summary>Rethrows the input transformer's exception as if thrown here: ProcessAsync logs it and returns Retry.</summary>
+    private static ProcessResult Rethrow(ExceptionDispatchInfo failure)
+    {
+        failure.Throw();
+        throw new UnreachableException();
+    }
+
+    /// <summary>A readable envelope: expiry, then the filters, then routing and dispatch.</summary>
+    private async Task<ProcessResult> ProcessDecodedAsync(byte[] raw, RawMessageContext decoded, ProcessingRun run, CancellationToken ct)
+    {
         StampReceived(decoded, run);
         using var logScope = _logger.BeginScope(new MessageLogScope(decoded, run.Source));
 
@@ -133,7 +146,7 @@ internal sealed partial class NymBrokerImpl
             return await DeadLetterAsync(raw, run, new DeadLetterCause(DeadLetterReasons.Expired, expired, null), ct);
 
         var context = ApplyFilters(decoded);
-        return context == null
+        return context is null
             ? ProcessResult.Completed
             : await ProcessFilteredAsync(raw, context, run, ct);
     }
@@ -174,11 +187,33 @@ internal sealed partial class NymBrokerImpl
     }
 
     /// <summary>
-    /// The received bytes decoded before processing starts. <see cref="Context"/> is null when a transformer dropped the
-    /// message, the envelope could not be deserialized (<see cref="DeserializeError"/>), or the transformer threw
-    /// (<see cref="TransformerFailure"/>, rethrown once processing has started).
+    /// The received bytes decoded before processing starts: exactly one of the cases, so a <c>switch</c> over it is
+    /// checked for completeness. <c>default</c> holds no case and is never produced.
     /// </summary>
-    private readonly record struct Decoding(IMessageContext? Context, Exception? DeserializeError, ExceptionDispatchInfo? TransformerFailure);
+    private union Decoding(Decoding.Decoded, Decoding.Dropped, Decoding.Undecodable, Decoding.TransformerFailed)
+    {
+        /// <summary>The envelope was read; processing continues with it.</summary>
+        public sealed record Decoded(RawMessageContext Context);
+
+        /// <summary>The input transformer returned null: the message is completed without processing.</summary>
+        public sealed record Dropped
+        {
+            public static readonly Dropped Instance = new();
+        }
+
+        /// <summary>The bytes are not a readable envelope (or could not be decrypted): dead-lettered.</summary>
+        public sealed record Undecodable(Exception Error);
+
+        /// <summary>The input transformer threw; rethrown once processing has started, so the message is retried.</summary>
+        public sealed record TransformerFailed(ExceptionDispatchInfo Failure);
+
+        /// <summary>The decoded context, for continuing the sender's trace before processing starts; null otherwise.</summary>
+        public RawMessageContext? Context => this switch
+        {
+            Decoded d => d.Context,
+            _ => null
+        };
+    }
 
     /// <summary>
     /// Decodes the raw bytes with the source's input transformer, the global one, or the envelope serializer, and then
@@ -193,17 +228,22 @@ internal sealed partial class NymBrokerImpl
 
         if (transformer != null)
         {
-            try { return new Decoding(transformer.Transform(raw.AsSpan(), sourceEndpoint), null, null); }
-            catch (Exception ex) { return new Decoding(null, null, ExceptionDispatchInfo.Capture(ex)); }
+            try
+            {
+                return transformer.Transform(raw.AsSpan(), sourceEndpoint) is { } transformed
+                    ? new Decoding.Decoded(transformed)
+                    : Decoding.Dropped.Instance;
+            }
+            catch (Exception ex) { return new Decoding.TransformerFailed(ExceptionDispatchInfo.Capture(ex)); }
         }
 
         try
         {
-            var context = _serializer.Deserialize(raw.AsSpan());
+            var context = _serializer.DeserializeRaw(raw.AsSpan());
             UnprotectReceived(context, sourceEndpoint, reassembled);
-            return new Decoding(context, null, null);
+            return new Decoding.Decoded(context);
         }
-        catch (Exception ex) { return new Decoding(null, ex, null); }
+        catch (Exception ex) { return new Decoding.Undecodable(ex); }
     }
 
     private Task<ProcessResult> DeadLetterUndecodableAsync(byte[] raw, Exception error, ProcessingRun run, CancellationToken ct)
@@ -253,12 +293,8 @@ internal sealed partial class NymBrokerImpl
     /// than a <see cref="RawMessageContext"/> (the pipeline needs the undecoded payload it holds) fails the message like
     /// a filter that throws: ProcessAsync logs it at Error and returns Retry, instead of acknowledging and losing it (#139).
     /// </summary>
-    private RawMessageContext? ApplyFilters(IMessageContext decoded)
+    private RawMessageContext? ApplyFilters(RawMessageContext context)
     {
-        // The serializer and input transformers always produce a RawMessageContext.
-        if (decoded is not RawMessageContext context)
-            throw new InvalidOperationException($"The decoded message has the unexpected context type '{decoded.GetType().FullName}'.");
-
         foreach (var filter in _filters)
         {
             switch (filter.Filter(context))
