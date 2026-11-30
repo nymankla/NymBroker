@@ -12,6 +12,11 @@ Agent skills that help an AI coding agent (Claude Code, or any tool that reads `
 | [nymbroker-input-transformer](nymbroker-input-transformer/SKILL.md) | Reads CSV, XML, plain text or foreign JSON into typed messages |
 | [nymbroker-scheduled](nymbroker-scheduled/SKILL.md) | Interval and cron scheduled actions, preferably posting a trigger message to a consumer |
 | [nymbroker-scheduled-recovery](nymbroker-scheduled-recovery/SKILL.md) | Named scheduled actions with a schedule store: run once across instances and catch up a run missed while the app was down |
+| [nymbroker-outbox](nymbroker-outbox/SKILL.md) | Transactional outbox and inbox: send messages in the same database transaction as your own writes, and record a consumed message as handled in the consumer's transaction |
+| [nymbroker-resilience](nymbroker-resilience/SKILL.md) | Consumer timeout, circuit breaker, rate and concurrency limits (per consumer or per destination), and retry policies for your own calls |
+| [nymbroker-webhooks](nymbroker-webhooks/SKILL.md) | Sends messages as signed HTTP requests reliably, and receives webhooks: verify, store durably, answer 202, drop duplicates |
+| [nymbroker-payload-protection](nymbroker-payload-protection/SKILL.md) | Encrypts payloads at rest with AES-GCM for chosen endpoints, requires encryption on receive, and rotates keys |
+| [nymbroker-aot](nymbroker-aot/SKILL.md) | Makes the app Native AOT and trim compatible: generated JSON metadata and typed consumer registration |
 | [nymbroker-testing](nymbroker-testing/SKILL.md) | Unit and integration tests for consumers, routes and retries, without flaky delays |
 | [nymbroker-observability](nymbroker-observability/SKILL.md) | OpenTelemetry metrics and traces, health checks and probes, logging, alerts |
 | [nymbroker-dashboard](nymbroker-dashboard/SKILL.md) | Adds the live NymBroker dashboard to an ASP.NET Core app: message flow, queue contents, health and throughput, secured with an authorization policy |
