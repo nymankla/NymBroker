@@ -4,7 +4,8 @@ namespace NymBroker.Endpoint.Postgres;
 
 public sealed class PostgresSettings : ILeasedQueueSettings
 {
-    public string ConnectionString { get; set; } = "Host=localhost;Database=nymbroker;Username=postgres;Password=postgres";
+    /// <summary>Required: the PostgreSQL connection string. There is no default, so a missing setting fails at registration instead of reaching a local server.</summary>
+    public string ConnectionString { get; set; } = string.Empty;
     public string TableName        { get; set; } = "nymbroker_messages";
     public int BatchSize           { get; set; } = 10;
     public bool AutoCreateTable    { get; set; } = true;

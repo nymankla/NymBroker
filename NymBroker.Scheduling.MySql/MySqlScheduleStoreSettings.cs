@@ -2,8 +2,8 @@ namespace NymBroker.Scheduling.MySql;
 
 public sealed class MySqlScheduleStoreSettings
 {
-    /// <summary>Default matches the local container started by <c>scripts/setup-mysql.ps1</c> (development only).</summary>
-    public string ConnectionString { get; set; } = "Server=localhost;Port=3306;Database=nymbroker;User ID=root;Password=NymBroker!Dev123";
+    /// <summary>Required: the MySQL connection string. There is no default, so a missing setting fails at registration instead of reaching a local server.</summary>
+    public string ConnectionString { get; set; } = string.Empty;
 
     /// <summary>Table name, optionally database-qualified. Brokers using the same table share their schedules.</summary>
     public string TableName { get; set; } = "nymbroker_schedule";

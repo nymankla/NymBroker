@@ -39,7 +39,7 @@ public sealed class MySqlOutboxStoreTests : OutboxStoreContractTests
     public void InvalidSettings_Throw()
     {
         Assert.Throws<ArgumentException>(() => new MySqlOutboxSettings { ConnectionString = " " }.Validate());
-        Assert.Throws<ArgumentException>(() => new MySqlOutboxSettings { TableName = "db." }.Validate());
+        Assert.Throws<ArgumentException>(() => new MySqlOutboxSettings { ConnectionString = PlaceholderConnectionStrings.MySql, TableName = "db." }.Validate());
     }
 
     [Fact]

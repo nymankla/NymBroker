@@ -51,7 +51,7 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
     public void AddMySqlEndPoint_InvalidTableName_ThrowsAtRegistration()
     {
         var builder = new ServiceCollection().AddNymBroker();
-        Assert.Throws<ArgumentException>(() => builder.AddMySqlEndPoint("My", new MySqlSettings { TableName = "bad name" }));
+        Assert.Throws<ArgumentException>(() => builder.AddMySqlEndPoint("My", new MySqlSettings { ConnectionString = PlaceholderConnectionStrings.MySql, TableName = "bad name" }));
     }
 
     [Fact]

@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Factory;
+using NymBroker.Shared;
 
 namespace NymBroker.Endpoint.SqlServer;
 
@@ -13,6 +14,7 @@ public static class NymBrokerBuilderSqlServerExtensions
             EndpointMode mode = EndpointMode.ReadWrite)
         {
             var s = settings ?? new SqlServerSettings();
+            QueueConnectionString.Require("SQL Server", name, s.ConnectionString);   // fail at registration, not at first poll
             builder.Services.AddKeyedSingleton<IEndPoint>(name,
                 (sp, _) => new SqlServerEndPoint(name, s, sp.GetRequiredService<ILogger<SqlServerEndPoint>>(), mode));
             builder.RegisterEndpoint(name);

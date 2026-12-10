@@ -14,7 +14,7 @@ public sealed class SqlServerQueueSqlTests
         Assert.True(settings.AutoCreateTable);
         Assert.Equal(5, settings.MaxRetryCount);
         Assert.Equal(TimeSpan.FromMinutes(5), settings.LeaseTimeout);
-        Assert.Contains("Database=nymbroker", settings.ConnectionString);
+        Assert.Empty(settings.ConnectionString);   // no default (#154)
     }
 
     [Fact]

@@ -41,6 +41,7 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
 
     public SqlServerEndPoint(string name, SqlServerSettings settings, ILogger<SqlServerEndPoint> logger, EndpointMode mode = EndpointMode.ReadWrite)
     {
+        QueueConnectionString.Require("SQL Server", name, settings.ConnectionString);
         _name = name;
         Mode = mode;
         _settings = settings;

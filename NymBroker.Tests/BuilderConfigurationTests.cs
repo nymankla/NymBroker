@@ -325,15 +325,20 @@ public sealed class BuilderConfigurationTests
 
     // --- SQLite type names (#155) ---
 
+    private static System.Text.Json.JsonElement ConfigWith(string connectionString)
+        => System.Text.Json.JsonSerializer.SerializeToElement(new Dictionary<string, string> { ["connectionString"] = connectionString });
+
+    private static readonly System.Text.Json.JsonElement SqliteConfig = ConfigWith(PlaceholderConnectionStrings.Sqlite);
+
     private static ServiceProvider BuildWithSqliteEntries(Action<NymBrokerBuilder> withSqlite)
     {
         var config = new BrokerConfiguration
         {
             Endpoints =
             [
-                new EndPointConfiguration { Name = "New", Type = "Sqlite" },
-                new EndPointConfiguration { Name = "Old", Type = "Sql" },
-                new EndPointConfiguration { Name = "Lower", Type = "sqlite" }
+                new EndPointConfiguration { Name = "New", Type = "Sqlite", Config = SqliteConfig },
+                new EndPointConfiguration { Name = "Old", Type = "Sql", Config = SqliteConfig },
+                new EndPointConfiguration { Name = "Lower", Type = "sqlite", Config = SqliteConfig }
             ]
         };
         var services = new ServiceCollection();
@@ -379,7 +384,7 @@ public sealed class BuilderConfigurationTests
         {
             Endpoints =
             [
-                new EndPointConfiguration { Name = "Pg", Type = "postgres" },
+                new EndPointConfiguration { Name = "Pg", Type = "postgres", Config = ConfigWith(PlaceholderConnectionStrings.Postgres) },
                 new EndPointConfiguration { Name = "Rabbit", Type = "RabbitMq" }
             ]
         };
@@ -401,7 +406,7 @@ public sealed class BuilderConfigurationTests
         services.AddLogging();
 
         services.AddNymBroker()
-            .AddSqlServerEndPoint("Mssql", new SqlServerSettings { AutoCreateTable = false })
+            .AddSqlServerEndPoint("Mssql", new SqlServerSettings { ConnectionString = PlaceholderConnectionStrings.SqlServer, AutoCreateTable = false })
             .Build();
 
         await using var sp = services.BuildServiceProvider();
@@ -417,7 +422,7 @@ public sealed class BuilderConfigurationTests
               "NymBroker": {
                 "Endpoints": [
                   { "name": "Mem1",   "type": "Memory" },
-                  { "name": "Mssql1", "type": "sqlserver", "config": { "tableName": "dbo.orders_queue", "autoCreateTable": false, "batchSize": 25 } }
+                  { "name": "Mssql1", "type": "sqlserver", "config": { "connectionString": "Server=placeholder.invalid;Integrated Security=true", "tableName": "dbo.orders_queue", "autoCreateTable": false, "batchSize": 25 } }
                 ]
               }
             }
@@ -453,7 +458,7 @@ public sealed class BuilderConfigurationTests
             {
               "NymBroker": {
                 "Endpoints": [
-                  { "name": "Pg1", "type": "Postgres", "config": { "tableName": "orders_queue", "autoCreateTable": false } }
+                  { "name": "Pg1", "type": "Postgres", "config": { "connectionString": "Host=placeholder.invalid", "tableName": "orders_queue", "autoCreateTable": false } }
                 ]
               }
             }
@@ -526,7 +531,7 @@ public sealed class BuilderConfigurationTests
         services.AddLogging();
 
         services.AddNymBroker()
-            .AddPostgresEndPoint("Pg", new PostgresSettings { AutoCreateTable = false })
+            .AddPostgresEndPoint("Pg", new PostgresSettings { ConnectionString = PlaceholderConnectionStrings.Postgres, AutoCreateTable = false })
             .Build();
 
         await using var sp = services.BuildServiceProvider();

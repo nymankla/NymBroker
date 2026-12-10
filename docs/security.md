@@ -6,7 +6,7 @@ Out of the box, NymBroker is set up for the local Docker containers in `scripts/
 
 > **Trace context.** Envelopes carry the sender's W3C `traceParent` / `traceState` ([Observability](observability.md#trace-context-across-messages)). If messages leave your trust boundary, turn it off with `.ConfigureTracing(o => o.PropagateTraceContext = false)`.
 
-> **The defaults are for local development only.** `SqlServerSettings`, `SqlServerIdempotencySettings`, `SqlServerScheduleStoreSettings` and `SqlServerOutboxSettings` default to `Server=localhost,1433;…;User Id=sa;Password=NymBroker!Dev123;TrustServerCertificate=True`, `PostgresSettings` to `…Username=postgres;Password=postgres`, and `RabbitMqSettings` to `guest` / `guest` without TLS. Always set the connection settings explicitly in production; never rely on a default.
+> **Connection strings have no default.** Every SQL Server, PostgreSQL, MySQL and SQLite endpoint and store requires `ConnectionString`: registration throws an `ArgumentException` naming the endpoint when it is missing, so a forgotten setting never falls back to a local server. The connection strings in the samples and `scripts/` are for the local Docker containers (well-known passwords, `TrustServerCertificate=True`); don't copy them to production. `RabbitMqSettings` still defaults to `localhost` with `guest` / `guest` and no TLS, like the RabbitMQ client: RabbitMQ accepts `guest` only from the local machine, but always set the connection settings explicitly in production.
 
 ## Checklist
 
@@ -65,7 +65,7 @@ Turn on TLS and use the broker's TLS port:
 
 ## SQL Server
 
-Microsoft.Data.SqlClient (7.x in NymBroker) encrypts by default (`Encrypt=Mandatory`) and verifies the server certificate — unless the connection string turns verification off. The development default does exactly that with `TrustServerCertificate=True`; **never deploy it**. It keeps the traffic encrypted but stops the client from checking *who* it is talking to, so a machine in the middle can read and change every message.
+Microsoft.Data.SqlClient (7.x in NymBroker) encrypts by default (`Encrypt=Mandatory`) and verifies the server certificate — unless the connection string turns verification off. The local development containers' connection string does exactly that with `TrustServerCertificate=True`; **never deploy it**. It keeps the traffic encrypted but stops the client from checking *who* it is talking to, so a machine in the middle can read and change every message.
 
 ```text
 Server=tcp:sql.prod.example.com,1433;Database=orders;User ID=nymbroker_orders;Password=<from secret store>;Encrypt=Mandatory;TrustServerCertificate=False

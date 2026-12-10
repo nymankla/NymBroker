@@ -4,7 +4,8 @@ namespace NymBroker.Endpoint.Sqlite;
 
 public sealed class SqliteSettings : ILeasedQueueSettings
 {
-    public string ConnectionString { get; set; } = "Data Source=messages.db";
+    /// <summary>Required: the SQLite connection string. There is no default, so a missing setting fails at registration instead of reaching a local server.</summary>
+    public string ConnectionString { get; set; } = string.Empty;
 
     /// <summary>Letters, digits and underscores, not starting with a digit (validated; always quoted in SQL).</summary>
     public string TableName        { get; set; } = "NymBrokerMessages";

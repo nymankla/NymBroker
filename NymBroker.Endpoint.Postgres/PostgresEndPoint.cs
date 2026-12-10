@@ -46,6 +46,7 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
     public PostgresEndPoint(string name, PostgresSettings settings, ILogger<PostgresEndPoint> logger, EndpointMode mode = EndpointMode.ReadWrite)
         : this(name, settings, logger, mode, new Lazy<NpgsqlDataSource>(() => PostgresDataSources.Create(settings.ConnectionString)), ownsDataSource: true)
     {
+        QueueConnectionString.Require("PostgreSQL", name, settings.ConnectionString);
     }
 #pragma warning restore RS0027
 

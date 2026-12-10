@@ -5,10 +5,10 @@ namespace NymBroker.Outbox.SqlServer;
 public sealed class SqlServerOutboxSettings
 {
     /// <summary>
-    /// The database the outbox table is in: the one your transactions are on. Default matches the local container started
-    /// by <c>scripts/setup-sqlserver.ps1</c>.
+    /// Required: the SQL Server database the outbox table is in, the one your transactions are on.
+    /// There is no default.
     /// </summary>
-    public string ConnectionString { get; set; } = "Server=localhost,1433;Database=nymbroker;User Id=sa;Password=NymBroker!Dev123;TrustServerCertificate=True";
+    public string ConnectionString { get; set; } = string.Empty;
 
     /// <summary>Schema-qualified table name. Every instance of the application uses the same table.</summary>
     public string TableName { get; set; } = "dbo.nymbroker_outbox";

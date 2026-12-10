@@ -5,10 +5,10 @@ namespace NymBroker.Outbox.MySql;
 public sealed class MySqlOutboxSettings
 {
     /// <summary>
-    /// The database the outbox table is in: the one your transactions are on. MySQL 8.0+ or MariaDB 10.6+. Default matches
-    /// the local container started by <c>scripts/setup-mysql.ps1</c>.
+    /// Required: the MySQL database the outbox table is in, the one your transactions are on. MySQL 8.0+ or MariaDB 10.6+.
+    /// There is no default.
     /// </summary>
-    public string ConnectionString { get; set; } = "Server=localhost;Port=3306;Database=nymbroker;User ID=root;Password=NymBroker!Dev123";
+    public string ConnectionString { get; set; } = string.Empty;
 
     /// <summary>Table name, optionally database-qualified. Every instance of the application uses the same table.</summary>
     public string TableName { get; set; } = "nymbroker_outbox";
