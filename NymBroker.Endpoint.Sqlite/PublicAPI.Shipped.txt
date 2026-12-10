@@ -68,3 +68,8 @@ NymBroker.Endpoint.Sqlite.SqliteEndPoint.RemoveFailedAsync(System.Collections.Ge
 NymBroker.Endpoint.Sqlite.NymBrokerBuilderSqliteExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
 NymBroker.Endpoint.Sqlite.NymBrokerBuilderSqliteExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddSqliteEndPoint(string! name, NymBroker.Endpoint.Sqlite.SqliteSettings? settings = null, NymBroker.Core.Endpoint.EndpointMode mode = NymBroker.Core.Endpoint.EndpointMode.ReadWrite) -> NymBroker.Core.Factory.NymBrokerBuilder!
 NymBroker.Endpoint.Sqlite.NymBrokerBuilderSqliteExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).WithSql() -> NymBroker.Core.Factory.NymBrokerBuilder!
+NymBroker.Endpoint.Sqlite.NymBrokerBuilderSqliteExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).WithSqlite() -> NymBroker.Core.Factory.NymBrokerBuilder!
+NymBroker.Endpoint.Sqlite.SqliteEndPointType
+const NymBroker.Endpoint.Sqlite.SqliteEndPointType.Sql = "Sql" -> string!
+const NymBroker.Endpoint.Sqlite.SqliteEndPointType.Sqlite = "Sqlite" -> string!
+static NymBroker.Endpoint.Sqlite.NymBrokerBuilderSqliteExtensions.WithSqlite(this NymBroker.Core.Factory.NymBrokerBuilder! builder) -> NymBroker.Core.Factory.NymBrokerBuilder!

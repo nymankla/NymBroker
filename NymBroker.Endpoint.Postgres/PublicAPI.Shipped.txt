@@ -54,3 +54,5 @@ NymBroker.Endpoint.Postgres.NymBrokerBuilderPostgresExtensions.extension(NymBrok
 NymBroker.Endpoint.Postgres.NymBrokerBuilderPostgresExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddPostgresEndPoint(string! name, NymBroker.Endpoint.Postgres.PostgresSettings! settings, System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>! dataSource, NymBroker.Core.Endpoint.EndpointMode mode = NymBroker.Core.Endpoint.EndpointMode.ReadWrite) -> NymBroker.Core.Factory.NymBrokerBuilder!
 NymBroker.Endpoint.Postgres.NymBrokerBuilderPostgresExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddPostgresEndPoint(string! name, NymBroker.Endpoint.Postgres.PostgresSettings? settings = null, NymBroker.Core.Endpoint.EndpointMode mode = NymBroker.Core.Endpoint.EndpointMode.ReadWrite) -> NymBroker.Core.Factory.NymBrokerBuilder!
 NymBroker.Endpoint.Postgres.NymBrokerBuilderPostgresExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).WithPostgres() -> NymBroker.Core.Factory.NymBrokerBuilder!
+NymBroker.Endpoint.Postgres.PostgresEndPointType
+const NymBroker.Endpoint.Postgres.PostgresEndPointType.Postgres = "Postgres" -> string!

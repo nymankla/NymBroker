@@ -1,6 +1,1 @@
 #nullable enable
-NymBroker.Endpoint.Sqlite.NymBrokerBuilderSqliteExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).WithSqlite() -> NymBroker.Core.Factory.NymBrokerBuilder!
-NymBroker.Endpoint.Sqlite.SqliteEndPointType
-const NymBroker.Endpoint.Sqlite.SqliteEndPointType.Sql = "Sql" -> string!
-const NymBroker.Endpoint.Sqlite.SqliteEndPointType.Sqlite = "Sqlite" -> string!
-static NymBroker.Endpoint.Sqlite.NymBrokerBuilderSqliteExtensions.WithSqlite(this NymBroker.Core.Factory.NymBrokerBuilder! builder) -> NymBroker.Core.Factory.NymBrokerBuilder!

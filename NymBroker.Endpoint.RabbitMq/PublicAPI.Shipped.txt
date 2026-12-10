@@ -52,3 +52,5 @@ NymBroker.Endpoint.RabbitMq.RabbitMqEndPoint.HealthCheckAsync(System.Threading.C
 NymBroker.Endpoint.RabbitMq.NymBrokerBuilderRabbitMqExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!)
 NymBroker.Endpoint.RabbitMq.NymBrokerBuilderRabbitMqExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).AddRabbitMqEndPoint(string! name, NymBroker.Endpoint.RabbitMq.RabbitMqSettings? settings = null, NymBroker.Core.Endpoint.EndpointMode mode = NymBroker.Core.Endpoint.EndpointMode.ReadWrite) -> NymBroker.Core.Factory.NymBrokerBuilder!
 NymBroker.Endpoint.RabbitMq.NymBrokerBuilderRabbitMqExtensions.extension(NymBroker.Core.Factory.NymBrokerBuilder!).WithRabbitMq() -> NymBroker.Core.Factory.NymBrokerBuilder!
+NymBroker.Endpoint.RabbitMq.RabbitMqEndPointType
+const NymBroker.Endpoint.RabbitMq.RabbitMqEndPointType.RabbitMq = "RabbitMq" -> string!

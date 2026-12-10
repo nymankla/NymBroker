@@ -4,6 +4,8 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-10
+
 ### Added
 
 - The benchmark (`samples/NymBroker.Benchmarks`) covers every feature that runs per message: the logging filter, message expiry, tracing, AES-GCM payload protection, `LimitSendsTo`, the consumer timeout, circuit breaker and rate and concurrency limits, `PublishBatchAsync`, the transactional outbox on all four databases, the inbox, the SQL Server and MySQL idempotency stores, and the deferred and 5 ms consumer scenarios on SQL Server and MySQL. See [docs/benchmarks.md](docs/benchmarks.md#scenarios).
