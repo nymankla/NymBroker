@@ -54,7 +54,7 @@ dotnet add package Microsoft.Extensions.Hosting          # only for a console ap
 
 | Choice | Package | Builder method (namespace) |
 |---|---|---|
-| SQLite | `NymBroker.Endpoint.Sqlite` | `AddSqliteEndPoint`, config `WithSql()` (`NymBroker.Endpoint.Sqlite`) |
+| SQLite | `NymBroker.Endpoint.Sqlite` | `AddSqliteEndPoint`, config `WithSqlite()` (`NymBroker.Endpoint.Sqlite`) |
 | PostgreSQL | `NymBroker.Endpoint.Postgres` | `AddPostgresEndPoint`, `WithPostgres()` (`NymBroker.Endpoint.Postgres`); endpoints and stores on one connection string share one pool, or pass the app's own: `AddPostgresEndPoint(name, settings, sp => sp.GetRequiredService<NpgsqlDataSource>())` |
 | SQL Server | `NymBroker.Endpoint.SqlServer` | `AddSqlServerEndPoint`, `WithSqlServer()` (`NymBroker.Endpoint.SqlServer`) |
 | MySQL / MariaDB | `NymBroker.Endpoint.MySql` | `AddMySqlEndPoint`, `WithMySql()` (`NymBroker.Endpoint.MySql`) |
@@ -108,7 +108,7 @@ Settings per transport (only set what differs from the defaults):
 {
   "NymBroker": {
     "Endpoints": [
-      { "Name": "Orders", "Type": "Sql", "Config": { "connectionString": "Data Source=queue.db", "tableName": "orders_queue", "autoCreateTable": true } }
+      { "Name": "Orders", "Type": "Sqlite", "Config": { "connectionString": "Data Source=queue.db", "tableName": "orders_queue", "autoCreateTable": true } }
     ]
   }
 }
@@ -119,12 +119,12 @@ using NymBroker.Core.Factory.Configuration;
 
 builder.Services.AddNymBroker()
     .ApplyConfiguration(BrokerConfigurationReader.Read(builder.Configuration))   // section "NymBroker"
-    .WithSql()                       // one With…() per add-on transport; Memory and File need none
+    .WithSqlite()                    // one With…() per add-on transport; Memory and File need none
     .AddConsumer<OrderCreatedConsumer>()
     .Build();
 ```
 
-`Type` values: `Memory`, `File`, `Sql` (SQLite), `Postgres`, `SqlServer`, `MySql`, `RabbitMq`, `AzureServiceBus`, `AwsSqs`, `Http`. An entry whose `With…()` is missing, or whose `Type` is misspelt, makes `Build()` throw `InvalidOperationException` ("The configuration declares endpoint(s) that nothing registered"); remove entries the app does not use. `"Mode": "WriteOnly"` sets the mode. Consumers, routes and topics always stay in code.
+`Type` values: `Memory`, `File`, `Sqlite` (earlier name `Sql`, still accepted), `Postgres`, `SqlServer`, `MySql`, `RabbitMq`, `AzureServiceBus`, `AwsSqs`, `Http`. An entry whose `With…()` is missing, or whose `Type` is misspelt, makes `Build()` throw `InvalidOperationException` ("The configuration declares endpoint(s) that nothing registered"); remove entries the app does not use. `"Mode": "WriteOnly"` sets the mode. Consumers, routes and topics always stay in code.
 
 ## 5. Extras
 

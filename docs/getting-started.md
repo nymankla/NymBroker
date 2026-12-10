@@ -10,7 +10,7 @@
 | Package | Adds | Builder methods |
 |---|---|---|
 | `NymBroker` | Broker, Memory and File endpoints | `AddNymBroker()`, `AddMemoryEndPoint`, `AddFileEndPoint` |
-| `NymBroker.Endpoint.Sqlite` | SQLite queue table | `AddSqliteEndPoint`, `WithSql` |
+| `NymBroker.Endpoint.Sqlite` | SQLite queue table | `AddSqliteEndPoint`, `WithSqlite` |
 | `NymBroker.Endpoint.Postgres` | PostgreSQL queue table | `AddPostgresEndPoint`, `WithPostgres` |
 | `NymBroker.Endpoint.SqlServer` | SQL Server queue table | `AddSqlServerEndPoint`, `WithSqlServer` |
 | `NymBroker.Endpoint.MySql` | MySQL 8.0+ / MariaDB 10.6+ queue table | `AddMySqlEndPoint`, `WithMySql` |

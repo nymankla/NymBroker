@@ -24,7 +24,7 @@ Docs: https://github.com/nymankla/NymBroker/blob/master/docs/user-guide.md
 | Symptom / message | Likely cause | Fix |
 |---|---|---|
 | `No endpoint registered with name 'X'` | Typo in the name, or the endpoint is not registered | Register it, or fix the name |
-| `The configuration declares endpoint(s) that nothing registered` (from `Build()`) | A config entry whose `With…()` is missing (`WithSql`, `WithPostgres`, `WithSqlServer`, `WithMySql`, `WithRabbitMq`, `WithAzureServiceBus`, `WithAwsSqs`, `WithHttp`) or whose `Type` is misspelt | Add the `With…()` call after `LoadConfiguration`, fix the `Type`, or remove the entry |
+| `The configuration declares endpoint(s) that nothing registered` (from `Build()`) | A config entry whose `With…()` is missing (`WithSqlite`, `WithPostgres`, `WithSqlServer`, `WithMySql`, `WithRabbitMq`, `WithAzureServiceBus`, `WithAwsSqs`, `WithHttp`) or whose `Type` is misspelt | Add the `With…()` call after `LoadConfiguration`, fix the `Type`, or remove the entry |
 | `No topic registered with name 'X'` | `PublishAsync` or `PublishBatchAsync` with a misspelled or unregistered topic name (before NymBroker 0.20 this only logged a warning and dropped the message) | Register the topic with `AddTopic`, or fix the name |
 | `Endpoint 'X' is read-only and cannot receive posted messages` | Posting to a `ReadOnly` endpoint | Use `ReadWrite` or `WriteOnly` |
 | Startup fails: `Route target 'X' is read-only` / `Topic '…' target 'X' is read-only` / `Dead letter endpoint 'X' is read-only` / `Wire tap endpoint 'X' is read-only` | A destination is registered `ReadOnly` | Make destinations `WriteOnly` (or `ReadWrite`) |

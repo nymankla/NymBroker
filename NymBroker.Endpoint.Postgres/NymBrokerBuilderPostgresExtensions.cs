@@ -43,7 +43,7 @@ public static class NymBrokerBuilderPostgresExtensions
 #pragma warning restore RS0026
 
         public NymBrokerBuilder WithPostgres()
-            => builder.AddConfiguredEndPoints(EndPointType.Postgres,
+            => builder.AddConfiguredEndPoints(PostgresEndPointType.Postgres,
                 ep => builder.AddPostgresEndPoint(ep.Name, ep.GetSettings(PostgresJsonContext.Default.PostgresSettings), ep.Mode));
     }
 }

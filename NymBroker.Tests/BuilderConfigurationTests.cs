@@ -12,6 +12,8 @@ using NymBroker.Core.Splitter;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NymBroker.Endpoint.Postgres;
+using NymBroker.Endpoint.RabbitMq;
+using NymBroker.Endpoint.Sqlite;
 using NymBroker.Endpoint.SqlServer;
 
 namespace NymBroker.Tests;
@@ -164,7 +166,7 @@ public sealed class BuilderConfigurationTests
         Assert.Equal("Mem1", config.Endpoints[0].Name);
         Assert.Equal(EndPointType.Memory, config.Endpoints[0].Type);
         Assert.Equal("Pg1", config.Endpoints[1].Name);
-        Assert.Equal(EndPointType.Postgres, config.Endpoints[1].Type);
+        Assert.Equal(PostgresEndPointType.Postgres, config.Endpoints[1].Type);
     }
 
     [Fact]
@@ -311,9 +313,83 @@ public sealed class BuilderConfigurationTests
     }
 
     [Fact]
-    public void EndPointType_BuiltIn_ListsShippedTypes()
+    public void EndPointType_ObsoleteMembers_KeepTheirValues()
     {
+#pragma warning disable CS0618 // the obsolete members must not change: existing code and configuration files use them
         Assert.Equal(["File", "RabbitMq", "Memory", "Sql", "Postgres"], EndPointType.BuiltIn);
+        Assert.Equal(SqliteEndPointType.Sql, EndPointType.Sql);
+        Assert.Equal(PostgresEndPointType.Postgres, EndPointType.Postgres);
+        Assert.Equal(RabbitMqEndPointType.RabbitMq, EndPointType.RabbitMq);
+#pragma warning restore CS0618
+    }
+
+    // --- SQLite type names (#155) ---
+
+    private static ServiceProvider BuildWithSqliteEntries(Action<NymBrokerBuilder> withSqlite)
+    {
+        var config = new BrokerConfiguration
+        {
+            Endpoints =
+            [
+                new EndPointConfiguration { Name = "New", Type = "Sqlite" },
+                new EndPointConfiguration { Name = "Old", Type = "Sql" },
+                new EndPointConfiguration { Name = "Lower", Type = "sqlite" }
+            ]
+        };
+        var services = new ServiceCollection();
+        services.AddLogging();
+        var builder = services.AddNymBroker().ApplyConfiguration(config);
+        withSqlite(builder);
+        builder.Build();   // throws if an entry was not registered
+        return services.BuildServiceProvider();
+    }
+
+    [Fact]
+    public async Task WithSqlite_RegistersSqliteAndEarlierSqlEntries()
+    {
+        await using var sp = BuildWithSqliteEntries(b => b.WithSqlite());
+
+        Assert.All(["New", "Old", "Lower"], name => Assert.IsType<SqliteEndPoint>(sp.GetRequiredKeyedService<IEndPoint>(name)));
+    }
+
+    [Fact]
+    public async Task WithSql_IsObsolete_ButRegistersTheSameEntries()
+    {
+#pragma warning disable CS0618
+        await using var sp = BuildWithSqliteEntries(b => b.WithSql());
+#pragma warning restore CS0618
+
+        Assert.All(["New", "Old", "Lower"], name => Assert.IsType<SqliteEndPoint>(sp.GetRequiredKeyedService<IEndPoint>(name)));
+    }
+
+    [Fact]
+    public void PackageTypeNames_MatchTheEarlierConfigurationValues()
+    {
+        // Configuration files written for the Core constants keep loading.
+        Assert.Equal("Sqlite", SqliteEndPointType.Sqlite);
+        Assert.Equal("Sql", SqliteEndPointType.Sql);
+        Assert.Equal("Postgres", PostgresEndPointType.Postgres);
+        Assert.Equal("RabbitMq", RabbitMqEndPointType.RabbitMq);
+    }
+
+    [Fact]
+    public async Task WithPostgres_And_WithRabbitMq_RegisterTheirEntries()
+    {
+        var config = new BrokerConfiguration
+        {
+            Endpoints =
+            [
+                new EndPointConfiguration { Name = "Pg", Type = "postgres" },
+                new EndPointConfiguration { Name = "Rabbit", Type = "RabbitMq" }
+            ]
+        };
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNymBroker().ApplyConfiguration(config).WithPostgres().WithRabbitMq().Build();
+        await using var sp = services.BuildServiceProvider();
+
+        Assert.IsType<PostgresEndPoint>(sp.GetRequiredKeyedService<IEndPoint>("Pg"));
+        Assert.IsType<RabbitMqEndPoint>(sp.GetRequiredKeyedService<IEndPoint>("Rabbit"));
     }
 
     // --- SQL Server add-on ---

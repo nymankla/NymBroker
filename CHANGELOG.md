@@ -8,6 +8,13 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 - The benchmark (`samples/NymBroker.Benchmarks`) covers every feature that runs per message: the logging filter, message expiry, tracing, AES-GCM payload protection, `LimitSendsTo`, the consumer timeout, circuit breaker and rate and concurrency limits, `PublishBatchAsync`, the transactional outbox on all four databases, the inbox, the SQL Server and MySQL idempotency stores, and the deferred and 5 ms consumer scenarios on SQL Server and MySQL. See [docs/benchmarks.md](docs/benchmarks.md#scenarios).
 - Client skills `nymbroker-outbox` (transactional outbox and inbox), `nymbroker-resilience` (consumer timeout, circuit breaker, rate and concurrency limits), `nymbroker-webhooks` (sending and receiving HTTP), `nymbroker-payload-protection` (encryption, rotation) and `nymbroker-aot` (Native AOT). Before, these features had only a line in `nymbroker-setup` or `nymbroker-consumer`. `nymbroker-troubleshoot` now uses `INymBroker.Describe()`.
+- Endpoint type names live in their packages (#155): `SqliteEndPointType` (`Sqlite`, and `Sql`, the earlier name), `PostgresEndPointType` and `RabbitMqEndPointType`, like `SqlServerEndPointType` and the others. `WithSqlite()` registers configuration entries of type `"Sqlite"` and `"Sql"`, so a configuration file no longer has to call SQLite `"Sql"`, which reads like SQL Server. Existing files keep working.
+
+### Deprecated
+
+- `WithSql()`: use `WithSqlite()`, which registers the same entries (#155).
+- `EndPointType.Sql`, `EndPointType.Postgres` and `EndPointType.RabbitMq`: use `SqliteEndPointType.Sqlite`, `PostgresEndPointType.Postgres` and `RabbitMqEndPointType.RabbitMq`. Values are unchanged. `EndPointType` keeps `File` and `Memory`, the types Core loads itself.
+- `EndPointType.BuiltIn`: it never listed every package's type (SqlServer, MySql, AzureServiceBus, AwsSqs, Http and Sqlite were missing). Its value is unchanged.
 
 ### Changed
 
