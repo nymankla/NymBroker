@@ -124,7 +124,7 @@ builder.Services.AddNymBroker()
     .Build();
 ```
 
-`Type` values: `Memory`, `File`, `Sql` (SQLite), `Postgres`, `SqlServer`, `MySql`, `RabbitMq`, `AzureServiceBus`, `AwsSqs`, `Http`. An entry whose `With…()` is missing is silently ignored and posting to it fails with "No endpoint registered". `"Mode": "WriteOnly"` sets the mode. Consumers, routes and topics always stay in code.
+`Type` values: `Memory`, `File`, `Sql` (SQLite), `Postgres`, `SqlServer`, `MySql`, `RabbitMq`, `AzureServiceBus`, `AwsSqs`, `Http`. An entry whose `With…()` is missing, or whose `Type` is misspelt, makes `Build()` throw `InvalidOperationException` ("The configuration declares endpoint(s) that nothing registered"); remove entries the app does not use. `"Mode": "WriteOnly"` sets the mode. Consumers, routes and topics always stay in code.
 
 ## 5. Extras
 

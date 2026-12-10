@@ -116,7 +116,15 @@ internal sealed partial class NymBrokerImpl
     private async Task<ProcessResult> ProcessMessageAsync(byte[] raw, Decoding decoding, ProcessingRun run, CancellationToken ct)
     {
         await WireTapAsync(raw, ct);
+        return await ProcessDecodingAsync(raw, decoding, run, ct);
+    }
 
+    /// <summary>
+    /// Acts on the decode result. A reassembled split message enters here, not through <see cref="ProcessMessageAsync"/>:
+    /// its parts were wire-tapped as they arrived, so the taps do not get the message a second time.
+    /// </summary>
+    private async Task<ProcessResult> ProcessDecodingAsync(byte[] raw, Decoding decoding, ProcessingRun run, CancellationToken ct)
+    {
         // No discard arm: adding a Decoding case is a compile error here until it is handled.
         return decoding switch
         {
@@ -254,7 +262,7 @@ internal sealed partial class NymBrokerImpl
     /// <summary>Records the message's age; if it is older than the maximum age, logs it and returns the dead-letter description.</summary>
     private string? CheckExpired(IMessageContext context, string? sourceEndpoint)
     {
-        var age = DateTime.UtcNow - context.Created;
+        var age = _time.GetUtcNow().UtcDateTime - context.Created;
         // A transformer may leave Created unset; negative ages are clock skew between hosts.
         if (context.Created != default)
             NymBrokerDiagnostics.MessageAge.Record(Math.Max(0, age.TotalSeconds),
@@ -269,7 +277,6 @@ internal sealed partial class NymBrokerImpl
         return $"Message age {age.TotalSeconds:F1}s exceeds the maximum of {maxAge.TotalSeconds:F1}s";
     }
 
-    /// <summary>Runs the filters in order; null when one of them drops the message.</summary>
     /// <summary>
     /// Runs the filters in order. Returns null when one discards the message. A filter that returns a context other
     /// than a <see cref="RawMessageContext"/> (the pipeline needs the undecoded payload it holds) fails the message like
@@ -313,7 +320,7 @@ internal sealed partial class NymBrokerImpl
         ProcessResult result;
         try
         {
-            result = await ProcessMessageAsync(decoded, Decode(decoded, run.Source, reassembled: true), run, ct);
+            result = await ProcessDecodingAsync(decoded, Decode(decoded, run.Source, reassembled: true), run, ct);
         }
         catch
         {

@@ -9,8 +9,16 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 - The benchmark (`samples/NymBroker.Benchmarks`) covers every feature that runs per message: the logging filter, message expiry, tracing, AES-GCM payload protection, `LimitSendsTo`, the consumer timeout, circuit breaker and rate and concurrency limits, `PublishBatchAsync`, the transactional outbox on all four databases, the inbox, the SQL Server and MySQL idempotency stores, and the deferred and 5 ms consumer scenarios on SQL Server and MySQL. See [docs/benchmarks.md](docs/benchmarks.md#scenarios).
 - Client skills `nymbroker-outbox` (transactional outbox and inbox), `nymbroker-resilience` (consumer timeout, circuit breaker, rate and concurrency limits), `nymbroker-webhooks` (sending and receiving HTTP), `nymbroker-payload-protection` (encryption, rotation) and `nymbroker-aot` (Native AOT). Before, these features had only a line in `nymbroker-setup` or `nymbroker-consumer`. `nymbroker-troubleshoot` now uses `INymBroker.Describe()`.
 
+### Changed
+
+- **Breaking:** `Build()` throws `InvalidOperationException` when the loaded configuration declares an endpoint that nothing registered: a misspelt `Type`, or a missing `With…()` call such as `WithSqlServer()`. Before, the endpoint was dropped without an error and only a route that named it failed at start-up. **Migration:** call the endpoint package's `With…()` after `LoadConfiguration` / `ApplyConfiguration`, correct the `Type`, or remove entries this application does not use from its configuration.
+- The parts of a split message posted with `PostAsync(…, splitThresholdBytes)` are sent in one `PostBatchAsync` call, as `PostBatchAsync` already did. On the endpoints that write a batch in one transaction (the SQL endpoints) a failed post no longer leaves some parts queued for the receiver to hold for 2 hours and discard; a send limit counts the parts as one batch.
+- Envelope creation times, message expiry, the deferred-send decision, dead-letter times and the outbox due check read one clock in the broker (internal; for tests).
+
 ### Fixed
 
+- A wire tap received a split message twice: each part as it arrived, and then the reassembled message. It now receives only the parts.
+- Documentation: [Reliability](docs/reliability.md#a-message-with-several-destinations) describes how a failed route and a failed topic are settled when a message has several destinations, and [Delivery guarantees](docs/delivery-guarantees.md) warns that split messages are not reassembled when several instances consume one queue.
 - Documentation: the SQL Server deferred table's key and index names in [docs/endpoints-and-configuration.md](docs/endpoints-and-configuration.md#deferred-messages-table) include the schema (`pk_dbo_orders_queue_deferred`, `ix_dbo_orders_queue_deferred_due`), as the endpoint creates them; with the old names, `AutoCreateTable` added a second index next to a hand-made one. The Amazon SQS `MaxConcurrentCalls` setting is documented, and the skills index lists `nymbroker-dashboard`.
 
 ## [0.29.0] - 2026-11-28

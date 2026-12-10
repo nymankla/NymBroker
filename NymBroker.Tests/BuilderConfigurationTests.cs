@@ -276,6 +276,41 @@ public sealed class BuilderConfigurationTests
     }
 
     [Fact]
+    public void Build_Throws_WhenAConfiguredEndpointWasNeverRegistered()
+    {
+        var config = new BrokerConfiguration
+        {
+            Endpoints =
+            [
+                new EndPointConfiguration { Name = "CfgMem", Type = "memory" },
+                new EndPointConfiguration { Name = "Orders", Type = "SqlSrever" }   // misspelt: no With…() picks it up
+            ]
+        };
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        var builder = services.AddNymBroker().ApplyConfiguration(config);
+
+        var ex = Assert.Throws<InvalidOperationException>(builder.Build);
+        Assert.Contains("'Orders' (type 'SqlSrever')", ex.Message);
+        Assert.DoesNotContain("CfgMem", ex.Message);
+    }
+
+    [Fact]
+    public void Build_AcceptsConfiguredEndpointNames_CaseInsensitively()
+    {
+        var config = new BrokerConfiguration { Endpoints = [new EndPointConfiguration { Name = "Ext", Type = "Custom" }] };
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        var builder = services.AddNymBroker().ApplyConfiguration(config);
+        builder.Services.AddKeyedSingleton<IEndPoint>("EXT", (_, _) => new MemoryQueueEndPoint("EXT"));
+        builder.RegisterEndpoint("EXT");
+
+        builder.Build();
+    }
+
+    [Fact]
     public void EndPointType_BuiltIn_ListsShippedTypes()
     {
         Assert.Equal(["File", "RabbitMq", "Memory", "Sql", "Postgres"], EndPointType.BuiltIn);

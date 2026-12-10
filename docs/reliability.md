@@ -54,6 +54,15 @@ Set `UseNativeDeadLetter = false` on a RabbitMQ, Service Bus or SQL endpoint to 
 
 If the post to the dead-letter endpoint itself fails, the broker returns **Retry** instead of completing the message, so a transport that can redeliver keeps it. Memory and File cannot redeliver, so they log the loss. A type-based `PublishAsync` throws to the caller.
 
+### A message with several destinations
+
+Routes and topics settle a failed destination differently:
+
+- **Routes** are sent one after the other, in the order they were added. The first destination that fails stops the message: the remaining routes, the topics and the consumer are skipped, and the source gets **Retry**. The redelivery runs every matching route again, so a destination that already received the message receives it again.
+- **Topics** are delivered one after the other too, but a failed topic does not stop the others. Each failed topic is settled on its own (Retry on a native-dead-letter source, otherwise a copy to the dead-letter endpoint), and the source gets the first failed topic's result. On a redelivery, every topic receives the message again.
+
+Either way delivery is at least once, so destinations that can receive a message more than once should deduplicate on the message id, for example with an [idempotent receiver](#duplicate-detection).
+
 ### No retry for one consumer
 
 Some failures are not worth retrying: invalid data, a business rule that rejects the message. Register that consumer with `RetryOnFailure = false` and a message whose consumer throws is dead-lettered at once (reason `ConsumerFailed`), without redelivery:
@@ -250,7 +259,7 @@ services.AddNymBroker()
     …
 ```
 
-Taps see everything, including messages that are later filtered, expired or dead-lettered. A failing tap is logged and does not affect processing.
+Taps see everything, including messages that are later filtered, expired or dead-lettered. A failing tap is logged and does not affect processing. A [split message](sending-messages.md) reaches the tap as the parts that arrived, each once; the reassembled message is not copied again.
 
 By default each copy is sent before the message is processed, so a tap has every message before anything else happens to it. Copies to several taps are sent at the same time, and the message waits for the slowest one. A slow tap (an HTTP audit service, a remote queue) therefore slows processing down. To keep it out of the way, send its copies in the background:
 

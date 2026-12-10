@@ -150,7 +150,7 @@ internal sealed partial class NymBrokerImpl
     /// Wraps a message in its envelope — the one place every Post/Publish method creates one. Bytes and streams are
     /// rejected: serialized as a message they would become a Base64 or meaningless payload the receiver drops (#74).
     /// </summary>
-    private static MessageContext<T> NewContext<T>(T message, string? endpointName = null) where T : class
+    private MessageContext<T> NewContext<T>(T message, string? endpointName = null) where T : class
     {
         if (message is Stream or byte[] or ReadOnlyMemory<byte> or Memory<byte>)
             throw new ArgumentException(
@@ -160,7 +160,8 @@ internal sealed partial class NymBrokerImpl
         return new MessageContext<T>
         {
             Message = message,
-            Address = endpointName is null ? null : EndpointAddress.Create(endpointName)
+            Address = endpointName is null ? null : EndpointAddress.Create(endpointName),
+            Created = _time.GetUtcNow().UtcDateTime
         };
     }
 
@@ -176,8 +177,13 @@ internal sealed partial class NymBrokerImpl
     private async Task PostToEndpointAsync(string name, byte[] message, int? splitThresholdBytes, bool compress, CancellationToken ct)
     {
         var endpoint = ResolvePostTarget(name);
-        foreach (var wire in ToWireMessages(name, message, splitThresholdBytes, compress))
-            await SendAsync(name, endpoint, wire, ct);
+        var wire = ToWireMessages(name, message, splitThresholdBytes, compress);
+        // The parts of a split message go in one batch: atomic on the endpoints that write a batch in one transaction,
+        // so a failure leaves no partial group for the receiver's aggregator to hold and discard.
+        if (wire.Count == 1)
+            await SendAsync(name, endpoint, wire[0], ct);
+        else
+            await SendBatchAsync(name, endpoint, wire, ct);
     }
 
     // Every send to an endpoint goes through SendAsync / SendBatchAsync / SendDeferredAsync, so its output transformer or
@@ -219,7 +225,7 @@ internal sealed partial class NymBrokerImpl
         }
 
         ct.ThrowIfCancellationRequested();
-        if (deliverAt <= DateTimeOffset.UtcNow)
+        if (deliverAt <= _time.GetUtcNow())
             await WriteAsync(name, endpoint, output, ct);
         else
             HoldUntilDue(name, endpoint, output, deliverAt);
@@ -285,7 +291,8 @@ internal sealed partial class NymBrokerImpl
             .Select(part => SerializeOutgoing(new MessageContext<SplitMessage>
             {
                 Message = part,
-                Address = EndpointAddress.Create(name)
+                Address = EndpointAddress.Create(name),
+                Created = _time.GetUtcNow().UtcDateTime
             }))
             .ToList();
     }
