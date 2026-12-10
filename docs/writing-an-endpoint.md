@@ -604,7 +604,7 @@ internal sealed partial class UdpJsonContext : JsonSerializerContext;
 How the pieces fit:
 
 - `LoadConfiguration` (or `ApplyConfiguration` with a configuration read from `IConfiguration`) loads **every** entry, whatever its `Type`, and registers only `File` and `Memory` itself. Every other entry waits for the `With*()` call that recognises its type.
-- `NymBroker.Core.Factory.EndPointType` holds the built-in names as string constants (`File`, `RabbitMq`, `Memory`, `Sql`, `Postgres`) and lists them in `EndPointType.BuiltIn`. Don't add your type there; keep the constant in your own package.
+- `NymBroker.Core.Factory.EndPointType` holds only the types Core loads itself (`File`, `Memory`). Every endpoint package keeps its own name in a `<X>EndPointType` class (`SqliteEndPointType`, `SqlServerEndPointType`, …); do the same for yours.
 - Pick a type name that won't clash with the built-ins or other packages. Matching is case-insensitive.
 - An entry whose `With*()` is never called is silently ignored, so posting to that endpoint name fails at runtime with *"No endpoint registered with name …"*. Remind users to call your `With*()` after `LoadConfiguration`.
 

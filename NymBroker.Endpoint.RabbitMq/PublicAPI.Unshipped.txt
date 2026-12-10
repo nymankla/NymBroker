@@ -1,1 +1,3 @@
 #nullable enable
+NymBroker.Endpoint.RabbitMq.RabbitMqEndPointType
+const NymBroker.Endpoint.RabbitMq.RabbitMqEndPointType.RabbitMq = "RabbitMq" -> string!

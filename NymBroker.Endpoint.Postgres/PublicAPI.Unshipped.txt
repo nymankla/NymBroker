@@ -1,1 +1,3 @@
 #nullable enable
+NymBroker.Endpoint.Postgres.PostgresEndPointType
+const NymBroker.Endpoint.Postgres.PostgresEndPointType.Postgres = "Postgres" -> string!
