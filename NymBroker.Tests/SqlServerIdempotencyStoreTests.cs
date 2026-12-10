@@ -71,20 +71,20 @@ public sealed class SqlServerIdempotencyStoreTests : IdempotencyStoreContractTes
     public void InvalidSettings_ThrowAtRegistration()
     {
         Assert.Throws<ArgumentException>(() => new SqlServerIdempotencySettings { ConnectionString = " " }.Validate());
-        Assert.Throws<ArgumentException>(() => new SqlServerIdempotencySettings { TableName = "dbo." }.Validate());
-        Assert.Throws<ArgumentException>(() => new SqlServerIdempotencySettings { Ttl = TimeSpan.FromMilliseconds(500) }.Validate());
-        Assert.Throws<ArgumentException>(() => new SqlServerIdempotencySettings { LeaseTimeout = TimeSpan.Zero }.Validate());
-        Assert.Throws<ArgumentException>(() => new SqlServerIdempotencySettings { CleanupInterval = TimeSpan.FromSeconds(-1) }.Validate());
-        Assert.Throws<ArgumentException>(() => new SqlServerIdempotencySettings { CleanupBatchSize = 0 }.Validate());
+        Assert.Throws<ArgumentException>(() => new SqlServerIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.SqlServer, TableName = "dbo." }.Validate());
+        Assert.Throws<ArgumentException>(() => new SqlServerIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.SqlServer, Ttl = TimeSpan.FromMilliseconds(500) }.Validate());
+        Assert.Throws<ArgumentException>(() => new SqlServerIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.SqlServer, LeaseTimeout = TimeSpan.Zero }.Validate());
+        Assert.Throws<ArgumentException>(() => new SqlServerIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.SqlServer, CleanupInterval = TimeSpan.FromSeconds(-1) }.Validate());
+        Assert.Throws<ArgumentException>(() => new SqlServerIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.SqlServer, CleanupBatchSize = 0 }.Validate());
 
         Assert.Throws<ArgumentException>(() => new ServiceCollection().AddNymBroker()
-            .AddSqlServerIdempotency(new SqlServerIdempotencySettings { TableName = "" }));
+            .AddSqlServerIdempotency(new SqlServerIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.SqlServer, TableName = "" }));
     }
 
     [Fact]
     public void Settings_RoundSecondsUp()
     {
-        var s = new SqlServerIdempotencySettings { Ttl = TimeSpan.FromSeconds(1.2), LeaseTimeout = TimeSpan.FromSeconds(30) };
+        var s = new SqlServerIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.SqlServer, Ttl = TimeSpan.FromSeconds(1.2), LeaseTimeout = TimeSpan.FromSeconds(30) };
         Assert.Equal(2, s.TtlSeconds);
         Assert.Equal(30, s.LeaseSeconds);
     }
@@ -115,7 +115,7 @@ public sealed class SqlServerIdempotencyStoreTests : IdempotencyStoreContractTes
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddNymBroker().AddSqlServerIdempotency(new SqlServerIdempotencySettings { TableName = "dbo.x" }).Build();
+        services.AddNymBroker().AddSqlServerIdempotency(new SqlServerIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.SqlServer, TableName = "dbo.x" }).Build();
         await using var sp = services.BuildServiceProvider();
 
         Assert.IsType<SqlServerIdempotencyStore>(sp.GetRequiredService<IIdempotencyStore>());
@@ -127,7 +127,7 @@ public sealed class SqlServerIdempotencyStoreTests : IdempotencyStoreContractTes
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddNymBroker().AddSqlServerIdempotency(new SqlServerIdempotencySettings { CleanupInterval = TimeSpan.Zero }).Build();
+        services.AddNymBroker().AddSqlServerIdempotency(new SqlServerIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.SqlServer, CleanupInterval = TimeSpan.Zero }).Build();
         await using var sp = services.BuildServiceProvider();
 
         Assert.DoesNotContain(sp.GetServices<IHostedService>(), s => s is IdempotencyCleanupService<SqlServerIdempotencyStore>);

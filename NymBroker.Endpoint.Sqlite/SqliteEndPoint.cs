@@ -34,6 +34,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
 
     public SqliteEndPoint(string name, SqliteSettings settings, ILogger<SqliteEndPoint> logger, EndpointMode mode = EndpointMode.ReadWrite)
     {
+        QueueConnectionString.Require("SQLite", name, settings.ConnectionString);
         SqliteQueueSql.ValidateTableName(settings.TableName);
         _name = name;
         Mode = mode;

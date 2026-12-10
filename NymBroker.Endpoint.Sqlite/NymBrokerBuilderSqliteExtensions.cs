@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Factory;
 using NymBroker.Core.Factory.Configuration;
+using NymBroker.Shared;
 
 namespace NymBroker.Endpoint.Sqlite;
 
@@ -14,6 +15,7 @@ public static class NymBrokerBuilderSqliteExtensions
             EndpointMode mode = EndpointMode.ReadWrite)
         {
             var s = settings ?? new SqliteSettings();
+            QueueConnectionString.Require("SQLite", name, s.ConnectionString);   // fail at registration, not at first use
             builder.Services.AddKeyedSingleton<IEndPoint>(name,
                 (sp, _) => new SqliteEndPoint(name, s, sp.GetRequiredService<ILogger<SqliteEndPoint>>(), mode));
             builder.RegisterEndpoint(name);

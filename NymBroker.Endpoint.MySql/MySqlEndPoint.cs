@@ -38,6 +38,7 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
 
     public MySqlEndPoint(string name, MySqlSettings settings, ILogger<MySqlEndPoint> logger, EndpointMode mode = EndpointMode.ReadWrite)
     {
+        QueueConnectionString.Require("MySQL", name, settings.ConnectionString);
         _name = name;
         Mode = mode;
         _settings = settings;

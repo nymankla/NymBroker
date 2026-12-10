@@ -66,20 +66,20 @@ public sealed class MySqlIdempotencyStoreTests : IdempotencyStoreContractTests
     public void InvalidSettings_ThrowAtRegistration()
     {
         Assert.Throws<ArgumentException>(() => new MySqlIdempotencySettings { ConnectionString = " " }.Validate());
-        Assert.Throws<ArgumentException>(() => new MySqlIdempotencySettings { TableName = "db." }.Validate());
-        Assert.Throws<ArgumentException>(() => new MySqlIdempotencySettings { Ttl = TimeSpan.FromMilliseconds(500) }.Validate());
-        Assert.Throws<ArgumentException>(() => new MySqlIdempotencySettings { LeaseTimeout = TimeSpan.Zero }.Validate());
-        Assert.Throws<ArgumentException>(() => new MySqlIdempotencySettings { CleanupInterval = TimeSpan.FromSeconds(-1) }.Validate());
-        Assert.Throws<ArgumentException>(() => new MySqlIdempotencySettings { CleanupBatchSize = 0 }.Validate());
+        Assert.Throws<ArgumentException>(() => new MySqlIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.MySql, TableName = "db." }.Validate());
+        Assert.Throws<ArgumentException>(() => new MySqlIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.MySql, Ttl = TimeSpan.FromMilliseconds(500) }.Validate());
+        Assert.Throws<ArgumentException>(() => new MySqlIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.MySql, LeaseTimeout = TimeSpan.Zero }.Validate());
+        Assert.Throws<ArgumentException>(() => new MySqlIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.MySql, CleanupInterval = TimeSpan.FromSeconds(-1) }.Validate());
+        Assert.Throws<ArgumentException>(() => new MySqlIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.MySql, CleanupBatchSize = 0 }.Validate());
 
         Assert.Throws<ArgumentException>(() => new ServiceCollection().AddNymBroker()
-            .AddMySqlIdempotency(new MySqlIdempotencySettings { TableName = "" }));
+            .AddMySqlIdempotency(new MySqlIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.MySql, TableName = "" }));
     }
 
     [Fact]
     public void Settings_RoundSecondsUp()
     {
-        var s = new MySqlIdempotencySettings { Ttl = TimeSpan.FromSeconds(1.2), LeaseTimeout = TimeSpan.FromSeconds(30) };
+        var s = new MySqlIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.MySql, Ttl = TimeSpan.FromSeconds(1.2), LeaseTimeout = TimeSpan.FromSeconds(30) };
         Assert.Equal(2, s.TtlSeconds);
         Assert.Equal(30, s.LeaseSeconds);
     }
@@ -95,14 +95,14 @@ public sealed class MySqlIdempotencyStoreTests : IdempotencyStoreContractTests
     [InlineData("a.b.c")]
     [InlineData("x; DROP TABLE y")]
     public void Sql_RejectsUnsafeTableNames(string name)
-        => Assert.Throws<ArgumentException>(() => new MySqlIdempotencySettings { TableName = name }.Validate());
+        => Assert.Throws<ArgumentException>(() => new MySqlIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.MySql, TableName = name }.Validate());
 
     [Fact]
     public async Task AddMySqlIdempotency_RegistersStoreAndCleanupService_AndBrokerUsesIt()
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddNymBroker().AddMySqlIdempotency(new MySqlIdempotencySettings { TableName = "x" }).Build();
+        services.AddNymBroker().AddMySqlIdempotency(new MySqlIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.MySql, TableName = "x" }).Build();
         await using var sp = services.BuildServiceProvider();
 
         Assert.IsType<MySqlIdempotencyStore>(sp.GetRequiredService<IIdempotencyStore>());
@@ -114,7 +114,7 @@ public sealed class MySqlIdempotencyStoreTests : IdempotencyStoreContractTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddNymBroker().AddMySqlIdempotency(new MySqlIdempotencySettings { CleanupInterval = TimeSpan.Zero }).Build();
+        services.AddNymBroker().AddMySqlIdempotency(new MySqlIdempotencySettings { ConnectionString = PlaceholderConnectionStrings.MySql, CleanupInterval = TimeSpan.Zero }).Build();
         await using var sp = services.BuildServiceProvider();
 
         Assert.DoesNotContain(sp.GetServices<IHostedService>(), s => s is IdempotencyCleanupService<MySqlIdempotencyStore>);

@@ -21,6 +21,7 @@ public static class NymBrokerBuilderPostgresExtensions
             EndpointMode mode = EndpointMode.ReadWrite)
         {
             var s = settings ?? new PostgresSettings();
+            QueueConnectionString.Require("PostgreSQL", name, s.ConnectionString);   // the data-source overload doesn't use it
             return builder.AddPostgresEndPoint(name, s, PostgresDataSources.Shared(builder.Services, s.ConnectionString), mode);
         }
 

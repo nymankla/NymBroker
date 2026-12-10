@@ -2,8 +2,8 @@ namespace NymBroker.Scheduling.SqlServer;
 
 public sealed class SqlServerScheduleStoreSettings
 {
-    /// <summary>Default matches the local container started by <c>scripts/setup-sqlserver.ps1</c> (development only).</summary>
-    public string ConnectionString { get; set; } = "Server=localhost,1433;Database=nymbroker;User Id=sa;Password=NymBroker!Dev123;TrustServerCertificate=True";
+    /// <summary>Required: the SQL Server connection string. There is no default, so a missing setting fails at registration instead of reaching a local server.</summary>
+    public string ConnectionString { get; set; } = string.Empty;
 
     /// <summary>Schema-qualified table name. Brokers using the same table share their schedules.</summary>
     public string TableName { get; set; } = "dbo.nymbroker_schedule";

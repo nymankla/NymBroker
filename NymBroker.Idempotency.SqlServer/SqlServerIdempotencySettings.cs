@@ -4,8 +4,8 @@ namespace NymBroker.Idempotency.SqlServer;
 
 public sealed class SqlServerIdempotencySettings
 {
-    /// <summary>Default matches the local container started by <c>scripts/setup-sqlserver.ps1</c>.</summary>
-    public string ConnectionString { get; set; } = "Server=localhost,1433;Database=nymbroker;User Id=sa;Password=NymBroker!Dev123;TrustServerCertificate=True";
+    /// <summary>Required: the SQL Server connection string. There is no default, so a missing setting fails at registration instead of reaching a local server.</summary>
+    public string ConnectionString { get; set; } = string.Empty;
 
     /// <summary>Schema-qualified table name. Several brokers that should share duplicate detection use the same table.</summary>
     public string TableName { get; set; } = "dbo.nymbroker_idempotency";

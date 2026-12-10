@@ -100,6 +100,8 @@ Settings per transport (only set what differs from the defaults):
 | Service Bus | `AzureServiceBusSettings { ConnectionString or FullyQualifiedNamespace + Credential, QueueName or TopicName (+ SubscriptionName), MaxConcurrentCalls, PrefetchCount }` | `Credential` (e.g. `DefaultAzureCredential`) needs code, not JSON |
 | Amazon SQS | `AwsSqsSettings { QueueName or QueueUrl, Region, VisibilityTimeout, RetryDelay, MessageGroupId (FIFO) }` | credentials from the AWS default chain (IAM role); needs a dead-letter endpoint and a redrive policy on the queue; local: `ServiceUrl = "http://localhost:9324"` (ElasticMQ) |
 
+The SQL endpoints and the idempotency, schedule and outbox stores have **no default connection string**: without one, registration throws `ArgumentException` ("ConnectionString is required"). Always read it from configuration.
+
 **Role:** producer-only → pass `EndpointMode.WriteOnly` as the last argument (`AddSqliteEndPoint("Orders", settings, EndpointMode.WriteOnly)`). Consumer or both → default `ReadWrite`.
 
 ### From appsettings.json instead

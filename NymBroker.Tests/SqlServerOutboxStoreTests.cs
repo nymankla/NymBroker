@@ -44,8 +44,8 @@ public sealed class SqlServerOutboxStoreTests : OutboxStoreContractTests
     public void InvalidSettings_Throw()
     {
         Assert.Throws<ArgumentException>(() => new SqlServerOutboxSettings { ConnectionString = " " }.Validate());
-        Assert.Throws<ArgumentException>(() => new SqlServerOutboxSettings { TableName = "dbo." }.Validate());
-        Assert.Throws<ArgumentException>(() => new ServiceCollection().AddNymBroker().AddSqlServerOutbox(new SqlServerOutboxSettings { TableName = "" }));
+        Assert.Throws<ArgumentException>(() => new SqlServerOutboxSettings { ConnectionString = PlaceholderConnectionStrings.SqlServer, TableName = "dbo." }.Validate());
+        Assert.Throws<ArgumentException>(() => new ServiceCollection().AddNymBroker().AddSqlServerOutbox(new SqlServerOutboxSettings { ConnectionString = PlaceholderConnectionStrings.SqlServer, TableName = "" }));
     }
 
     [Fact]

@@ -40,16 +40,16 @@ public sealed class SqlServerScheduleStoreTests : ScheduleStoreContractTests
     public void InvalidSettings_Throw_AlsoAtRegistration()
     {
         Assert.Throws<ArgumentException>(new SqlServerScheduleStoreSettings { ConnectionString = " " }.Validate);
-        Assert.Throws<ArgumentException>(new SqlServerScheduleStoreSettings { TableName = "dbo." }.Validate);
+        Assert.Throws<ArgumentException>(new SqlServerScheduleStoreSettings { ConnectionString = PlaceholderConnectionStrings.SqlServer, TableName = "dbo." }.Validate);
         Assert.Throws<ArgumentException>(() => new ServiceCollection().AddNymBroker()
-            .AddSqlServerScheduleStore(new SqlServerScheduleStoreSettings { TableName = "" }));
+            .AddSqlServerScheduleStore(new SqlServerScheduleStoreSettings { ConnectionString = PlaceholderConnectionStrings.SqlServer, TableName = "" }));
     }
 
     [Fact]
     public async Task Registration_ResolvesTheStoreAsIScheduleStore()
     {
         var services = new ServiceCollection().AddLogging();
-        services.AddNymBroker().AddSqlServerScheduleStore().Build();
+        services.AddNymBroker().AddSqlServerScheduleStore(new SqlServerScheduleStoreSettings { ConnectionString = PlaceholderConnectionStrings.SqlServer }).Build();
         await using var provider = services.BuildServiceProvider();
 
         Assert.Same(provider.GetRequiredService<SqlServerScheduleStore>(), provider.GetRequiredService<IScheduleStore>());

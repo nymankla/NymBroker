@@ -41,21 +41,21 @@ public sealed class MySqlScheduleStoreTests : ScheduleStoreContractTests
     [InlineData("x; DROP TABLE y")]
     [InlineData("`t`")]
     public void InvalidTableName_Throws(string tableName)
-        => Assert.Throws<ArgumentException>(new MySqlScheduleStoreSettings { TableName = tableName }.Validate);
+        => Assert.Throws<ArgumentException>(new MySqlScheduleStoreSettings { ConnectionString = PlaceholderConnectionStrings.MySql, TableName = tableName }.Validate);
 
     [Fact]
     public void InvalidSettings_ThrowAtRegistration()
     {
         Assert.Throws<ArgumentException>(new MySqlScheduleStoreSettings { ConnectionString = " " }.Validate);
         Assert.Throws<ArgumentException>(() => new ServiceCollection().AddNymBroker()
-            .AddMySqlScheduleStore(new MySqlScheduleStoreSettings { TableName = "bad name" }));
+            .AddMySqlScheduleStore(new MySqlScheduleStoreSettings { ConnectionString = PlaceholderConnectionStrings.MySql, TableName = "bad name" }));
     }
 
     [Fact]
     public async Task Registration_ResolvesTheStoreAsIScheduleStore()
     {
         var services = new ServiceCollection().AddLogging();
-        services.AddNymBroker().AddMySqlScheduleStore().Build();
+        services.AddNymBroker().AddMySqlScheduleStore(new MySqlScheduleStoreSettings { ConnectionString = PlaceholderConnectionStrings.MySql }).Build();
         await using var provider = services.BuildServiceProvider();
 
         Assert.Same(provider.GetRequiredService<MySqlScheduleStore>(), provider.GetRequiredService<IScheduleStore>());

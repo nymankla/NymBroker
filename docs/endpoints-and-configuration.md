@@ -114,7 +114,7 @@ The most important shared settings are:
 | `MaxRetryAttempts`, `RetryDelay`, `HealthCheckUrl` | HTTP | retries for transient failures (default 3, from 1 s, exponential); URL the health check GETs (unset: no probe) |
 | `UseNativeDeadLetter` | RabbitMQ, Service Bus, SQL endpoints | let the transport retry and dead-letter (default `true`) — see [Reliability](reliability.md) |
 
-The default connection settings, and the connection strings in the samples, match the local Docker containers — plaintext RabbitMQ, `TrustServerCertificate=True` for SQL Server, well-known passwords. For production, see [Production security](security.md).
+The SQL endpoints and stores have no default connection string: set `ConnectionString`, or registration throws an `ArgumentException` that names the endpoint (with the application's own `NpgsqlDataSource`, the PostgreSQL connection string is not used). The connection strings in the samples, and RabbitMQ's default settings, match the local Docker containers — plaintext RabbitMQ, `TrustServerCertificate=True` for SQL Server, well-known passwords. For production, see [Production security](security.md).
 
 Local Docker containers for every transport: [Local infrastructure](samples.md#local-infrastructure).
 

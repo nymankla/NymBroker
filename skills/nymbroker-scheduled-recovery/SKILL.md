@@ -52,8 +52,8 @@ builder.Services.AddNymBroker()
 |---|---|
 | `SqliteScheduleStoreSettings` | `ConnectionString` required (e.g. `Data Source=schedule.db`), `TableName = "nymbroker_schedule"` |
 | `PostgresScheduleStoreSettings` | `ConnectionString` required, `TableName = "nymbroker_schedule"` (may be `schema.table`) |
-| `SqlServerScheduleStoreSettings` | `TableName = "dbo.nymbroker_schedule"`; the default connection string is the local dev container |
-| `MySqlScheduleStoreSettings` | `TableName = "nymbroker_schedule"` (`db.table` allowed); the default connection string is the local dev container |
+| `SqlServerScheduleStoreSettings` | `TableName = "dbo.nymbroker_schedule"`; `ConnectionString` is required (no default) |
+| `MySqlScheduleStoreSettings` | `TableName = "nymbroker_schedule"` (`db.table` allowed); `ConnectionString` is required (no default) |
 
 All have `AutoCreateTable = true`. In production with a least-privilege identity, create the table in a deployment step, set `AutoCreateTable = false` and grant `SELECT, INSERT, UPDATE` on it. The table has one row per action name and needs no cleanup.
 
