@@ -74,6 +74,29 @@ public sealed class WireTapTests
     }
 
     [Fact]
+    public async Task SplitMessage_TapGetsEachPartOnce_NotTheReassembledMessage()
+    {
+        var (broker, consumer, tap, _) = BuildBroker();
+        var inbound = new MemoryQueueEndPoint("In");
+        broker.AddEndpoint("In", inbound);
+        var ct = TestContext.Current.CancellationToken;
+
+        var name = string.Concat(Enumerable.Range(0, 500).Select(_ => Guid.NewGuid().ToString("N")));
+        await broker.PostAsync("In", new Event { Name = name }, ct, splitThresholdBytes: 4096, compress: false);
+        var parts = new List<string>();
+        await foreach (var part in inbound.ReadAsync(ct)) parts.Add(part);
+        Assert.True(parts.Count > 1);
+
+        foreach (var part in parts)
+            await broker.ProcessAsync(part, "In", ct);
+
+        Assert.Equal(name, Assert.Single(consumer.Received).Name);
+        var tapped = new List<string>();
+        await foreach (var item in tap.ReadAsync(ct)) tapped.Add(item);
+        Assert.Equal(parts, tapped);
+    }
+
+    [Fact]
     public async Task MultipleTaps_AllReceiveCopy()
     {
         var services = new ServiceCollection();

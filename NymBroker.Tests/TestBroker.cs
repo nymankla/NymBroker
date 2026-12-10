@@ -13,7 +13,7 @@ namespace NymBroker.Tests;
 internal static class TestBroker
 {
     public static NymBrokerImpl Create(IServiceProvider services, ILogger<NymBrokerImpl>? logger = null,
-        MessageSerializerJson? serializer = null, ICompressor? compressor = null)
+        MessageSerializerJson? serializer = null, ICompressor? compressor = null, TimeProvider? timeProvider = null)
     {
         var scopes = services.GetRequiredService<IServiceScopeFactory>();
         return new NymBrokerImpl(
@@ -23,6 +23,7 @@ internal static class TestBroker
             new ConsumerDispatcher(scopes, NullLogger<ConsumerDispatcher>.Instance),
             new SubscriberDispatcher(scopes, NullLogger<SubscriberDispatcher>.Instance),
             logger ?? NullLogger<NymBrokerImpl>.Instance,
-            compressor: compressor);
+            compressor: compressor,
+            timeProvider: timeProvider);
     }
 }

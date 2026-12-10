@@ -108,6 +108,34 @@ public sealed class BatchPostingTests
     }
 
     [Fact]
+    public async Task Post_SplitMessage_SendsAllPartsInOneEndpointCall()
+    {
+        var ep = new RecordingEndPoint();
+        var (broker, _, serializer) = Build(b => AddEndPoint(b, "Out", ep));
+        var large = new BatchOrder { Id = 1, Payload = string.Concat(Enumerable.Range(0, 2000).Select(i => Guid.NewGuid().ToString("N"))) };
+
+        await broker.PostAsync("Out", large, TestContext.Current.CancellationToken, splitThresholdBytes: 4096, compress: false);
+
+        // One batch, so an endpoint that writes a batch in one transaction never holds part of a group.
+        Assert.Empty(ep.Single);
+        var parts = Assert.Single(ep.Batches);
+        Assert.True(parts.Count > 1);
+        Assert.All(parts, p => Assert.Equal(MessageTypeName.Get(typeof(SplitMessage)), Decode(serializer, p).MessageType));
+    }
+
+    [Fact]
+    public async Task Post_UnsplitMessage_IsOneSinglePost()
+    {
+        var ep = new RecordingEndPoint();
+        var (broker, _, _) = Build(b => AddEndPoint(b, "Out", ep));
+
+        await broker.PostAsync("Out", new BatchOrder { Id = 1 }, TestContext.Current.CancellationToken, splitThresholdBytes: 4096);
+
+        Assert.Single(ep.Single);
+        Assert.Empty(ep.Batches);
+    }
+
+    [Fact]
     public async Task PostBatch_WithCorrelationId_SetsItOnEveryEnvelope()
     {
         var ep = new RecordingEndPoint();

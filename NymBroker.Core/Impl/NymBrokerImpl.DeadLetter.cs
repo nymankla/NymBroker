@@ -93,7 +93,7 @@ internal sealed partial class NymBrokerImpl
         using var activity = StartSendActivity(_deadLetterEndpoint, context: null);
         try
         {
-            var info = new DeadLetterInfo(cause.Reason, cause.Description, cause.Exception?.GetType().FullName, sourceEndpoint, DateTime.UtcNow);
+            var info = new DeadLetterInfo(cause.Reason, cause.Description, cause.Exception?.GetType().FullName, sourceEndpoint, _time.GetUtcNow().UtcDateTime);
             var envelope = DeadLetterEnvelope.AnnotateWithTrace(raw, info, TraceContext.Outgoing(_tracing.PropagateTraceContext));
             await SendAsync(_deadLetterEndpoint, dlq, envelope, ct);
             RecordDeadLettered(cause.Reason, sourceEndpoint, "broker");

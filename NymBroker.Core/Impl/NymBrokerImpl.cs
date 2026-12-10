@@ -24,6 +24,8 @@ internal sealed partial class NymBrokerImpl : INymBroker
     private readonly ConsumerDispatcher _consumerDispatcher;
     private readonly SubscriberDispatcher _subscriberDispatcher;
     private readonly ILogger<NymBrokerImpl> _logger;
+    // The broker's clock: envelope creation, TTL, deferral, dead-letter and outbox due times all read it.
+    private readonly TimeProvider _time;
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     // Holds messages received while the broker starts. Completed by a successful start; a failed start faults it
     // (the waiting messages get Retry) and replaces it for the next attempt.
@@ -60,7 +62,8 @@ internal sealed partial class NymBrokerImpl : INymBroker
         SubscriberDispatcher subscriberDispatcher,
         ILogger<NymBrokerImpl> logger,
         ISplitter? splitter = null,
-        ICompressor? compressor = null)
+        ICompressor? compressor = null,
+        TimeProvider? timeProvider = null)
     {
         _serializer = serializer;
         _aggregator = aggregator;
@@ -72,6 +75,7 @@ internal sealed partial class NymBrokerImpl : INymBroker
         // (tests that new-up NymBrokerImpl directly) source-compatible.
         _splitter = splitter ?? new SplitterImpl();
         _compressor = compressor ?? new ZstandardCompressor();
+        _time = timeProvider ?? TimeProvider.System;
     }
 
     private static FrozenDictionary<string, T> EmptyRegistry<T>()

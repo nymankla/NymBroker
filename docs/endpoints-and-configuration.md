@@ -226,7 +226,7 @@ services.AddNymBroker()
     .Build();
 ```
 
-- `Type` is matched case-insensitively. Built-in types: `Memory`, `File`, `Sql` (SQLite), `Postgres`, `RabbitMq`; add-ons define `SqlServer`, `MySql`, `AzureServiceBus`, `AwsSqs` and `Http`. An entry is only registered if the matching `With…()` is called — otherwise it is ignored, and posting to it fails with "No endpoint registered".
+- `Type` is matched case-insensitively. Built-in types: `Memory`, `File`, `Sql` (SQLite), `Postgres`, `RabbitMq`; add-ons define `SqlServer`, `MySql`, `AzureServiceBus`, `AwsSqs` and `Http`. An entry is only registered by the matching `With…()` call. If an entry is left unregistered (its `With…()` is missing, or its `Type` is misspelt), `Build()` throws an `InvalidOperationException` that names it. Remove entries this application does not use from its configuration.
 - `Config` holds the endpoint's settings in camelCase.
 - `Mode` is a name, case-insensitive (`"ReadWrite"`, `"ReadOnly"`, `"WriteOnly"`), or a number (`0`, `1`, `2`). Omitted means `ReadWrite`. An unknown value makes the configuration fail to load with a `JsonException`.
 - Secrets such as a Service Bus `TokenCredential` cannot come from the file; register those endpoints in code.

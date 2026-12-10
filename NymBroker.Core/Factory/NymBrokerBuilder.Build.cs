@@ -30,6 +30,7 @@ public sealed partial class NymBrokerBuilder
         if (_built)
             throw new InvalidOperationException("NymBrokerBuilder.Build() can only be called once.");
 
+        ValidateConfiguredEndpoints();
         ValidateHealthCheckEndpoints();
         ValidateSendLimitEndpoints();
         ValidatePayloadProtection();
@@ -49,6 +50,26 @@ public sealed partial class NymBrokerBuilder
             _services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, Outbox.OutboxDispatcher>());
         if (_queueMonitoring is not null)
             _services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, QueueMonitorService>());
+    }
+
+    /// <summary>
+    /// Every endpoint of the loaded configuration must have been registered: File and Memory by the configuration itself,
+    /// the others by their package's <c>With…()</c> call (or <see cref="RegisterEndpoint"/>). Otherwise a misspelt type or a missing <c>With…()</c> would drop
+    /// the endpoint without an error.
+    /// </summary>
+    private void ValidateConfiguredEndpoints()
+    {
+        if (LoadedConfiguration is null) return;
+
+        var missing = LoadedConfiguration.Endpoints
+            .Where(ep => !_endpoints.Contains(ep.Name, StringComparer.OrdinalIgnoreCase))
+            .Select(ep => $"'{ep.Name}' (type '{ep.Type}')")
+            .ToList();
+        if (missing.Count > 0)
+            throw new InvalidOperationException(
+                $"The configuration declares endpoint(s) that nothing registered: {string.Join(", ", missing)}. " +
+                "Call the endpoint package's With…() extension (e.g. WithSqlServer()) after loading the configuration, " +
+                "or correct the endpoint's Type.");
     }
 
     private void ValidateHealthCheckEndpoints()

@@ -31,7 +31,7 @@ internal sealed partial class NymBrokerImpl
     /// clock released it) goes the deferred way, so it is never delivered early.
     /// </summary>
     internal Task SendFromOutboxAsync(ClaimedOutboxMessage message, CancellationToken ct)
-        => message.DeliverAt is { } due && due > DateTimeOffset.UtcNow
+        => message.DeliverAt is { } due && due > _time.GetUtcNow()
             ? SendDeferredAsync(message.EndpointName, message.Body, due, ct)
             : SendAsync(message.EndpointName, ResolvePostTarget(message.EndpointName), message.Body, ct);
 }
