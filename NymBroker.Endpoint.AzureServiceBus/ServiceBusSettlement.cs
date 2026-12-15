@@ -33,29 +33,26 @@ internal static class ServiceBusSettlement
     /// <summary>Service Bus limits the dead-letter reason and description properties to 4 KB each.</summary>
     internal const int MaxDeadLetterPropertyLength = 4096;
 
-    internal static async Task SettleAsync(ProcessResult result, ServiceBusSettlementEndpoint endpoint, ServiceBusSettlementMessage message,
+    /// <summary>A switch expression on purpose: the compiler reports a case it misses, which it does not for a switch statement (#164).</summary>
+    internal static Task SettleAsync(ProcessResult result, ServiceBusSettlementEndpoint endpoint, ServiceBusSettlementMessage message,
+        CancellationToken ct) => result switch
+        {
+            ProcessResult.Completed => message.Settler.CompleteAsync(ct),
+            ProcessResult.Retry retry => AbandonAsync(retry, endpoint, message, ct),
+            ProcessResult.DeadLetter dead => DeadLetterAsync(dead, endpoint, message, ct)
+        };
+
+    /// <summary>
+    /// Abandons the message so Service Bus redelivers it; the entity's MaxDeliveryCount dead-letters it (reason
+    /// "MaxDeliveryCountExceeded") once it keeps failing.
+    /// </summary>
+    private static Task AbandonAsync(ProcessResult.Retry retry, ServiceBusSettlementEndpoint endpoint, ServiceBusSettlementMessage message,
         CancellationToken ct)
     {
-        var (logger, endpointName, _) = endpoint;
-        var (settler, messageId, deliveryCount) = message;
-        switch (result)
-        {
-            case ProcessResult.Completed:
-                await settler.CompleteAsync(ct);
-                break;
-
-            case ProcessResult.DeadLetter dead:
-                await DeadLetterAsync(dead, endpoint, message, ct);
-                break;
-
-            case ProcessResult.Retry:
-                // Retry: abandon so Service Bus redelivers it; the entity's MaxDeliveryCount dead-letters it
-                // (reason "MaxDeliveryCountExceeded") once it keeps failing.
-                logger.LogWarning("Message {MessageId} on endpoint '{Name}' abandoned for redelivery (delivery {DeliveryCount}): {Failure}",
-                    messageId, endpointName, deliveryCount, result.FailureText);
-                await settler.AbandonAsync(ct);
-                break;
-        }
+        ProcessResult result = retry;
+        endpoint.Logger.LogWarning("Message {MessageId} on endpoint '{Name}' abandoned for redelivery (delivery {DeliveryCount}): {Failure}",
+            message.MessageId, endpoint.Name, message.DeliveryCount, result.FailureText);
+        return message.Settler.AbandonAsync(ct);
     }
 
     private static async Task DeadLetterAsync(ProcessResult.DeadLetter dead, ServiceBusSettlementEndpoint endpoint, ServiceBusSettlementMessage message,

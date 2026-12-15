@@ -11,6 +11,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 - Without a dead-letter endpoint, a failed message from an endpoint that does not dead-letter natively (Memory, File, SQS, `PublishAsync`) is dropped, but the log said "routing to dead letter". A warning now says that the message is dropped, and why (#161).
 - Dashboard: reloading the page while a count was running could close the new live stream and log "The NymBroker dashboard stopped collecting" as an error, when the database provider reports a cancelled query as its own exception type (#162).
 - A custom `IIdempotencyStore` whose `TryClaimAsync` returns a value that is not an `IdempotencyClaimResult` member, for example cast from a column, was taken as `Claimed`, so the message was processed without the duplicate check. The broker now logs an error and returns `Retry`, as when the store throws (#168).
+- Documentation: the compiler checks only a `switch` **expression** over `ProcessResult` for a missing case, not a `switch` statement as the XML documentation and [Writing an endpoint](docs/writing-an-endpoint.md) said (#164). If your own endpoint settles with a statement, turn it into an expression to get the check.
 
 ## [0.30.0] - 2026-12-10
 
