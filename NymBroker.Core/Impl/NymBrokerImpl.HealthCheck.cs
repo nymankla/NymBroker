@@ -38,18 +38,15 @@ internal sealed partial class NymBrokerImpl
         var total = Stopwatch.StartNew();
         var started = Volatile.Read(ref _started);
 
-        var checks = StartEndpointChecks(options, ct);
+        var checks = StartEndpointChecks(options);
         await WaitForChecksAsync(checks, options.Timeout, ct).ConfigureAwait(false);
 
-        var results = new EndpointHealth[checks.Count];
-        var failureReasons = new string?[checks.Count];
-        for (var i = 0; i < checks.Count; i++)
-            (results[i], failureReasons[i]) = ResultOrTimeout(checks[i], options, total.Elapsed);
-        ApplyDeadLetterThresholds(results);
+        var results = checks.Select(check => ApplyDeadLetterThreshold(ResultOrTimeout(check, options, total.Elapsed))).ToList();
+        var endpoints = results.Select(static r => r.Health).ToList();
 
-        var (status, summary) = Aggregate(started, results);
-        var report = new BrokerHealthReport(status, started, results, total.Elapsed, summary);
-        RecordHealthMetrics(report, failureReasons);
+        var (status, summary) = Aggregate(started, endpoints);
+        var report = new BrokerHealthReport(status, started, endpoints, total.Elapsed, summary);
+        RecordHealthMetrics(status, results);
 
         if (_logger.IsEnabled(LogLevel.Debug))
             _logger.LogDebug("Broker health check: {Status} in {Duration} ms ({Summary})",
@@ -58,33 +55,35 @@ internal sealed partial class NymBrokerImpl
         return report;
     }
 
+    /// <summary>An endpoint's health and, only when it is unhealthy, the <c>reason</c> tag of the failure metric.</summary>
+    private sealed record CheckedEndpoint(EndpointHealth Health, string? FailureReason = null);
+
     /// <summary>One endpoint's running check, with what is needed to report it if it doesn't finish in time.</summary>
-    private sealed record EndpointCheck(string Name, EndpointMode Mode, Task<(EndpointHealth Health, string? FailureReason)> Task);
+    private sealed record EndpointCheck(string Name, EndpointMode Mode, Task<CheckedEndpoint> Task);
 
     // Each endpoint's latest check. A check that outlives its timeout keeps running; the next health check reports on it
     // instead of starting another, so an endpoint whose check hangs holds at most one task, not one per probe (#140).
-    private readonly ConcurrentDictionary<string, Task<(EndpointHealth Health, string? FailureReason)>> _runningChecks =
-        new(StringComparer.OrdinalIgnoreCase);
+    // Callers share a running check, so it has no caller's token: one that gives up must not fail it for the others (#160).
+    private readonly ConcurrentDictionary<string, Task<CheckedEndpoint>> _runningChecks = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Starts every endpoint's check in parallel, ordered by name, so the total time is about the slowest one. Task.Run
     /// keeps a HealthCheckAsync that blocks before its first await from holding up the caller and the other checks.
     /// </summary>
-    private List<EndpointCheck> StartEndpointChecks(BrokerHealthCheckOptions options, CancellationToken ct)
+    private List<EndpointCheck> StartEndpointChecks(BrokerHealthCheckOptions options)
         => _endpoints.OrderBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase)
             .Select(kvp =>
             {
                 var (name, endpoint) = (kvp.Key, kvp.Value);
                 var mode = SafeMode(name, endpoint);
-                return new EndpointCheck(name, mode, StartOrJoinCheck(name, endpoint, mode, options.IsCritical(name), ct));
+                return new EndpointCheck(name, mode, StartOrJoinCheck(name, endpoint, mode, options.IsCritical(name)));
             })
             .ToList();
 
     /// <summary>The endpoint's check still running from an earlier health check, or a new one.</summary>
-    private Task<(EndpointHealth Health, string? FailureReason)> StartOrJoinCheck(string name, IEndPoint endpoint,
-        EndpointMode mode, bool critical, CancellationToken ct)
+    private Task<CheckedEndpoint> StartOrJoinCheck(string name, IEndPoint endpoint, EndpointMode mode, bool critical)
     {
-        Task<(EndpointHealth, string?)> Start() => Task.Run(() => CheckEndpointAsync(name, endpoint, mode, critical, ct), CancellationToken.None);
+        Task<CheckedEndpoint> Start() => Task.Run(() => CheckEndpointAsync(name, endpoint, mode, critical), CancellationToken.None);
         return _runningChecks.AddOrUpdate(name, _ => Start(), (_, running) => running.IsCompleted ? Start() : running);
     }
 
@@ -102,13 +101,13 @@ internal sealed partial class NymBrokerImpl
     }
 
     /// <summary>The check's result, or Unhealthy "timed out" if it is still running (it finishes in the background; CheckEndpointAsync never throws).</summary>
-    private (EndpointHealth Health, string? FailureReason) ResultOrTimeout(EndpointCheck check, BrokerHealthCheckOptions options, TimeSpan elapsed)
+    private CheckedEndpoint ResultOrTimeout(EndpointCheck check, BrokerHealthCheckOptions options, TimeSpan elapsed)
     {
         if (check.Task.IsCompletedSuccessfully)
             return check.Task.Result;
 
         _logger.LogWarning("Health check of endpoint '{Name}' did not answer within {Timeout}", check.Name, options.Timeout);
-        return (new EndpointHealth(check.Name, BrokerHealthStatus.Unhealthy, $"Health check timed out after {options.Timeout}",
+        return new CheckedEndpoint(new EndpointHealth(check.Name, BrokerHealthStatus.Unhealthy, $"Health check timed out after {options.Timeout}",
             check.Mode, elapsed, options.IsCritical(check.Name)), HealthFailureTimeout);
     }
 
@@ -116,15 +115,10 @@ internal sealed partial class NymBrokerImpl
     /// A reachable endpoint over its dead-letter threshold becomes Degraded: monitoring should see the backlog, but a
     /// restart can't fix it, so it never makes the broker Unhealthy.
     /// </summary>
-    private void ApplyDeadLetterThresholds(EndpointHealth[] results)
-    {
-        if (QueueMonitor is not { } monitor) return;
-        for (var i = 0; i < results.Length; i++)
-        {
-            if (results[i].IsHealthy && monitor.DeadLetterBreach(results[i].Name) is { } breach)
-                results[i] = results[i] with { Status = BrokerHealthStatus.Degraded, Message = breach };
-        }
-    }
+    private CheckedEndpoint ApplyDeadLetterThreshold(CheckedEndpoint result)
+        => result.Health.IsHealthy && QueueMonitor?.DeadLetterBreach(result.Health.Name) is { } breach
+            ? result with { Health = result.Health with { Status = BrokerHealthStatus.Degraded, Message = breach } }
+            : result;
 
     public Endpoint.Queue.IQueueInspector? GetQueueInspector(string endpointName)
         => RegisteredEndpoint(endpointName) as Endpoint.Queue.IQueueInspector;
@@ -152,50 +146,45 @@ internal sealed partial class NymBrokerImpl
     internal const string HealthFailureTimeout = "timeout";
     internal const string HealthFailureError = "error";
 
-    /// <summary>Checks one endpoint; never throws. The failure reason is null when the endpoint is healthy.</summary>
-    private async Task<(EndpointHealth Health, string? FailureReason)> CheckEndpointAsync(string name, IEndPoint endpoint,
-        EndpointMode mode, bool critical, CancellationToken ct)
+    /// <summary>Checks one endpoint; never throws.</summary>
+    private async Task<CheckedEndpoint> CheckEndpointAsync(string name, IEndPoint endpoint, EndpointMode mode, bool critical)
     {
         var sw = Stopwatch.StartNew();
+        CheckedEndpoint Unhealthy(string? message, string reason)
+            => new(new EndpointHealth(name, BrokerHealthStatus.Unhealthy, message, mode, sw.Elapsed, critical), reason);
+
         try
         {
-            var result = await endpoint.HealthCheckAsync(ct).ConfigureAwait(false);
-            if (result is null)
-                return (new EndpointHealth(name, BrokerHealthStatus.Unhealthy, "Health check returned no result", mode, sw.Elapsed, critical),
-                    HealthFailureError);
-
+            var result = await endpoint.HealthCheckAsync(CancellationToken.None).ConfigureAwait(false);
+            if (result is null) return Unhealthy("Health check returned no result", HealthFailureError);
             return result.IsHealthy
-                ? (new EndpointHealth(name, BrokerHealthStatus.Healthy, result.Message, mode, sw.Elapsed, critical), null)
-                : (new EndpointHealth(name, BrokerHealthStatus.Unhealthy, result.Message, mode, sw.Elapsed, critical), HealthFailureUnhealthy);
+                ? new CheckedEndpoint(new EndpointHealth(name, BrokerHealthStatus.Healthy, result.Message, mode, sw.Elapsed, critical))
+                : Unhealthy(result.Message, HealthFailureUnhealthy);
         }
         catch (Exception ex)
         {
-            // A health check should not throw; report it instead of failing the whole check (caller cancellation is
-            // re-checked by CheckHealthAsync).
+            // A health check should not throw; report it instead of failing the whole check.
             _logger.LogWarning(ex, "Health check of endpoint '{Name}' threw", name);
-            return (new EndpointHealth(name, BrokerHealthStatus.Unhealthy, ex.Message, mode, sw.Elapsed, critical), HealthFailureError);
+            return Unhealthy(ex.Message, HealthFailureError);
         }
     }
 
     /// <summary>Records the health metrics (counters for alerting on rates, gauges for the latest state).</summary>
-    private static void RecordHealthMetrics(BrokerHealthReport report, IReadOnlyList<string?> failureReasons)
+    private static void RecordHealthMetrics(BrokerHealthStatus status, List<CheckedEndpoint> results)
     {
-        NymBrokerDiagnostics.HealthChecks.Add(1, new KeyValuePair<string, object?>("status", StatusTag(report.Status)));
-        NymBrokerDiagnostics.HealthStatus.Record((int)report.Status);
+        NymBrokerDiagnostics.HealthChecks.Add(1, new KeyValuePair<string, object?>("status", StatusTag(status)));
+        NymBrokerDiagnostics.HealthStatus.Record((int)status);
 
-        for (var i = 0; i < report.Endpoints.Count; i++)
+        foreach (var (endpoint, failureReason) in results)
         {
-            var endpoint = report.Endpoints[i];
             var endpointTag = new KeyValuePair<string, object?>("endpoint", endpoint.Name);
             var criticalTag = new KeyValuePair<string, object?>("critical", endpoint.IsCritical);
-            // A Degraded endpoint (over its dead-letter threshold) is reachable: it counts as healthy here.
-            var reachable = endpoint.Status != BrokerHealthStatus.Unhealthy;
 
-            NymBrokerDiagnostics.HealthEndpointHealthy.Record(reachable ? 1 : 0, endpointTag, criticalTag);
-
-            if (!reachable)
+            // A Degraded endpoint (over its dead-letter threshold) is reachable: it has no failure reason and counts as healthy here.
+            NymBrokerDiagnostics.HealthEndpointHealthy.Record(failureReason is null ? 1 : 0, endpointTag, criticalTag);
+            if (failureReason is not null)
                 NymBrokerDiagnostics.HealthEndpointFailures.Add(1, endpointTag, criticalTag,
-                    new KeyValuePair<string, object?>("reason", failureReasons[i] ?? HealthFailureUnhealthy));
+                    new KeyValuePair<string, object?>("reason", failureReason));
         }
     }
 

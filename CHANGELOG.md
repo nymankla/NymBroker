@@ -7,6 +7,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 ### Fixed
 
 - **Breaking:** a topic from configuration whose `MessageType` is unknown, for example misspelt, received **every** message without any warning. Creating the broker now throws `InvalidOperationException` naming the topic and the type (#159). **Migration:** correct the name, register the type in code with a consumer, route or topic, or leave `MessageType` out for a topic that should get every message.
+- Overlapping health checks share an endpoint's running check, which ran on the first caller's cancellation token: when that caller gave up (a probe that timed out), the others reported the healthy endpoint as `Unhealthy`, "A task was canceled." (#160). A shared check no longer runs on any caller's token; a cancelled caller still returns at once. A custom `HealthCheckAsync` therefore gets no cancellable token from the broker and must limit its own time, as `FromProbeAsync` does.
 
 ## [0.30.0] - 2026-12-10
 

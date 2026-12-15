@@ -10,7 +10,8 @@ public interface IEndPoint
     /// <summary>
     /// Checks the endpoint; the broker's <c>CheckHealthAsync</c> calls this. Must not block the calling thread: an endpoint
     /// that contacts a server typically returns <see cref="HealthCheckResult.FromProbeAsync"/>, and one with nothing to
-    /// contact returns <c>Task.FromResult(HealthCheckResult.Healthy())</c>.
+    /// contact returns <c>Task.FromResult(HealthCheckResult.Healthy())</c>. The broker passes no cancellable token, since
+    /// several callers can share one running check, so the check must limit its own time, as <c>FromProbeAsync</c> does.
     /// </summary>
     Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default);
 
