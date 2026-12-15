@@ -44,7 +44,7 @@ internal sealed class SnapshotService(INymBroker broker, MetricCollector metrics
             if (_loop is null)
             {
                 _loop = new CancellationTokenSource();
-                _ = RunLoopAsync(_loop.Token);
+                _ = RunLoopAsync(_loop, _loop.Token);
             }
         }
         return new Subscription(this, channel);
@@ -70,7 +70,7 @@ internal sealed class SnapshotService(INymBroker broker, MetricCollector metrics
         public void Dispose() => owner.Unsubscribe(channel);
     }
 
-    private async Task RunLoopAsync(CancellationToken ct)
+    private async Task RunLoopAsync(CancellationTokenSource loop, CancellationToken ct)
     {
         try
         {
@@ -80,24 +80,27 @@ internal sealed class SnapshotService(INymBroker broker, MetricCollector metrics
                 await Task.Delay(options.RefreshInterval, time, ct);
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception ex) when (ct.IsCancellationRequested)
         {
-            // The last dashboard closed.
+            // The last dashboard closed. Any exception type: a database provider may report a cancelled query as its own.
+            logger.LogDebug(ex, "The NymBroker dashboard stopped collecting: the last dashboard closed");
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "The NymBroker dashboard stopped collecting; it starts again when a dashboard is opened");
-            ResetLoop();
+            ResetLoop(loop);
         }
     }
 
-    private void ResetLoop()
+    /// <summary>Ends the streams of a loop that failed, unless it was stopped meanwhile: the subscribers are then a newer loop's.</summary>
+    private void ResetLoop(CancellationTokenSource failed)
     {
         lock (_lock)
         {
+            if (_loop != failed) return;
             foreach (var subscriber in _subscribers) subscriber.Writer.TryComplete();
             _subscribers.Clear();
-            _loop?.Dispose();
+            _loop.Dispose();
             _loop = null;
         }
     }
