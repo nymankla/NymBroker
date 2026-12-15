@@ -9,6 +9,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 - **Breaking:** a topic from configuration whose `MessageType` is unknown, for example misspelt, received **every** message without any warning. Creating the broker now throws `InvalidOperationException` naming the topic and the type (#159). **Migration:** correct the name, register the type in code with a consumer, route or topic, or leave `MessageType` out for a topic that should get every message.
 - Overlapping health checks share an endpoint's running check, which ran on the first caller's cancellation token: when that caller gave up (a probe that timed out), the others reported the healthy endpoint as `Unhealthy`, "A task was canceled." (#160). A shared check no longer runs on any caller's token; a cancelled caller still returns at once. A custom `HealthCheckAsync` therefore gets no cancellable token from the broker and must limit its own time, as `FromProbeAsync` does.
 - Without a dead-letter endpoint, a failed message from an endpoint that does not dead-letter natively (Memory, File, SQS, `PublishAsync`) is dropped, but the log said "routing to dead letter". A warning now says that the message is dropped, and why (#161).
+- Dashboard: reloading the page while a count was running could close the new live stream and log "The NymBroker dashboard stopped collecting" as an error, when the database provider reports a cancelled query as its own exception type (#162).
 
 ## [0.30.0] - 2026-12-10
 
