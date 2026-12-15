@@ -18,25 +18,13 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
     // A handler that never returns must not keep the broker from stopping.
     private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(30);
 
-    // Files waiting for their time, each with one wake-up: the poll loop sees them again and must not add more.
-    private readonly ConcurrentDictionary<string, byte> _waitingFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly FileSettings _settings;
     private readonly ILogger<FileEndPoint> _logger;
     private readonly DirectoryInfo _readDir;
     private readonly DirectoryInfo _postDir;
     private readonly RetryPolicy _fileReadyPolicy;
     private readonly string _name;
-    private FileSystemWatcher? _watcher;
-    // _stopping ends the reading, polling and waiting at once; _handlerCts only a handler that outlasts StopTimeout.
-    private CancellationTokenSource? _stopping;
-    private CancellationTokenSource? _handlerCts;
-    private Task? _loop;
-    private Task? _poll;
-
-    // All file events (watcher + poll + startup scan) feed into this channel.
-    // Single reader ensures only one Task processes a given file at a time,
-    // eliminating the concurrent-rename race that caused lost signals.
-    private Channel<FileInfo>? _fileChannel;
+    private Listener? _listener;
 
     public EndpointMode Mode { get; }
 
@@ -117,34 +105,34 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
     private static bool IsDue(FileInfo file) => GetDeliverAt(file) is not { } deliverAt || deliverAt <= DateTimeOffset.UtcNow;
 
     // Queues the file again when it is due, also if PollInterval is off.
-    private void WakeWhenDue(FileInfo file, CancellationToken stopping)
+    private void WakeWhenDue(Listener listener, FileInfo file, DateTimeOffset deliverAt)
     {
-        if (!_waitingFiles.TryAdd(file.FullName, 0)) return;
+        if (!listener.WaitingFiles.TryAdd(file.FullName, 0)) return;
 
         _ = Task.Run(async () =>
         {
             try
             {
-                await WaitUntilDueAsync(file, stopping);
-                _fileChannel?.Writer.TryWrite(file);
+                await WaitUntilDueAsync(listener, file, deliverAt);
+                listener.Files.Writer.TryWrite(file);
             }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }   // read again at the next start
+            catch (OperationCanceledException) when (listener.Stopping.IsCancellationRequested) { }   // read again at the next start
             catch (Exception ex) { _logger.LogError(ex, "Error waiting for deferred file '{File}'", file.Name); }
         }, CancellationToken.None);
     }
 
     /// <summary>Waits until the file is due, or at most <see cref="MaxDelayStep"/>, and then lets it be woken again.</summary>
-    private async Task WaitUntilDueAsync(FileInfo file, CancellationToken stopping)
+    private static async Task WaitUntilDueAsync(Listener listener, FileInfo file, DateTimeOffset deliverAt)
     {
         try
         {
-            var wait = GetDeliverAt(file)!.Value - DateTimeOffset.UtcNow;
+            var wait = deliverAt - DateTimeOffset.UtcNow;
             if (wait > TimeSpan.Zero)
-                await Task.Delay(wait < MaxDelayStep ? wait : MaxDelayStep, stopping);
+                await Task.Delay(wait < MaxDelayStep ? wait : MaxDelayStep, listener.Stopping);
         }
         finally
         {
-            _waitingFiles.TryRemove(file.FullName, out _);   // before the caller writes: the reader may need a new wake-up
+            listener.WaitingFiles.TryRemove(file.FullName, out _);   // before the caller writes: the reader may need a new wake-up
         }
     }
 
@@ -152,27 +140,19 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
     /// <exception cref="InvalidOperationException">The endpoint is already listening.</exception>
     public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
     {
-        if (_loop is not null)
+        if (_listener is not null)
             throw new InvalidOperationException($"File endpoint '{_name}' is already listening.");
 
-        // Linked, because the token passed in is the broker's startup token, which stopping does not cancel.
-        _stopping = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _handlerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var stopping = _stopping.Token;
-        var handlerToken = _handlerCts.Token;
-
-        var channel = Channel.CreateUnbounded<FileInfo>(
-            new UnboundedChannelOptions { SingleReader = true, AllowSynchronousContinuations = false });
-        _fileChannel = channel;
+        var listener = _listener = new Listener(ct);
 
         // Single reader loop — only this task reads from the channel, so files are processed one at
         // a time. Duplicate entries (from watcher + poll scan racing for the same file) are harmless:
         // ReadAndArchiveAsync returns null on the second attempt and no handler call is made.
-        _loop = Task.Run(() => ProcessChannelAsync(channel.Reader, handler, stopping, handlerToken), CancellationToken.None);
+        listener.Loop = Task.Run(() => ProcessFilesAsync(listener, handler), CancellationToken.None);
 
         try
         {
-            StartWatching(stopping);
+            StartWatching(listener);
             return Task.CompletedTask;
         }
         catch (Exception ex)
@@ -188,41 +168,41 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         ExceptionDispatchInfo.Throw(startFailure);
     }
 
-    private void StartWatching(CancellationToken stopping)
+    private void StartWatching(Listener listener)
     {
-        _watcher = new FileSystemWatcher(_readDir.FullName, _settings.SearchPattern)
+        var watcher = listener.Watcher = new FileSystemWatcher(_readDir.FullName, _settings.SearchPattern)
         {
             NotifyFilter       = NotifyFilters.FileName,
             InternalBufferSize = 65536,
             EnableRaisingEvents = true
         };
-        _watcher.Created += OnFileCreated;
-        _watcher.Error   += OnWatcherError;
+        watcher.Created += (_, e) => listener.Files.Writer.TryWrite(new FileInfo(e.FullPath));
+        watcher.Error   += (_, e) => OnWatcherError(listener, e);
 
         // Queue any files already present when listening starts.
-        QueueExistingFiles();
+        QueueExistingFiles(listener);
 
         // Periodic poll — catches files whose watcher events were dropped under burst load.
         if (_settings.PollInterval > TimeSpan.Zero)
-            _poll = Task.Run(() => PollAsync(stopping), CancellationToken.None);
+            listener.Poll = Task.Run(() => PollAsync(listener), CancellationToken.None);
     }
 
-    private async Task PollAsync(CancellationToken stopping)
+    private async Task PollAsync(Listener listener)
     {
         using var timer = new PeriodicTimer(_settings.PollInterval);
         try
         {
-            while (await timer.WaitForNextTickAsync(stopping))
-                QueueExistingFiles();
+            while (await timer.WaitForNextTickAsync(listener.Stopping))
+                QueueExistingFiles(listener);
         }
-        catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (listener.Stopping.IsCancellationRequested) { }
         catch (Exception ex) { _logger.LogError(ex, "Error in poll loop for '{Dir}'", _readDir.FullName); }
     }
 
-    private void QueueExistingFiles()
+    private void QueueExistingFiles(Listener listener)
     {
         foreach (var file in _readDir.GetFiles(_settings.SearchPattern))
-            _fileChannel?.Writer.TryWrite(file);
+            listener.Files.Writer.TryWrite(file);
     }
 
     /// <summary>
@@ -231,44 +211,91 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
     /// </summary>
     public async Task StopListeningAsync()
     {
-        if (_watcher != null)
-        {
-            _watcher.EnableRaisingEvents = false;
-            _watcher.Dispose();
-            _watcher = null;
-        }
-        _fileChannel?.Writer.TryComplete();
-        if (_loop is null) return;
+        if (_listener is not { } listener) return;
 
-        await _stopping!.CancelAsync();
-        await WaitForLoopAsync(_loop);
-        if (_poll is not null) await _poll;
-        ReleaseListener();
+        listener.StopQueueing();
+        await listener.StopReadingAsync();
+        await WaitForLoopAsync(listener);
+        await listener.Poll;
+        _listener = null;
+        listener.Dispose();
     }
 
     /// <summary>Waits for the read loop; after <see cref="StopTimeout"/> cancels the running handler and waits on.</summary>
-    private async Task WaitForLoopAsync(Task loop)
+    private async Task WaitForLoopAsync(Listener listener)
     {
         try
         {
-            await loop.WaitAsync(StopTimeout);
+            await listener.Loop.WaitAsync(StopTimeout);
         }
         catch (TimeoutException)
         {
             _logger.LogWarning("File endpoint '{Name}' was still handling a file after {Timeout}; cancelling its handler", _name, StopTimeout);
-            await _handlerCts!.CancelAsync();
-            await loop;
+            await listener.CancelHandlerAsync();
+            await listener.Loop;
         }
     }
 
-    private void ReleaseListener()
+    /// <summary>Everything that exists only while the endpoint is listening.</summary>
+    private sealed class Listener : IDisposable
     {
-        _loop = null;
-        _poll = null;
-        _stopping!.Dispose();
-        _stopping = null;
-        _handlerCts!.Dispose();
-        _handlerCts = null;
+        private readonly CancellationTokenSource _stopping;
+        private readonly CancellationTokenSource _handler;
+
+        /// <param name="ct">The broker's startup token. Linked, because stopping does not cancel it.</param>
+        public Listener(CancellationToken ct)
+        {
+            _stopping = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _handler = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            // Read once: a wake-up may still look at the token after the source has been disposed.
+            Stopping = _stopping.Token;
+            HandlerStopping = _handler.Token;
+        }
+
+        /// <summary>Ends the reading, polling and waiting at once.</summary>
+        public CancellationToken Stopping { get; }
+
+        /// <summary>Ends only a handler that outlasts <see cref="StopTimeout"/>.</summary>
+        public CancellationToken HandlerStopping { get; }
+
+        /// <summary>
+        /// All file events (watcher + poll + startup scan) feed into this channel. Its single reader ensures only one
+        /// task processes a given file at a time, eliminating the concurrent-rename race that caused lost signals.
+        /// </summary>
+        public Channel<FileInfo> Files { get; } = Channel.CreateUnbounded<FileInfo>(
+            new UnboundedChannelOptions { SingleReader = true, AllowSynchronousContinuations = false });
+
+        /// <summary>Files waiting for their time, each with one wake-up: the poll loop sees them again and must not add more.</summary>
+        public ConcurrentDictionary<string, byte> WaitingFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Null when the folder could not be watched.</summary>
+        public FileSystemWatcher? Watcher { get; set; }
+
+        public Task Loop { get; set; } = Task.CompletedTask;
+
+        /// <summary>Already completed when polling is off.</summary>
+        public Task Poll { get; set; } = Task.CompletedTask;
+
+        /// <summary>No more files are queued after this.</summary>
+        public void StopQueueing()
+        {
+            if (Watcher is not null)
+            {
+                Watcher.EnableRaisingEvents = false;
+                Watcher.Dispose();
+            }
+            Files.Writer.TryComplete();
+        }
+
+        public Task StopReadingAsync() => _stopping.CancelAsync();
+
+        public Task CancelHandlerAsync() => _handler.CancelAsync();
+
+        public void Dispose()
+        {
+            _stopping.Dispose();
+            _handler.Dispose();
+        }
     }
 
     public async IAsyncEnumerable<string> ReadAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
@@ -303,30 +330,26 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         }
     }
 
-    private void OnWatcherError(object sender, ErrorEventArgs e)
+    private void OnWatcherError(Listener listener, ErrorEventArgs e)
     {
         _logger.LogError(e.GetException(), "FileSystemWatcher error on '{Dir}' — some file events may have been lost", _readDir.FullName);
         // Re-scan so any files whose events were dropped are still queued. This runs on a thread pool callback, where an
         // exception (the folder itself may be gone, which is why the watcher failed) would end the process.
-        try { QueueExistingFiles(); }
+        try { QueueExistingFiles(listener); }
         catch (Exception ex) { _logger.LogError(ex, "Could not re-scan '{Dir}' after the watcher error", _readDir.FullName); }
     }
 
-    private void OnFileCreated(object sender, FileSystemEventArgs e)
+    private async Task ProcessFilesAsync(Listener listener, Func<byte[], CancellationToken, Task<ProcessResult>> handler)
     {
-        _fileChannel?.Writer.TryWrite(new FileInfo(e.FullPath));
-    }
-
-    private async Task ProcessChannelAsync(ChannelReader<FileInfo> reader, Func<byte[], CancellationToken, Task<ProcessResult>> handler,
-        CancellationToken stopping, CancellationToken handlerToken)
-    {
+        var stopping = listener.Stopping;
+        var handlerToken = listener.HandlerStopping;
         try
         {
-            await foreach (var file in reader.ReadAllAsync(stopping))
+            await foreach (var file in listener.Files.Reader.ReadAllAsync(stopping))
             {
-                if (!IsDue(file))
+                if (GetDeliverAt(file) is { } deliverAt && deliverAt > DateTimeOffset.UtcNow)
                 {
-                    WakeWhenDue(file, stopping);
+                    WakeWhenDue(listener, file, deliverAt);
                     continue;
                 }
                 var content = await ReadAndArchiveAsync(file, stopping);
