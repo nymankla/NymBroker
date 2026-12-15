@@ -37,19 +37,29 @@ internal sealed partial class NymBrokerImpl
     /// dead-letter endpoint or none is configured.
     /// </summary>
     private async Task<ProcessResult?> SettleFailureAsync(FailureSettlement settlement, byte[] raw, ProcessingRun run,
-        DeadLetterCause cause, CancellationToken ct)
-    {
-        switch (settlement)
+        DeadLetterCause cause, CancellationToken ct) => settlement switch
         {
-            case FailureSettlement.EndpointDeadLetters:
-                RecordDeadLettered(cause.Reason, run.Source, "native");
-                return new ProcessResult.DeadLetter(cause.Reason, cause.Description, cause.Exception);
-            case FailureSettlement.EndpointRetries:
-                return new ProcessResult.Retry(cause.Exception);
-            default:
-                return await TryPostToDeadLetterAsync(raw, run.Source, cause, ct);
-        }
+            FailureSettlement.EndpointDeadLetters => NativeDeadLetter(run, cause),
+            FailureSettlement.EndpointRetries => new ProcessResult.Retry(cause.Exception),
+            FailureSettlement.BrokerDeadLetters => await TryPostToDeadLetterAsync(raw, run.Source, cause, ct),
+            _ => throw new UnreachableException($"Unknown settlement {settlement}.")
+        };
+
+    /// <summary>The transport dead-letters the message: counts it and returns the result that tells the endpoint to.</summary>
+    private static ProcessResult NativeDeadLetter(ProcessingRun run, DeadLetterCause cause)
+    {
+        RecordDeadLettered(cause.Reason, run.Source, "native");
+        return new ProcessResult.DeadLetter(cause.Reason, cause.Description, cause.Exception);
     }
+
+    /// <summary>What happens to the message next, for the log entry of a failed consumer or topic.</summary>
+    private static string NextStep(FailureSettlement settlement) => settlement switch
+    {
+        FailureSettlement.EndpointDeadLetters => "retry is off for its consumer, so the endpoint dead-letters it",
+        FailureSettlement.EndpointRetries => "the endpoint will retry it",
+        FailureSettlement.BrokerDeadLetters => "the endpoint has no native dead-lettering, so the broker settles it",
+        _ => throw new UnreachableException($"Unknown settlement {settlement}.")
+    };
 
     private bool UsesNativeDeadLetter(string? sourceEndpoint)
         => sourceEndpoint != null
@@ -66,8 +76,7 @@ internal sealed partial class NymBrokerImpl
         {
             _logger.LogWarning("Message from {Source} is dead-lettered by the endpoint ({Reason}: {Description})",
                 run.Source, cause.Reason, cause.Description);
-            RecordDeadLettered(cause.Reason, run.Source, "native");
-            return new ProcessResult.DeadLetter(cause.Reason, cause.Description, cause.Exception);
+            return NativeDeadLetter(run, cause);
         }
 
         return await TryPostToDeadLetterAsync(raw, run.Source, cause, ct) ?? ProcessResult.Completed.Instance;

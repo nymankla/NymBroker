@@ -372,24 +372,8 @@ internal sealed partial class NymBrokerImpl
         {
             run.RecordFailure(ex);
             var settlement = SettlementFor(run, retryOff: _noRetryMessageTypes.Contains(messageType));
-            LogConsumerFailure(ex, messageType, settlement);
+            _logger.LogError(ex, "Consumer failed for message type {MessageType} — {NextStep}", messageType.Name, NextStep(settlement));
             return await SettleFailureAsync(settlement, raw, run, DeadLetterCause.Of(ex is ConsumerTimeoutException ? DeadLetterReasons.ConsumerTimedOut : DeadLetterReasons.ConsumerFailed, ex), ct) ?? ProcessResult.Completed.Instance;
-        }
-    }
-
-    private void LogConsumerFailure(Exception ex, Type messageType, FailureSettlement settlement)
-    {
-        switch (settlement)
-        {
-            case FailureSettlement.EndpointDeadLetters:
-                _logger.LogError(ex, "Consumer failed for message type {MessageType} — retry is off for its consumer, so the endpoint dead-letters it", messageType.Name);
-                break;
-            case FailureSettlement.EndpointRetries:
-                _logger.LogError(ex, "Consumer failed for message type {MessageType} — the endpoint will retry it", messageType.Name);
-                break;
-            default:
-                _logger.LogError(ex, "Consumer failed for message type {MessageType} — the endpoint has no native dead-lettering, so the broker settles it", messageType.Name);
-                break;
         }
     }
 
