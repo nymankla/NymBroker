@@ -17,6 +17,9 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
 
     private readonly record struct DeferredMessage(byte[] Message, DateTimeOffset DeliverAt);
 
+    /// <summary>What exists only while the endpoint is listening.</summary>
+    private sealed record Listener(CancellationTokenSource Cancellation, Task Loop);
+
     private readonly int _capacity;
     private readonly ILogger<MemoryQueueEndPoint> _logger;
     private readonly string _name;
@@ -24,8 +27,7 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
     private readonly DeferredQueue<DeferredMessage> _deferred;
     private volatile bool _stopped;
     private Channel<byte[]> _channel;
-    private CancellationTokenSource? _listeningCts;
-    private Task? _loop;
+    private Listener? _listener;
 
     public EndpointMode Mode { get; }
 
@@ -87,16 +89,16 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
     /// <exception cref="InvalidOperationException">The endpoint is already listening.</exception>
     public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
     {
-        if (_loop is not null)
+        if (_listener is not null)
             throw new InvalidOperationException($"Memory endpoint '{_name}' is already listening.");
 
         if (_stopped)
             Reopen();
 
-        _listeningCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var token = _listeningCts.Token;
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var token = cancellation.Token;
         var reader = _channel.Reader;
-        _loop = Task.Run(() => RunListenerAsync(handler, reader, token), CancellationToken.None);
+        _listener = new Listener(cancellation, Task.Run(() => RunListenerAsync(handler, reader, token), CancellationToken.None));
         return Task.CompletedTask;
     }
 
@@ -145,22 +147,21 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
             _logger.LogWarning("Memory endpoint '{Name}' was still queueing a deferred message {Timeout} after it began to stop", _name, DeferredStopTimeout);
         _channel.Writer.TryComplete();
 
-        if (_loop is null) return;
+        if (_listener is not { } listener) return;
 
         try
         {
-            await _loop.WaitAsync(DrainTimeout);
+            await listener.Loop.WaitAsync(DrainTimeout);
         }
         catch (TimeoutException)
         {
             _logger.LogWarning("Memory endpoint '{Name}' did not finish its queue within {Timeout}; cancelling the running handler", _name, DrainTimeout);
-            await _listeningCts!.CancelAsync();
-            await _loop;
+            await listener.Cancellation.CancelAsync();
+            await listener.Loop;
         }
 
-        _loop = null;
-        _listeningCts!.Dispose();
-        _listeningCts = null;
+        _listener = null;
+        listener.Cancellation.Dispose();
     }
 
     public async IAsyncEnumerable<string> ReadAsync([EnumeratorCancellation] CancellationToken ct = default)

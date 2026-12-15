@@ -31,9 +31,11 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
     private string? _queueUrl;
-    private CancellationTokenSource? _listeningCts;
-    private Task? _loop;
+    private Listener? _listener;
     private volatile bool _loopFailed;
+
+    /// <summary>What exists only while the endpoint is listening.</summary>
+    private sealed record Listener(CancellationTokenSource Cancellation, Task Loop);
 
     public AwsSqsEndPoint(string name, AwsSqsSettings settings, ILogger<AwsSqsEndPoint> logger, EndpointMode mode = EndpointMode.ReadWrite)
         : this(name, settings, logger, mode, CreateClient(settings, name))
@@ -157,14 +159,14 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
         await _lifecycleLock.WaitAsync(ct);
         try
         {
-            if (_loop is not null)
+            if (_listener is not null)
                 throw new InvalidOperationException($"AWS SQS endpoint '{_name}' is already listening.");
 
             // Our own token: the one passed in is the broker's startup token, which stopping does not cancel.
-            _listeningCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var token = _listeningCts.Token;
+            var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var token = cancellation.Token;
             _loopFailed = false;
-            _loop = Task.Run(() => RunListenerAsync(handler, token), CancellationToken.None);
+            _listener = new Listener(cancellation, Task.Run(() => RunListenerAsync(handler, token), CancellationToken.None));
             _logger.LogInformation("AWS SQS endpoint '{Name}' listening on '{Queue}'", _name, _settings.DisplayName);
         }
         finally
@@ -182,12 +184,11 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
         await _lifecycleLock.WaitAsync();
         try
         {
-            if (_loop is null) return;
-            _listeningCts!.Cancel();
-            await _loop;
-            _loop = null;
-            _listeningCts.Dispose();
-            _listeningCts = null;
+            if (_listener is not { } listener) return;
+            listener.Cancellation.Cancel();
+            await listener.Loop;
+            _listener = null;
+            listener.Cancellation.Dispose();
         }
         finally
         {
