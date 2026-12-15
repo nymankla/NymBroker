@@ -24,7 +24,7 @@ public sealed partial class NymBrokerBuilder
     private readonly List<JsonSerializerContext> _jsonContexts = [];
     private readonly List<string> _endpoints = [];
     private readonly Dictionary<string, (Resilience.RateLimitOptions? RateLimit, int? ConcurrencyLimit)> _sendLimits = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<(Type ConsumerType, Type MessageType, ConsumerSettings Settings, Func<IMessageConsumer, object, IMessageContext, CancellationToken, Task>? Dispatcher)> _consumers = [];
+    private readonly List<ConsumerRegistration> _consumers = [];
     private readonly List<TopicContext> _topicContexts = [];
     private readonly List<TopicConfiguration> _configTopics = [];
     private readonly List<(Type TransformerType, string? Endpoint)> _transformers = [];
@@ -42,6 +42,11 @@ public sealed partial class NymBrokerBuilder
     private readonly Diagnostics.TracingOptions _tracingOptions = new();
     private bool _idempotentReceiver;
     private bool _built;
+
+    /// <summary>One message type of a registered consumer.</summary>
+    /// <param name="Dispatcher">Calls the consumer without reflection; null for one registered through discovery of its <c>IConsume&lt;T&gt;</c> interfaces.</param>
+    private sealed record ConsumerRegistration(Type ConsumerType, Type MessageType, ConsumerSettings Settings,
+        Func<IMessageConsumer, object, IMessageContext, CancellationToken, Task>? Dispatcher);
 
     /// <summary>Exposes the DI container for endpoint extension packages (e.g. NymBroker.Endpoint.RabbitMq).</summary>
     public IServiceCollection Services => _services;
@@ -134,7 +139,7 @@ public sealed partial class NymBrokerBuilder
             EnsureNoConsumerFor(messageType, typeof(TConsumer));
 
         foreach (var messageType in messageTypes)
-            _consumers.Add((typeof(TConsumer), messageType, options.ToSettings(), null));
+            _consumers.Add(new ConsumerRegistration(typeof(TConsumer), messageType, options.ToSettings(), Dispatcher: null));
 
         _services.AddKeyedTransient<IMessageConsumer, TConsumer>(typeof(TConsumer).Name);
         return this;
@@ -144,7 +149,7 @@ public sealed partial class NymBrokerBuilder
     private bool IsRegistered(Type consumerType, ConsumerOptions options)
     {
         var registered = _consumers.FirstOrDefault(c => c.ConsumerType == consumerType);
-        if (registered.ConsumerType is null) return false;
+        if (registered is null) return false;
         if (!registered.Settings.SameAs(options.ToSettings()))
             throw new InvalidOperationException(
                 $"Consumer '{consumerType.Name}' is already registered with other options ({registered.Settings}); " +
@@ -156,7 +161,7 @@ public sealed partial class NymBrokerBuilder
     private void EnsureUniqueConsumerName(Type consumerType)
     {
         var sameName = _consumers.FirstOrDefault(c => c.ConsumerType.Name == consumerType.Name);
-        if (sameName.ConsumerType is not null)
+        if (sameName is not null)
             throw new InvalidOperationException(
                 $"Consumers '{sameName.ConsumerType.FullName}' and '{consumerType.FullName}' have the same class name; " +
                 "consumers are registered by class name, so give one of them a different name.");
@@ -166,7 +171,7 @@ public sealed partial class NymBrokerBuilder
     private void EnsureNoConsumerFor(Type messageType, Type consumerType)
     {
         var existing = _consumers.FirstOrDefault(c => c.MessageType == messageType);
-        if (existing.ConsumerType is not null)
+        if (existing is not null)
             throw DuplicateConsumer(messageType, existing.ConsumerType.Name, consumerType.Name);
     }
 
@@ -186,7 +191,7 @@ public sealed partial class NymBrokerBuilder
             EnsureUniqueConsumerName(typeof(TConsumer));
 
         EnsureNoConsumerFor(typeof(TMessage), typeof(TConsumer));
-        _consumers.Add((typeof(TConsumer), typeof(TMessage), options.ToSettings(), DispatchTyped<TMessage>));
+        _consumers.Add(new ConsumerRegistration(typeof(TConsumer), typeof(TMessage), options.ToSettings(), DispatchTyped<TMessage>));
         if (!known) _services.AddKeyedTransient<IMessageConsumer, TConsumer>(typeof(TConsumer).Name);
         return this;
     }
