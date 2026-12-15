@@ -28,15 +28,12 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     private IConnection? _publishConnection;
     private IConnection? _consumeConnection;
     private IChannel? _publishChannel;
-    private IChannel? _consumeChannel;
 
-    // Listener state; the batch fields are only touched under _deliveryLock.
+    // Listener state.
     private CancellationTokenSource? _listeningCts;
     private Task? _loop;
-    private string? _consumerTag;
     private volatile bool _stopping;
-    private int _pendingAcks;
-    private ulong _lastGoodTag;
+    private RabbitMqSubscription? _subscription;
 
     public EndpointMode Mode { get; }
 
@@ -139,10 +136,10 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         if (_loop is null) return;
         _stopping = true;
 
-        var channel = _consumeChannel;
-        await CancelConsumerAsync(channel);
+        var subscription = _subscription;
+        await CancelConsumerAsync(subscription);
         _listeningCts?.Cancel();   // the running handler sees the stop; the reconnect loop ends
-        await FlushAcksOnStopAsync(channel);
+        await FlushAcksOnStopAsync(subscription);
 
         await _loop;
         _loop = null;
@@ -152,24 +149,24 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         await CloseConsumeChannelAsync();
     }
 
-    private async Task CancelConsumerAsync(IChannel? channel)
+    private async Task CancelConsumerAsync(RabbitMqSubscription? subscription)
     {
-        if (channel?.IsOpen != true || _consumerTag is null) return;
-        try { await channel.BasicCancelAsync(_consumerTag); }
+        if (subscription is not { Channel: { IsOpen: true } channel, ConsumerTag: { } consumerTag }) return;
+        try { await channel.BasicCancelAsync(consumerTag); }
         catch (Exception ex) { _logger.LogWarning(ex, "RabbitMQ [{Name}] could not cancel the consumer cleanly", _name); }
     }
 
     /// <summary>Waits for the message being handled, then acks the pending batch.</summary>
-    private async Task FlushAcksOnStopAsync(IChannel? channel)
+    private async Task FlushAcksOnStopAsync(RabbitMqSubscription? subscription)
     {
         await _deliveryLock.WaitAsync();
         try
         {
-            if (channel is not null) await FlushAcksAsync(channel);
+            if (subscription is not null) await subscription.FlushAcksAsync();
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "RabbitMQ [{Name}] could not ack {Count} handled message(s) on stop; they will be redelivered", _name, _pendingAcks);
+            _logger.LogWarning(ex, "RabbitMQ [{Name}] could not ack {Count} handled message(s) on stop; they will be redelivered", _name, subscription?.PendingAcks);
         }
         finally
         {
@@ -179,11 +176,11 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
 
     private async Task CloseConsumeChannelAsync()
     {
-        if (_consumeChannel is null) return;
-        try { await _consumeChannel.CloseAsync(); }
+        if (_subscription is not { Channel: var channel }) return;
+        try { await channel.CloseAsync(); }
         catch (Exception ex) { _logger.LogWarning(ex, "RabbitMQ [{Name}] could not close the consume channel cleanly", _name); }
-        await _consumeChannel.DisposeAsync();
-        _consumeChannel = null;
+        await channel.DisposeAsync();
+        _subscription = null;
     }
 
     private async Task RunListenerAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken token)
@@ -213,7 +210,8 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     private async Task ConsumeUntilLostAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken token,
         CancellationToken attemptToken)
     {
-        var channel = await OpenConsumeChannelAsync(attemptToken);
+        var subscription = await OpenSubscriptionAsync(attemptToken);
+        var channel = subscription.Channel;
 
         var lost = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         Task OnChannelShutdown(object sender, ShutdownEventArgs args)
@@ -228,7 +226,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         channel.ChannelShutdownAsync += OnChannelShutdown;
         try
         {
-            await SubscribeAsync(channel, handler, lost, token, attemptToken);
+            await SubscribeAsync(subscription, handler, lost, token, attemptToken);
 
             // The policy logs this as a warning and subscribes again after its delay.
             throw new InvalidOperationException(await lost.Task.WaitAsync(attemptToken));
@@ -239,39 +237,42 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         }
     }
 
-    private async Task<IChannel> OpenConsumeChannelAsync(CancellationToken attemptToken)
+    /// <summary>A subscription on a new channel, ready to consume from the declared queue.</summary>
+    private async Task<RabbitMqSubscription> OpenSubscriptionAsync(CancellationToken attemptToken)
     {
-        var channel = await PrepareConsumeChannelAsync(attemptToken);
+        var subscription = await ReplaceSubscriptionAsync(attemptToken);
+        var channel = subscription.Channel;
         await channel.QueueDeclareAsync(_settings.ReadQueueName, durable: true,
             exclusive: false, autoDelete: false, cancellationToken: attemptToken);
         await channel.BasicQosAsync(0, (ushort)_settings.PrefetchCount, global: false, attemptToken);
-        return channel;
+        return subscription;
     }
 
     /// <summary>Starts the consumer; <paramref name="lost"/> is set when the server cancels it or the channel is already closed.</summary>
-    private async Task SubscribeAsync(IChannel channel, Func<byte[], CancellationToken, Task<ProcessResult>> handler,
+    private async Task SubscribeAsync(RabbitMqSubscription subscription, Func<byte[], CancellationToken, Task<ProcessResult>> handler,
         TaskCompletionSource<string> lost, CancellationToken token, CancellationToken attemptToken)
     {
+        var channel = subscription.Channel;
         var consumer = new AsyncEventingBasicConsumer(channel);
-        consumer.ReceivedAsync += (_, ea) => OnDeliveryAsync(channel, ea, handler, token);
+        consumer.ReceivedAsync += (_, ea) => OnDeliveryAsync(subscription, ea, handler, token);
         consumer.UnregisteredAsync += (_, _) =>
         {
             if (!_stopping) lost.TrySetResult("the server cancelled the consumer");
             return Task.CompletedTask;
         };
 
-        _consumerTag = await channel.BasicConsumeAsync(_settings.ReadQueueName, autoAck: false, consumer: consumer, cancellationToken: attemptToken);
+        subscription.ConsumerTag = await channel.BasicConsumeAsync(_settings.ReadQueueName, autoAck: false, consumer: consumer, cancellationToken: attemptToken);
         if (!channel.IsOpen && !_stopping && _consumeConnection?.IsOpen == true)
             lost.TrySetResult("the server closed the channel");   // closed before the handler was attached
     }
 
-    private async Task OnDeliveryAsync(IChannel channel, BasicDeliverEventArgs ea, Func<byte[], CancellationToken, Task<ProcessResult>> handler,
+    private async Task OnDeliveryAsync(RabbitMqSubscription subscription, BasicDeliverEventArgs ea, Func<byte[], CancellationToken, Task<ProcessResult>> handler,
         CancellationToken token)
     {
         await _deliveryLock.WaitAsync(CancellationToken.None);
         try
         {
-            await HandleDeliveryAsync(channel, ea, handler, token);
+            await HandleDeliveryAsync(subscription, ea, handler, token);
         }
         catch (Exception ex)
         {
@@ -284,12 +285,12 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     }
 
     // Must be called while holding _deliveryLock.
-    private async Task HandleDeliveryAsync(IChannel channel, BasicDeliverEventArgs ea, Func<byte[], CancellationToken, Task<ProcessResult>> handler,
+    private async Task HandleDeliveryAsync(RabbitMqSubscription subscription, BasicDeliverEventArgs ea, Func<byte[], CancellationToken, Task<ProcessResult>> handler,
         CancellationToken token)
     {
         // Already dispatched before the consumer was cancelled or the channel closed: leave it unacked, RabbitMQ
         // requeues it on close (handling it now would run it twice).
-        if (_stopping || !channel.IsOpen) return;
+        if (_stopping || !subscription.Channel.IsOpen) return;
 
         ProcessResult result;
         try
@@ -302,34 +303,28 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         }
 
         // Settled with CancellationToken.None: a handled message must be acked even while stopping, or it is redelivered.
-        await SettleAsync(channel, ea, result);
+        await SettleAsync(subscription, ea, result);
     }
 
     // Must be called while holding _deliveryLock. A switch expression on purpose: the compiler reports a case it misses,
     // which it does not for a switch statement (#164).
-    private Task SettleAsync(IChannel channel, BasicDeliverEventArgs ea, ProcessResult result) => result switch
+    private Task SettleAsync(RabbitMqSubscription subscription, BasicDeliverEventArgs ea, ProcessResult result) => result switch
     {
-        ProcessResult.Completed => AckInBatchAsync(channel, ea),
-        ProcessResult.Retry => RequeueAsync(channel, ea, result),
-        ProcessResult.DeadLetter => DeadLetterAsync(channel, ea, result)
+        ProcessResult.Completed => subscription.AckAsync(ea.DeliveryTag, AckBatchSize),
+        ProcessResult.Retry => RequeueAsync(subscription, ea, result),
+        ProcessResult.DeadLetter => DeadLetterAsync(subscription, ea, result)
     };
 
-    private async Task AckInBatchAsync(IChannel channel, BasicDeliverEventArgs ea)
-    {
-        _lastGoodTag = ea.DeliveryTag;
-        // At PrefetchCount at the latest: the server sends nothing more until something is acked, so a larger batch never fills.
-        var limit = _settings.PrefetchCount > 0 ? Math.Min(_settings.BatchAckSize, _settings.PrefetchCount) : _settings.BatchAckSize;
-        if (++_pendingAcks >= limit)
-            await FlushAcksAsync(channel);
-    }
+    // At PrefetchCount at the latest: the server sends nothing more until something is acked, so a larger batch never fills.
+    private int AckBatchSize => _settings.PrefetchCount > 0 ? Math.Min(_settings.BatchAckSize, _settings.PrefetchCount) : _settings.BatchAckSize;
 
     /// <summary>
     /// Requeues the message, unless it already failed after a redelivery: that one is treated as poison and rejected
     /// without requeue, so it dead-letters (if a DLX is configured) instead of looping forever.
     /// </summary>
-    private async Task RequeueAsync(IChannel channel, BasicDeliverEventArgs ea, ProcessResult result)
+    private async Task RequeueAsync(RabbitMqSubscription subscription, BasicDeliverEventArgs ea, ProcessResult result)
     {
-        await FlushAcksAsync(channel);   // the successful messages before this one
+        await subscription.FlushAcksAsync();   // the successful messages before this one
 
         var requeue = !(_settings.RejectRedeliveredFailures && ea.Redelivered);
         if (requeue)
@@ -337,25 +332,17 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         else
             _logger.LogWarning("Message {DeliveryTag} from {Queue} failed again after redelivery; rejecting without requeue (poison message): {Failure}",
                 ea.DeliveryTag, _settings.ReadQueueName, result.FailureText);
-        await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: requeue, cancellationToken: CancellationToken.None);
+        await subscription.Channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: requeue, cancellationToken: CancellationToken.None);
     }
 
     /// <summary>Rejects without requeue: RabbitMQ routes the message to the queue's dead-letter exchange, if one is configured.</summary>
-    private async Task DeadLetterAsync(IChannel channel, BasicDeliverEventArgs ea, ProcessResult result)
+    private async Task DeadLetterAsync(RabbitMqSubscription subscription, BasicDeliverEventArgs ea, ProcessResult result)
     {
-        await FlushAcksAsync(channel);   // the successful messages before this one
+        await subscription.FlushAcksAsync();   // the successful messages before this one
 
         _logger.LogWarning("Message {DeliveryTag} from {Queue} rejected without requeue (dead-lettered if the queue has a DLX): {Failure}",
             ea.DeliveryTag, _settings.ReadQueueName, result.FailureText);
-        await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false, cancellationToken: CancellationToken.None);
-    }
-
-    // Must be called while holding _deliveryLock.
-    private async Task FlushAcksAsync(IChannel channel)
-    {
-        if (_pendingAcks == 0) return;
-        await channel.BasicAckAsync(_lastGoodTag, multiple: true, cancellationToken: CancellationToken.None);
-        _pendingAcks = 0;
+        await subscription.Channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false, cancellationToken: CancellationToken.None);
     }
 
     /// <summary>Healthy while the connection is open; reads the connection state only, without a round trip.</summary>
@@ -406,34 +393,33 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     }
 
     /// <summary>
-    /// A new channel to subscribe on. Waits for a delivery still being handled first, so its settle sees the old channel and
+    /// A new subscription, on a new channel. Waits for a delivery still being handled first, so its settle sees the old channel and
     /// the handler never runs twice at once. The old channel is never reused: closing it requeues what was delivered on it
     /// but not settled, which would otherwise stay unacked for as long as the channel lived.
     /// </summary>
-    private async Task<IChannel> PrepareConsumeChannelAsync(CancellationToken ct)
+    private async Task<RabbitMqSubscription> ReplaceSubscriptionAsync(CancellationToken ct)
     {
-        var old = await DetachConsumeChannelAsync(ct);
+        var old = await DetachSubscriptionAsync(ct);
 
         // Outside the lock: closing waits for deliveries already queued on the channel, and they wait for the lock.
         if (old is not null)
-            await CloseOldChannelAsync(old);
-        return await EnsureConsumeChannelAsync(ct);
+            await CloseOldChannelAsync(old.Channel);
+        return _subscription = new RabbitMqSubscription(await CreateConsumeChannelAsync(ct));
     }
 
-    /// <summary>Takes the consume channel away under the delivery lock, after acking what was handled on it.</summary>
-    private async Task<IChannel?> DetachConsumeChannelAsync(CancellationToken ct)
+    /// <summary>Takes the subscription away under the delivery lock, after acking what was handled on it.</summary>
+    private async Task<RabbitMqSubscription?> DetachSubscriptionAsync(CancellationToken ct)
     {
         await _deliveryLock.WaitAsync(ct);
         try
         {
-            var old = _consumeChannel;
-            _consumeChannel = null;
-            if (old?.IsOpen == true)
+            var old = _subscription;
+            _subscription = null;
+            if (old?.Channel.IsOpen == true)
             {
-                try { await FlushAcksAsync(old); }
-                catch (Exception ex) { _logger.LogWarning(ex, "RabbitMQ [{Name}] could not ack {Count} handled message(s); they will be redelivered", _name, _pendingAcks); }
+                try { await old.FlushAcksAsync(); }
+                catch (Exception ex) { _logger.LogWarning(ex, "RabbitMQ [{Name}] could not ack {Count} handled message(s); they will be redelivered", _name, old.PendingAcks); }
             }
-            _pendingAcks = 0;
             return old;
         }
         finally
@@ -453,20 +439,20 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         await old.DisposeAsync();
     }
 
-    private async Task<IChannel> EnsureConsumeChannelAsync(CancellationToken ct)
+    private async Task<IChannel> CreateConsumeChannelAsync(CancellationToken ct)
     {
         var conn = _consumeConnection = await _connections.GetAsync(_settings, RabbitMqConnectionRole.Consume, ct);
-        _consumeChannel = await conn.CreateChannelAsync(cancellationToken: ct);
+        var channel = await conn.CreateChannelAsync(cancellationToken: ct);
         // Backstop: RabbitMQ.Client reports exceptions escaping a consumer callback here, not to the caller.
-        _consumeChannel.CallbackExceptionAsync += (_, args) =>
+        channel.CallbackExceptionAsync += (_, args) =>
         {
             _logger.LogError(args.Exception, "RabbitMQ [{Name}] consumer callback failed", _name);
             return Task.CompletedTask;
         };
-        return _consumeChannel;
+        return channel;
     }
 
-    internal IChannel? ConsumeChannel => _consumeChannel;
+    internal IChannel? ConsumeChannel => _subscription?.Channel;
 
     /// <summary>The connections this endpoint uses: the builder's shared instance, or its own (tests).</summary>
     internal RabbitMqConnections Connections => _connections;
