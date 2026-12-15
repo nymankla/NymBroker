@@ -2,15 +2,16 @@ namespace NymBroker.Core.Endpoint;
 
 /// <summary>
 /// Result of processing one received message, returned to the source endpoint's listener: exactly one of
-/// <see cref="Completed"/>, <see cref="Retry"/> or <see cref="DeadLetter"/>. Settle with a <c>switch</c> over the cases
-/// and no discard arm, so the compiler checks that every case is handled:
+/// <see cref="Completed"/>, <see cref="Retry"/> or <see cref="DeadLetter"/>. Settle with a <c>switch</c> <b>expression</b>
+/// over the cases and no discard arm, so the compiler warns (CS8509) when a case is not handled. It gives no warning for
+/// a <c>switch</c> statement that misses one.
 /// <code>
-/// switch (result)
+/// await (result switch
 /// {
-///     case ProcessResult.Completed: await AckAsync(); break;
-///     case ProcessResult.Retry retry: await NackAsync(requeue: true); break;
-///     case ProcessResult.DeadLetter dead: await DeadLetterAsync(dead.Reason, dead.Description); break;
-/// }
+///     ProcessResult.Completed => AckAsync(),
+///     ProcessResult.Retry => NackAsync(requeue: true),
+///     ProcessResult.DeadLetter dead => DeadLetterAsync(dead.Reason, dead.Description)
+/// });
 /// </code>
 /// <c>default(ProcessResult)</c> holds no case; the broker never returns it.
 /// </summary>

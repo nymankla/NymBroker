@@ -55,7 +55,7 @@ public union ProcessResult(ProcessResult.Completed, ProcessResult.Retry, Process
 }
 ```
 
-Settle with a `switch` over the cases and **no discard (`_`) or `default` arm**: the compiler then tells you when a case is not handled. A handler you write yourself (in a test, say) returns `Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance)`: without the type argument, `Task.FromResult` infers `Task<ProcessResult.Completed>`.
+Settle with a `switch` **expression** over the cases and **no discard (`_`) arm**: the compiler then warns (CS8509) when a case is not handled. It gives no warning for a `switch` statement that misses one. A handler you write yourself (in a test, say) returns `Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance)`: without the type argument, `Task.FromResult` infers `Task<ProcessResult.Completed>`.
 
 ### What the broker does with your endpoint
 
@@ -423,25 +423,27 @@ public sealed class BrokeredQueueEndPoint : IEndPointEventDriven
         // Defensive: ProcessAsync does not throw, but a handler might — InvokeAsync logs it and returns Retry.
         var result = await EndpointHandler.InvokeAsync(handler, message.Body, _logger, _name, token, message.LockToken);
 
-        switch (result)
+        // An expression, not a statement: the compiler only checks an expression for a missing case.
+        await (result switch
         {
-            case ProcessResult.Completed:
-                await _client.CompleteAsync(message, token);
-                break;
+            ProcessResult.Completed => _client.CompleteAsync(message, token),
+            ProcessResult.Retry => AbandonAsync(message, result.FailureText, token),
+            ProcessResult.DeadLetter dead => DeadLetterAsync(message, dead, token)
+        });
+    }
 
-            case ProcessResult.DeadLetter dead:
-                // The message can never succeed — move it to the queue's dead-letter queue with the reason.
-                _logger.LogWarning("Message on endpoint '{Name}' dead-lettered: {Failure}", _name, result.FailureText);
-                await _client.DeadLetterAsync(message, dead.Reason, dead.Description, token);
-                break;
+    // The queue redelivers it and dead-letters it at its max delivery count.
+    private Task AbandonAsync(RemoteMessage message, string? failure, CancellationToken token)
+    {
+        _logger.LogWarning("Message on endpoint '{Name}' will be redelivered (delivery {Count}): {Failure}", _name, message.DeliveryCount, failure);
+        return _client.AbandonAsync(message, token);
+    }
 
-            case ProcessResult.Retry:
-                // Retry — hand it back; the queue redelivers it and dead-letters it at its max delivery count.
-                _logger.LogWarning("Message on endpoint '{Name}' will be redelivered (delivery {Count}): {Failure}",
-                    _name, message.DeliveryCount, result.FailureText);
-                await _client.AbandonAsync(message, token);
-                break;
-        }
+    // The message can never succeed — move it to the queue's dead-letter queue with the reason.
+    private Task DeadLetterAsync(RemoteMessage message, ProcessResult.DeadLetter dead, CancellationToken token)
+    {
+        _logger.LogWarning("Message on endpoint '{Name}' dead-lettered: {Reason} {Description}", _name, dead.Reason, dead.Description);
+        return _client.DeadLetterAsync(message, dead.Reason, dead.Description, token);
     }
 
     public async Task StopListeningAsync()

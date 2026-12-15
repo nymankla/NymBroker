@@ -305,38 +305,32 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         await SettleAsync(channel, ea, result);
     }
 
-    // Must be called while holding _deliveryLock.
-    private async Task SettleAsync(IChannel channel, BasicDeliverEventArgs ea, ProcessResult result)
+    // Must be called while holding _deliveryLock. A switch expression on purpose: the compiler reports a case it misses,
+    // which it does not for a switch statement (#164).
+    private Task SettleAsync(IChannel channel, BasicDeliverEventArgs ea, ProcessResult result) => result switch
     {
-        if (result is ProcessResult.Completed)
-        {
-            _lastGoodTag = ea.DeliveryTag;
-            // At PrefetchCount at the latest: the server sends nothing more until something is acked, so a larger batch never fills.
-            var limit = _settings.PrefetchCount > 0 ? Math.Min(_settings.BatchAckSize, _settings.PrefetchCount) : _settings.BatchAckSize;
-            if (++_pendingAcks >= limit)
-                await FlushAcksAsync(channel);
-            return;
-        }
+        ProcessResult.Completed => AckInBatchAsync(channel, ea),
+        ProcessResult.Retry => RequeueAsync(channel, ea, result),
+        ProcessResult.DeadLetter => DeadLetterAsync(channel, ea, result)
+    };
 
-        // Ack the successful messages before this one, then settle this one on its own.
-        await FlushAcksAsync(channel);
-        await RejectAsync(channel, ea, result);
+    private async Task AckInBatchAsync(IChannel channel, BasicDeliverEventArgs ea)
+    {
+        _lastGoodTag = ea.DeliveryTag;
+        // At PrefetchCount at the latest: the server sends nothing more until something is acked, so a larger batch never fills.
+        var limit = _settings.PrefetchCount > 0 ? Math.Min(_settings.BatchAckSize, _settings.PrefetchCount) : _settings.BatchAckSize;
+        if (++_pendingAcks >= limit)
+            await FlushAcksAsync(channel);
     }
 
-    /// <summary>Settles a failed message: dead-letter it, or requeue it unless it already failed after a redelivery.</summary>
-    private async Task RejectAsync(IChannel channel, BasicDeliverEventArgs ea, ProcessResult result)
+    /// <summary>
+    /// Requeues the message, unless it already failed after a redelivery: that one is treated as poison and rejected
+    /// without requeue, so it dead-letters (if a DLX is configured) instead of looping forever.
+    /// </summary>
+    private async Task RequeueAsync(IChannel channel, BasicDeliverEventArgs ea, ProcessResult result)
     {
-        if (result is ProcessResult.DeadLetter)
-        {
-            // Reject without requeue: RabbitMQ routes it to the queue's dead-letter exchange, if one is configured.
-            _logger.LogWarning("Message {DeliveryTag} from {Queue} rejected without requeue (dead-lettered if the queue has a DLX): {Failure}",
-                ea.DeliveryTag, _settings.ReadQueueName, result.FailureText);
-            await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false, cancellationToken: CancellationToken.None);
-            return;
-        }
+        await FlushAcksAsync(channel);   // the successful messages before this one
 
-        // Retry. A message that already failed once after redelivery is treated as poison: reject
-        // without requeue so it dead-letters (if a DLX is configured) instead of looping forever.
         var requeue = !(_settings.RejectRedeliveredFailures && ea.Redelivered);
         if (requeue)
             _logger.LogWarning("Message {DeliveryTag} from {Queue} will be redelivered: {Failure}", ea.DeliveryTag, _settings.ReadQueueName, result.FailureText);
@@ -344,6 +338,16 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
             _logger.LogWarning("Message {DeliveryTag} from {Queue} failed again after redelivery; rejecting without requeue (poison message): {Failure}",
                 ea.DeliveryTag, _settings.ReadQueueName, result.FailureText);
         await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: requeue, cancellationToken: CancellationToken.None);
+    }
+
+    /// <summary>Rejects without requeue: RabbitMQ routes the message to the queue's dead-letter exchange, if one is configured.</summary>
+    private async Task DeadLetterAsync(IChannel channel, BasicDeliverEventArgs ea, ProcessResult result)
+    {
+        await FlushAcksAsync(channel);   // the successful messages before this one
+
+        _logger.LogWarning("Message {DeliveryTag} from {Queue} rejected without requeue (dead-lettered if the queue has a DLX): {Failure}",
+            ea.DeliveryTag, _settings.ReadQueueName, result.FailureText);
+        await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false, cancellationToken: CancellationToken.None);
     }
 
     // Must be called while holding _deliveryLock.
