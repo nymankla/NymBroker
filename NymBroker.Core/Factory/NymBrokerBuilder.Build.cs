@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using NymBroker.Core.Aggregator;
-using NymBroker.Core.Consume;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Endpoint.HealthCheck;
 using NymBroker.Core.Endpoint.Queue;
@@ -9,7 +8,6 @@ using NymBroker.Core.DI;
 using NymBroker.Core.Filter;
 using NymBroker.Core.Idempotency;
 using NymBroker.Core.Impl;
-using NymBroker.Core.Message;
 using NymBroker.Core.PubSub;
 using NymBroker.Core.Route;
 using NymBroker.Core.Scheduling;
@@ -112,7 +110,7 @@ public sealed partial class NymBrokerBuilder
     private sealed class BrokerBlueprint(NymBrokerBuilder builder)
     {
         private readonly List<string> _endpoints = builder._endpoints.ToList();
-        private readonly List<(Type ConsumerType, Type MessageType, ConsumerSettings Settings, Func<IMessageConsumer, object, IMessageContext, CancellationToken, Task>? Dispatcher)> _consumers = builder._consumers.ToList();
+        private readonly List<ConsumerRegistration> _consumers = builder._consumers.ToList();
         private readonly List<TopicContext> _topicContexts = builder._topicContexts.ToList();
         private readonly List<TopicConfiguration> _configTopics = builder._configTopics.ToList();
         private readonly List<(Type TransformerType, string? Endpoint)> _transformers = builder._transformers.ToList();
