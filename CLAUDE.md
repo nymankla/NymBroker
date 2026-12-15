@@ -43,7 +43,7 @@ Local Docker infrastructure for integration tests (ports, per-service setup scri
 | `shared/` | Internal source compiled into several packages through `Directory.Build.targets`, so they share code without a shared package or public API ([shared/README.md](shared/README.md)) |
 | `NymBroker.Tests` | xUnit. Unit tests use Memory and SQLite `:memory:`; integration test classes need their `NYMBROKER_*` variable (their unit tests always run; the `*ScheduleStoreTests` share `ScheduleStoreContractTests`, the `*IdempotencyStoreTests` share `IdempotencyStoreContractTests` and the `*OutboxStoreTests` share `OutboxStoreContractTests`; SQLite always runs) |
 | `samples/*` | Runnable apps — table in [docs/samples.md](docs/samples.md). Self-checking: `NymBroker.MediatRSample -- --demo`, `NymBroker.EfCoreTransactionSample` (needs SQL Server), `NymBroker.AwsSqsSample` (needs ElasticMQ), `NymBroker.RabbitSqlServerSample -- --demo` (needs RabbitMQ and SQL Server), `NymBroker.WebhookSample -- --demo`, `NymBroker.ResilienceSample`, `NymBroker.PayloadProtectionSample` |
-| `skills/` | Agent skills for **client** apps (`nymbroker-*`); zipped by `pack.ps1`, attached to each GitHub release. Skills for developing *this* repo are in `.claude/skills/` (`write-endpoint`, `write-idempotency-store`, `add-database`, `work-issue`, `merge-dependabot`, `make-release`, `code-health`); `.claude/settings.json` also enables Microsoft's `dotnet11` (new .NET 11 APIs) and `dotnet-upgrade` (incl. `migrate-dotnet10-to-dotnet11`) plugins from [dotnet/skills](https://github.com/dotnet/skills) |
+| `skills/` | Agent skills for **client** apps (`nymbroker-*`); zipped by `pack.ps1`, attached to each GitHub release. Skills for developing *this* repo are in `.claude/skills/` (`write-endpoint`, `write-idempotency-store`, `add-database`, `work-issue`, `merge-dependabot`, `make-release`, `code-health`, `simpler-design`, `finish-change`); `.claude/settings.json` also enables Microsoft's `dotnet11` (new .NET 11 APIs) and `dotnet-upgrade` (incl. `migrate-dotnet10-to-dotnet11`) plugins from [dotnet/skills](https://github.com/dotnet/skills) |
 | `docs/` | User documentation, index in [docs/user-guide.md](docs/user-guide.md) |
 
 ## Key abstractions
@@ -63,10 +63,11 @@ The broker starts a listener on every `IEndPointEventDriven` endpoint that isn't
 | A new database (endpoint + idempotency, schedule and outbox stores) | `.claude/skills/add-database` |
 | A GitHub issue (plan comment, then implementation) | `.claude/skills/work-issue` |
 | Dependabot updates | `.claude/skills/merge-dependabot` |
-| Architecture overview, quality gates, code-health limits | [docs/architecture.md](docs/architecture.md); measure and rank hotspots with `.claude/skills/code-health` |
+| Architecture overview, quality gates, code-health limits | [docs/architecture.md](docs/architecture.md); measure and rank hotspots with `.claude/skills/code-health`; find simpler shapes (unions, duplicated decisions) with `.claude/skills/simpler-design` |
 | User-facing behaviour | `docs/` — the docs describe the public contract; keep them in step with the code |
 | Production configuration (TLS, secrets, permissions) | [docs/security.md](docs/security.md) |
 | Release history and why things changed | [CHANGELOG.md](CHANGELOG.md), GitHub issues referenced as `#NN` |
+| Checking that a change is done, before a commit, pull request or merge | `.claude/skills/finish-change` |
 | Making a release | `.claude/skills/make-release` |
 
 ## Key design rules
@@ -84,7 +85,7 @@ The broker starts a listener on every `IEndPointEventDriven` endpoint that isn't
 
 ## Definition of done
 
-Before saying a change is finished:
+Before saying a change is finished (`.claude/skills/finish-change` runs the mechanical part as one script):
 
 - [ ] `dotnet build` — **0 warnings, 0 errors** (RS0026 and nullable warnings count).
 - [ ] Tests added or updated for the behaviour; `dotnet test` passes — it includes `CodeHealthTests`: a method above the acceptable band is split; an entry in `CodeHealthTests.Exceptions` needs a reason why splitting would make the code worse, and its ceiling is lowered when the method improves ([docs/architecture.md](docs/architecture.md#code-health)). If an endpoint, idempotency store or the broker pipeline changed: `./scripts/test-all.ps1` passes too. For a bug fix, the new test fails without the fix.
