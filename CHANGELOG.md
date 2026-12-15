@@ -10,6 +10,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 - Overlapping health checks share an endpoint's running check, which ran on the first caller's cancellation token: when that caller gave up (a probe that timed out), the others reported the healthy endpoint as `Unhealthy`, "A task was canceled." (#160). A shared check no longer runs on any caller's token; a cancelled caller still returns at once. A custom `HealthCheckAsync` therefore gets no cancellable token from the broker and must limit its own time, as `FromProbeAsync` does.
 - Without a dead-letter endpoint, a failed message from an endpoint that does not dead-letter natively (Memory, File, SQS, `PublishAsync`) is dropped, but the log said "routing to dead letter". A warning now says that the message is dropped, and why (#161).
 - Dashboard: reloading the page while a count was running could close the new live stream and log "The NymBroker dashboard stopped collecting" as an error, when the database provider reports a cancelled query as its own exception type (#162).
+- A custom `IIdempotencyStore` whose `TryClaimAsync` returns a value that is not an `IdempotencyClaimResult` member, for example cast from a column, was taken as `Claimed`, so the message was processed without the duplicate check. The broker now logs an error and returns `Retry`, as when the store throws (#168).
 
 ## [0.30.0] - 2026-12-10
 

@@ -234,6 +234,27 @@ public sealed class IdempotentReceiverTests
         Assert.Contains(logger.Entries, e => e.Level == LogLevel.Error && e.Message.Contains("claim"));
     }
 
+    /// <summary>A store that answers with a value this version of the broker doesn't know, e.g. cast from a column.</summary>
+    private sealed class UnknownAnswerStore : IIdempotencyStore
+    {
+        public ValueTask<IdempotencyClaimResult> TryClaimAsync(Guid messageId, CancellationToken ct = default) => new((IdempotencyClaimResult)42);
+        public ValueTask CompleteAsync(Guid messageId, CancellationToken ct = default) => ValueTask.CompletedTask;
+        public ValueTask ReleaseAsync(Guid messageId, CancellationToken ct = default) => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task StoreReturnsAnUnknownValue_ReturnsRetry_AndLogsError_WithoutProcessing()
+    {
+        var logger = new CapturingLogger<NymBrokerImpl>();
+        var s = BuildBroker(store: new UnknownAnswerStore(), logger: logger);
+
+        var result = await s.Broker.ProcessAsync(Serialize(s.Serializer, new Ping { Id = 14 }), "Native", Ct);
+
+        Assert.IsType<ProcessResult.Retry>(result.Value);
+        Assert.Equal(0, s.Consumer.Calls);
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Error && e.Message.Contains("42"));
+    }
+
     [Fact]
     public async Task StoreFailsToComplete_KeepsResult_AndLogsError()
     {

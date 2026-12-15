@@ -83,6 +83,9 @@ internal sealed partial class NymBrokerImpl
     {
         switch (claim)
         {
+            case IdempotencyClaimResult.Claimed:
+                return null;
+
             case IdempotencyClaimResult.Duplicate:
                 LogDuplicate(messageId, sourceEndpoint);
                 NymBrokerDiagnostics.MessagesDuplicate.Add(1, new TagList { { "source", sourceEndpoint ?? "unknown" } });
@@ -93,7 +96,10 @@ internal sealed partial class NymBrokerImpl
                 return new ProcessResult.Retry(Description: $"Message {messageId} is already being processed.");
 
             default:
-                return null;
+                // A custom store's mistake. Nothing says the message was claimed, so it is not processed.
+                _logger.LogError("Idempotency store returned the unknown result {ClaimResult} for message {MessageId}; returning Retry so it is not processed without the duplicate check",
+                    claim, messageId);
+                return new ProcessResult.Retry(Description: $"The idempotency store returned the unknown result {claim}.");
         }
     }
 
