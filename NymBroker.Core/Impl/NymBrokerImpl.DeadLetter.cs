@@ -81,10 +81,18 @@ internal sealed partial class NymBrokerImpl
             { "mode", mode }
         });
 
-    /// <summary>Returns null if the message was posted or no dead-letter endpoint is configured, otherwise the Retry that keeps it.</summary>
+    /// <summary>
+    /// Returns null when the message is done with: posted, or dropped (logged) because no dead-letter endpoint is
+    /// configured. Otherwise the Retry that keeps it.
+    /// </summary>
     private async Task<ProcessResult?> TryPostToDeadLetterAsync(byte[] raw, string? sourceEndpoint, DeadLetterCause cause, CancellationToken ct)
     {
-        if (_deadLetterEndpoint == null) return null;
+        if (_deadLetterEndpoint == null)
+        {
+            _logger.LogWarning("A message from {Source} is dropped, because no dead-letter endpoint is configured ({Reason}: {Description})",
+                sourceEndpoint, cause.Reason, cause.Description);
+            return null;
+        }
         if (!_endpoints.TryGetValue(_deadLetterEndpoint, out var dlq))
         {
             _logger.LogError("Dead letter endpoint '{Endpoint}' not found", _deadLetterEndpoint);
