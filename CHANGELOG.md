@@ -4,6 +4,10 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Fixed
+
+- **Breaking:** a topic from configuration whose `MessageType` is unknown, for example misspelt, received **every** message without any warning. Creating the broker now throws `InvalidOperationException` naming the topic and the type (#159). **Migration:** correct the name, register the type in code with a consumer, route or topic, or leave `MessageType` out for a topic that should get every message.
+
 ## [0.30.0] - 2026-12-10
 
 ### Added

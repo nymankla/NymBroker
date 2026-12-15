@@ -224,21 +224,24 @@ public sealed partial class NymBrokerBuilder
             broker.ConfigureTracing(_tracingOptions);
         }
 
-        /// <summary>Config-based topics: resolves each message type string to a CLR type through the registry.</summary>
+        /// <summary>Config-based topics. Added last, when every type registered in code is known to the registry.</summary>
         private void AddConfigTopics(NymBrokerImpl broker, MessageTypeRegistry registry)
         {
             foreach (var topic in _configTopics)
-            {
-                var msgType = topic.MessageType != null
-                    ? registry.Resolve(topic.MessageType) ?? typeof(Message.IAnyMessage)
-                    : typeof(Message.IAnyMessage);
                 broker.AddTopic(new TopicContext
                 {
                     TopicName = topic.TopicName,
-                    MessageType = msgType,
+                    MessageType = ConfigTopicType(topic, registry),
                     SubscriberEndpoints = topic.SubscriberEndpoints.ToImmutableList()
                 });
-            }
         }
+
+        /// <summary>No type means any message. An unknown one throws: as a wildcard it would send every message to the topic (#159).</summary>
+        private static Type ConfigTopicType(TopicConfiguration topic, MessageTypeRegistry registry)
+            => string.IsNullOrWhiteSpace(topic.MessageType)
+                ? typeof(Message.IAnyMessage)
+                : registry.Resolve(topic.MessageType) ?? throw new InvalidOperationException(
+                    $"The configured topic '{topic.TopicName}' has the unknown message type '{topic.MessageType}'. " +
+                    "Correct the name, or register the type with a consumer, route or topic in code. Leave MessageType out for a topic that gets every message.");
     }
 }

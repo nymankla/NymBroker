@@ -228,6 +228,7 @@ services.AddNymBroker()
 
 - `Type` is matched case-insensitively. Core loads `Memory` and `File`; the endpoint packages define `Sqlite`, `Postgres`, `SqlServer`, `MySql`, `RabbitMq`, `AzureServiceBus`, `AwsSqs` and `Http` (each in its `<X>EndPointType` class). `Sql` is the earlier name of `Sqlite` and still works; `WithSqlite()` reads both. An entry is only registered by the matching `With…()` call. If an entry is left unregistered (its `With…()` is missing, or its `Type` is misspelt), `Build()` throws an `InvalidOperationException` that names it. Remove entries this application does not use from its configuration.
 - `Config` holds the endpoint's settings in camelCase.
+- A topic's `MessageType` is the type's name on the wire (its `[MessageName]`, or the full CLR name) and must belong to a type registered in code by a consumer, route or topic. An unknown name throws `InvalidOperationException` when the broker is created. Without `MessageType` the topic gets every message.
 - `Mode` is a name, case-insensitive (`"ReadWrite"`, `"ReadOnly"`, `"WriteOnly"`), or a number (`0`, `1`, `2`). Omitted means `ReadWrite`. An unknown value makes the configuration fail to load with a `JsonException`.
 - Secrets such as a Service Bus `TokenCredential` cannot come from the file; register those endpoints in code.
 - To read from `appsettings.json` / `IConfiguration` instead of a file: `.ApplyConfiguration(BrokerConfigurationReader.Read(configuration))`.

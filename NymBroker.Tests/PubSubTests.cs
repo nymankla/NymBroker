@@ -644,6 +644,55 @@ public sealed class PubSubTests
         Assert.Equal(2, items.Count);
     }
 
+    private static ServiceProvider BuildConfigTopicBroker(string? messageType, Action<NymBrokerBuilder>? configure = null)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        var builder = services.AddNymBroker().ApplyConfiguration(new BrokerConfiguration
+        {
+            Endpoints = [new EndPointConfiguration { Name = "TypedSub", Type = EndPointType.Memory }],
+            Topics = [new TopicConfiguration { TopicName = "typed-topic", MessageType = messageType, SubscriberEndpoints = ["TypedSub"] }]
+        });
+        configure?.Invoke(builder);
+        builder.Build();
+        return services.BuildServiceProvider();
+    }
+
+    /// <summary>A misspelt type used to turn the topic into a wildcard, so its endpoint got every message (#159).</summary>
+    [Fact]
+    public async Task ConfigTopic_WithUnknownMessageType_FailsWhenTheBrokerIsCreated()
+    {
+        await using var sp = BuildConfigTopicBroker("order.craeted");
+
+        var ex = Assert.Throws<InvalidOperationException>(() => sp.GetRequiredService<INymBroker>());
+
+        Assert.Contains("typed-topic", ex.Message);
+        Assert.Contains("order.craeted", ex.Message);
+    }
+
+    [Fact]
+    public async Task ConfigTopic_WithRegisteredMessageType_ReceivesOnlyThatType()
+    {
+        await using var sp = BuildConfigTopicBroker(typeof(OrderMessage).FullName, b => b.AddTopic<OrderMessage>("orders-in-code").Build());
+        var broker = sp.GetRequiredService<INymBroker>();
+
+        await broker.PublishAsync(new OrderMessage { OrderId = "O1" }, TestContext.Current.CancellationToken);
+        await broker.PublishAsync(new InvoiceMessage { InvoiceId = "I1" }, TestContext.Current.CancellationToken);
+
+        Assert.Contains("O1", Assert.Single(await DrainAsync((MemoryQueueEndPoint)sp.GetRequiredKeyedService<IEndPoint>("TypedSub"))));
+    }
+
+    /// <summary><c>IConfiguration</c> reports a JSON null as an empty string, which means "no type" like null.</summary>
+    [Fact]
+    public async Task ConfigTopic_WithEmptyMessageType_MatchesAnyType()
+    {
+        await using var sp = BuildConfigTopicBroker("");
+
+        await sp.GetRequiredService<INymBroker>().PublishAsync(new InvoiceMessage { InvoiceId = "I1" }, TestContext.Current.CancellationToken);
+
+        Assert.Single(await DrainAsync((MemoryQueueEndPoint)sp.GetRequiredKeyedService<IEndPoint>("TypedSub")));
+    }
+
     // =========================================================================
     // 13. AddTopic<T> via NymBrokerBuilder fluent API
     // =========================================================================
