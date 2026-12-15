@@ -366,6 +366,34 @@ public sealed class BrokerHealthCheckTests
         Assert.All([first, second, third], r => Assert.Contains("timed out", Assert.Single(r.Endpoints).Message));
     }
 
+    /// <summary>Two probes share a running check; the first one giving up made the second report a healthy endpoint Unhealthy (#160).</summary>
+    [Fact]
+    public async Task CallerThatCancels_DoesNotFailTheCheckItSharesWithAnotherCaller()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource<IHealthCheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var endpoint = new AsyncOnlyEndPoint(ct =>
+        {
+            Interlocked.Increment(ref calls);
+            started.TrySetResult();
+            return answer.Task.WaitAsync(ct);
+        });
+        var broker = await StartedBrokerAsync(("Db", endpoint));
+
+        using var gaveUp = new CancellationTokenSource();
+        var first = broker.CheckHealthAsync(gaveUp.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        var second = broker.CheckHealthAsync(Ct);
+        await gaveUp.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        answer.SetResult(CoreHealthCheckResult.Healthy());
+        var report = await second;
+
+        Assert.Equal(1, calls);
+        Assert.Equal(BrokerHealthStatus.Healthy, report.Status);
+    }
+
     [Fact]
     public async Task EndpointCheckThatFinished_IsStartedAgainByTheNextHealthCheck()
     {
