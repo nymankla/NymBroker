@@ -97,7 +97,7 @@ services.AddNymBroker()
 ```
 
 - Make it **`WriteOnly`** unless you deliberately consume from it in the same broker. A listening dead-letter endpoint feeds its messages straight back into processing, and a consumer that keeps failing would loop.
-- Without a dead-letter endpoint, such failures are logged and the message is dropped.
+- Without a dead-letter endpoint, such failures are logged and the message is dropped, with a warning that says so (`A message from … is dropped, because no dead-letter endpoint is configured`).
 - Every dead-lettering is logged at `Warning` with its reason and counted in the `nymbroker.messages.dead_lettered` metric.
 
 ## Why a message was dead-lettered

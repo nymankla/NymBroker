@@ -8,6 +8,7 @@ using NymBroker.Core.Impl;
 using NymBroker.Core.Message;
 using NymBroker.Core.Serialize;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace NymBroker.Tests;
@@ -102,6 +103,24 @@ public sealed class DeadLetterChannelTests
         await foreach (var item in dlq.ReadAsync(TestContext.Current.CancellationToken)) items.Add(item);
 
         Assert.Contains("42", items[0]);
+    }
+
+    /// <summary>The log said "routing to dead letter" although there was no endpoint to route to (#161).</summary>
+    [Fact]
+    public async Task WithoutDeadLetterEndpoint_TheLogSaysTheMessageIsDropped()
+    {
+        var logger = new CapturingLogger<NymBrokerImpl>();
+        var services = new ServiceCollection();
+        services.AddKeyedSingleton<IMessageConsumer>(nameof(ThrowingConsumer), new ThrowingConsumer());
+        var broker = TestBroker.Create(services.BuildServiceProvider(), logger);
+        broker.RegisterConsumer(typeof(Order), nameof(ThrowingConsumer));
+
+        await broker.PublishAsync(new Order { Id = 1 }, TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("routing to dead letter"));
+        var dropped = Assert.Single(logger.Entries, e => e.Message.Contains("dropped"));
+        Assert.Equal(LogLevel.Warning, dropped.Level);
+        Assert.Contains("ConsumerFailed", dropped.Message);
     }
 
     [Fact]

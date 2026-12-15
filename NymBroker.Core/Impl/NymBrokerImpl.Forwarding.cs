@@ -80,7 +80,7 @@ internal sealed partial class NymBrokerImpl
         if (settlement == FailureSettlement.EndpointRetries)
             _logger.LogError(ex, "Topic '{Topic}' failed to deliver message — the endpoint will retry it", topic.TopicName);
         else
-            _logger.LogError(ex, "Topic '{Topic}' failed to deliver message — routing to dead letter", topic.TopicName);
+            _logger.LogError(ex, "Topic '{Topic}' failed to deliver message — the endpoint has no native dead-lettering, so the broker settles it", topic.TopicName);
 
         return await SettleFailureAsync(settlement, raw, run, DeadLetterCause.Of(DeadLetterReasons.TopicDeliveryFailed, ex), ct);
     }

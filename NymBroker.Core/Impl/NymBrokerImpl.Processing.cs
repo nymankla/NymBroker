@@ -388,7 +388,7 @@ internal sealed partial class NymBrokerImpl
                 _logger.LogError(ex, "Consumer failed for message type {MessageType} — the endpoint will retry it", messageType.Name);
                 break;
             default:
-                _logger.LogError(ex, "Consumer failed for message type {MessageType} — routing to dead letter", messageType.Name);
+                _logger.LogError(ex, "Consumer failed for message type {MessageType} — the endpoint has no native dead-lettering, so the broker settles it", messageType.Name);
                 break;
         }
     }
