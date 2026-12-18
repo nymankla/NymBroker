@@ -143,7 +143,7 @@ internal sealed partial class NymBrokerImpl
         // Subscribers receive the messages one by one.
         if (topic.SubscriberDispatchers.Count > 0)
             for (var i = 0; i < batch.Count; i++)
-                await _subscriberDispatcher.DispatchAsync(topic.SubscriberDispatchers, batch[i], contexts[i], ct);
+                await _subscriberDispatcher.DispatchAsync(topic.SubscriberDispatchers, topic.MessageType, batch[i], contexts[i], ct);
     }
 
     /// <summary>

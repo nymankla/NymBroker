@@ -126,6 +126,69 @@ public sealed class PubSubTests
     }
 
     // =========================================================================
+    // One subscriber class for two topics (#183)
+    // =========================================================================
+
+    private sealed class OrderAndInvoiceAudit : ISubscribe<OrderMessage>, ISubscribe<InvoiceMessage>
+    {
+        public List<string> Received { get; } = [];
+
+        public Task ReceiveAsync(OrderMessage message, IMessageContext context, CancellationToken ct = default)
+        {
+            lock (Received) Received.Add("order " + message.OrderId);
+            return Task.CompletedTask;
+        }
+
+        public Task ReceiveAsync(InvoiceMessage message, IMessageContext context, CancellationToken ct = default)
+        {
+            lock (Received) Received.Add("invoice " + message.InvoiceId);
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task OneSubscriberClass_ForTwoTopics_GetsEachMessageThroughItsOwnInterface()
+    {
+        var audit = new OrderAndInvoiceAudit();
+        var (broker, _) = BuildBroker(s => s.AddKeyedSingleton<IMessageSubscriber>(nameof(OrderAndInvoiceAudit), audit));
+        foreach (var type in new[] { typeof(OrderMessage), typeof(InvoiceMessage) })
+            broker.AddTopic(new TopicContext
+            {
+                TopicName = type.Name,
+                MessageType = type,
+                SubscriberDispatchers = ImmutableList.Create((typeof(OrderAndInvoiceAudit), nameof(OrderAndInvoiceAudit)))
+            });
+
+        await broker.PublishAsync(new OrderMessage { OrderId = "O1" }, TestContext.Current.CancellationToken);
+        await broker.PublishAsync(new InvoiceMessage { InvoiceId = "I1" }, TestContext.Current.CancellationToken);
+        await broker.PublishAsync(new OrderMessage { OrderId = "O2" }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["order O1", "invoice I1", "order O2"], audit.Received);
+    }
+
+    private class BaseEvent;
+    private sealed class DerivedEvent : BaseEvent;
+    private sealed class BaseSubscriber : ISubscribe<BaseEvent>
+    {
+        public Task ReceiveAsync(BaseEvent message, IMessageContext context, CancellationToken ct = default) => Task.CompletedTask;
+    }
+    private sealed class AmbiguousSubscriber : ISubscribe<BaseEvent>, ISubscribe<object>
+    {
+        public Task ReceiveAsync(BaseEvent message, IMessageContext context, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ReceiveAsync(object message, IMessageContext context, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public void SubscribeInterface_PicksTheExactType_ThenTheOnlyAssignableOne_AndRejectsAmbiguity()
+    {
+        Assert.Equal(typeof(ISubscribe<InvoiceMessage>), SubscriberDispatcher.SubscribeInterface(typeof(OrderAndInvoiceAudit), typeof(InvoiceMessage)));
+        Assert.Equal(typeof(ISubscribe<BaseEvent>), SubscriberDispatcher.SubscribeInterface(typeof(BaseSubscriber), typeof(DerivedEvent)));
+        Assert.Equal(typeof(ISubscribe<BaseEvent>), SubscriberDispatcher.SubscribeInterface(typeof(AmbiguousSubscriber), typeof(BaseEvent)));
+        Assert.Throws<InvalidOperationException>(() => SubscriberDispatcher.SubscribeInterface(typeof(AmbiguousSubscriber), typeof(DerivedEvent)));
+        Assert.Throws<InvalidOperationException>(() => SubscriberDispatcher.SubscribeInterface(typeof(BaseSubscriber), typeof(OrderMessage)));
+    }
+
+    // =========================================================================
     // 1. Endpoint fan-out — two SubscribeTo endpoints both receive a copy
     // =========================================================================
 
