@@ -24,8 +24,27 @@ internal sealed record QueueTableOperations(
 internal class QueueTableListener(string endpointName, ILeasedQueueSettings settings, ILogger logger, QueueTableOperations table)
     : LeasedQueueListener(endpointName, settings, logger)
 {
-    protected override Task<IReadOnlyList<QueueMessage>> FinalizeAndClaimAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
-        => table.FinalizeAndClaim(outcomes, ct);
+    protected override async Task<IReadOnlyList<QueueMessage>> FinalizeAndClaimAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
+        => InQueueOrder(await table.FinalizeAndClaim(outcomes, ct));
+
+    /// <summary>
+    /// The batch by <see cref="QueueMessage.QueueId"/> (#197). The claims select rows in queue order, but
+    /// <c>UPDATE … RETURNING</c> and <c>OUTPUT</c> return them in whatever order the plan produces (PostgreSQL's hash
+    /// join gives the table's physical order). A batch already in order, the usual case, is returned as it is.
+    /// </summary>
+    private static IReadOnlyList<QueueMessage> InQueueOrder(IReadOnlyList<QueueMessage> batch)
+    {
+        for (var i = 1; i < batch.Count; i++)
+        {
+            if (batch[i - 1].QueueId > batch[i].QueueId)
+            {
+                var sorted = batch.ToArray();
+                Array.Sort(sorted, static (a, b) => a.QueueId.CompareTo(b.QueueId));
+                return sorted;
+            }
+        }
+        return batch;
+    }
 
     protected override Task FinalizeAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct) => table.Finalize(outcomes, ct);
 

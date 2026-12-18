@@ -149,6 +149,37 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
         Assert.Equal(35, received.Distinct().Count());
     }
 
+    /// <summary>
+    /// #197: <c>UPDATE … RETURNING</c> doesn't keep the claim's order. With nested-loop and merge joins off the claim
+    /// becomes a hash join, which returns rows in the table's physical order; updating the first two rows moved them
+    /// to the end of the table, so the claim returned 3, 4, 1, 2.
+    /// </summary>
+    [Fact]
+    public async Task ClaimedBatch_IsHandledInQueueOrder_WhenTheDatabaseReturnsItOutOfOrder()
+    {
+        RequirePostgres();
+        var ep = new PostgresEndPoint("PgTest", new PostgresSettings
+        {
+            ConnectionString = ConnectionString + ";Options=-c enable_nestloop=off -c enable_mergejoin=off",
+            TableName = _tableName,
+            PollInterval = TimeSpan.FromMilliseconds(20),
+            UseNotifications = false
+        }, new CapturingLogger<PostgresEndPoint>());
+        _endpoints.Add(ep);
+        await ep.PostBatchAsync([.. Enumerable.Range(1, 4).Select(i => Encoding.UTF8.GetBytes($"m{i}"))], TestContext.Current.CancellationToken);
+        await ExecuteAsync($"UPDATE {_tableName} SET attempt_count = 0 WHERE queue_id IN (SELECT queue_id FROM {_tableName} ORDER BY queue_id LIMIT 2)");
+
+        var received = new ConcurrentQueue<string>();
+        await ep.StartListeningAsync((raw, _) =>
+        {
+            received.Enqueue(Encoding.UTF8.GetString(raw));
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
+        }, TestContext.Current.CancellationToken);
+        await WaitUntilAsync(() => Task.FromResult(received.Count >= 4));
+
+        Assert.Equal(["m1", "m2", "m3", "m4"], received);
+    }
+
     [Fact]
     public async Task Deferred_TwoListeners_DeliverEachMessageOnce()
     {
