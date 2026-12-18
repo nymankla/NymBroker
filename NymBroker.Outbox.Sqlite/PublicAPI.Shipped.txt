@@ -21,3 +21,5 @@ NymBroker.Outbox.Sqlite.SqliteOutboxStore.ReleaseAsync(long id, System.Guid clai
 NymBroker.Outbox.Sqlite.SqliteOutboxStore.RetryLaterAsync(long id, System.Guid claimId, System.TimeSpan delay, string! error, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 NymBroker.Outbox.Sqlite.SqliteOutboxStore.SqliteOutboxStore(NymBroker.Outbox.Sqlite.SqliteOutboxSettings! settings, Microsoft.Extensions.Logging.ILogger<NymBroker.Outbox.Sqlite.SqliteOutboxStore!>! logger) -> void
 static NymBroker.Outbox.Sqlite.NymBrokerBuilderSqliteOutboxExtensions.AddSqliteOutbox(this NymBroker.Core.Factory.NymBrokerBuilder! builder, NymBroker.Outbox.Sqlite.SqliteOutboxSettings! settings, System.Action<NymBroker.Core.Outbox.OutboxOptions!>? configure = null) -> NymBroker.Core.Factory.NymBrokerBuilder!
+NymBroker.Outbox.Sqlite.SqliteOutboxSettings.UseWal.get -> bool
+NymBroker.Outbox.Sqlite.SqliteOutboxSettings.UseWal.set -> void

@@ -28,3 +28,5 @@ NymBroker.Idempotency.Sqlite.SqliteIdempotencyStore.ReleaseAsync(System.Guid mes
 NymBroker.Idempotency.Sqlite.SqliteIdempotencyStore.SqliteIdempotencyStore(NymBroker.Idempotency.Sqlite.SqliteIdempotencySettings! settings, Microsoft.Extensions.Logging.ILogger<NymBroker.Idempotency.Sqlite.SqliteIdempotencyStore!>! logger) -> void
 NymBroker.Idempotency.Sqlite.SqliteIdempotencyStore.TryClaimAsync(System.Guid messageId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<NymBroker.Core.Idempotency.IdempotencyClaimResult>
 static NymBroker.Idempotency.Sqlite.NymBrokerBuilderSqliteIdempotencyExtensions.AddSqliteIdempotency(this NymBroker.Core.Factory.NymBrokerBuilder! builder, NymBroker.Idempotency.Sqlite.SqliteIdempotencySettings? settings = null) -> NymBroker.Core.Factory.NymBrokerBuilder!
+NymBroker.Idempotency.Sqlite.SqliteIdempotencySettings.UseWal.get -> bool
+NymBroker.Idempotency.Sqlite.SqliteIdempotencySettings.UseWal.set -> void

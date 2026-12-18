@@ -1,3 +1,1 @@
 #nullable enable
-NymBroker.Scheduling.Sqlite.SqliteScheduleStoreSettings.UseWal.get -> bool
-NymBroker.Scheduling.Sqlite.SqliteScheduleStoreSettings.UseWal.set -> void

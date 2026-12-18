@@ -4,6 +4,8 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-18
+
 ### Added
 
 - `UseWal` on `SqliteIdempotencySettings`, `SqliteOutboxSettings` and `SqliteScheduleStoreSettings` (default `true`, as before): `false` makes the store leave the database file's journal mode alone (#203).
