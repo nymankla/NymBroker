@@ -27,16 +27,30 @@ internal static class PostgresDataSources
 
     /// <summary>
     /// A data source with automatic statement preparation: the endpoints and stores run the same few statements again
-    /// and again, and a prepared statement skips parsing and planning.
+    /// and again, and a prepared statement skips parsing and planning. A value the connection string sets itself is
+    /// kept (#196): <c>Max Auto Prepare=0</c> turns preparation off, which PgBouncer in transaction mode needs.
     /// </summary>
     public static NpgsqlDataSource Create(string connectionString)
     {
-        var builder = new NpgsqlConnectionStringBuilder(connectionString)
-        {
-            MaxAutoPrepare = 32,
-            AutoPrepareMinUsages = 2
-        };
+        var builder = new NpgsqlConnectionStringBuilder(connectionString);
+        var set = KeywordsIn(connectionString);
+        if (!set.Contains("maxautoprepare")) builder.MaxAutoPrepare = 32;
+        if (!set.Contains("autoprepareminusages")) builder.AutoPrepareMinUsages = 2;
         return new NpgsqlDataSourceBuilder(builder.ConnectionString).Build();
+    }
+
+    /// <summary>
+    /// The keywords the connection string sets, lower case and without spaces, so <c>Max Auto Prepare</c> and
+    /// <c>MaxAutoPrepare</c> are one. <see cref="NpgsqlConnectionStringBuilder"/> can't tell: it reports a property's
+    /// default value as if it had been set.
+    /// </summary>
+    private static HashSet<string> KeywordsIn(string connectionString)
+    {
+        var parsed = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = connectionString };
+        var keywords = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string keyword in parsed.Keys)
+            keywords.Add(keyword.Replace(" ", "", StringComparison.Ordinal).ToLowerInvariant());
+        return keywords;
     }
 
     internal static string Key(string connectionString)

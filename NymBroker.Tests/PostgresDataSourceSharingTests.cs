@@ -64,6 +64,39 @@ public sealed class PostgresDataSourceSharingTests
         Assert.NotNull(connection);
     }
 
+    // --- #196: a value the connection string sets is kept ---
+
+    [Theory]
+    [InlineData("Max Auto Prepare=0", 0, 2)]
+    [InlineData("MaxAutoPrepare=0", 0, 2)]
+    [InlineData("max auto prepare=5;Auto Prepare Min Usages=7", 5, 7)]
+    [InlineData("", 32, 2)]
+    public async Task AutoPrepareSettingsInTheConnectionString_AreKept_OtherwiseTurnedOn(
+        string autoPrepare, int maxAutoPrepare, int minUsages)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNymBroker()
+            .AddPostgresEndPoint("Orders", new PostgresSettings { ConnectionString = $"{Main};{autoPrepare}", TableName = "orders" })
+            .Build();
+        await using var sp = services.BuildServiceProvider();
+
+        var used = new NpgsqlConnectionStringBuilder(Endpoint(sp, "Orders").DataSource.ConnectionString);
+
+        Assert.Equal(maxAutoPrepare, used.MaxAutoPrepare);
+        Assert.Equal(minUsages, used.AutoPrepareMinUsages);
+    }
+
+    [Fact]
+    public async Task EndpointsOwnDataSource_KeepsTheConnectionStringsAutoPrepare()
+    {
+        await using var endpoint = new PostgresEndPoint("Orders",
+            new PostgresSettings { ConnectionString = $"{Main};Max Auto Prepare=0", TableName = "orders" },
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<PostgresEndPoint>.Instance);
+
+        Assert.Equal(0, new NpgsqlConnectionStringBuilder(endpoint.DataSource.ConnectionString).MaxAutoPrepare);
+    }
+
     private static PostgresEndPoint Endpoint(IServiceProvider sp, string name)
         => Assert.IsType<PostgresEndPoint>(sp.GetRequiredKeyedService<IEndPoint>(name));
 }
