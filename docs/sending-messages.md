@@ -110,7 +110,7 @@ public async Task ConsumeAsync(FetchPage job, IMessageContext context, Cancellat
 
 ## Large messages: split and compress
 
-Some transports limit message size (Azure Service Bus Standard: 256 KB; UDP: ~64 KB). Pass `splitThresholdBytes` and the broker splits larger messages into parts and reassembles them on the receiving side:
+Some transports limit message size (Azure Service Bus Standard: 256 KB; UDP: ~64 KB). Pass `splitThresholdBytes` and the broker splits larger messages into parts and reassembles them on the receiving side. The threshold is the largest message written to the endpoint: every part, envelope and [payload protection](security.md#payload-protection) included, is at most `splitThresholdBytes`, so set it a little below the transport's limit. A threshold too small to hold one part's envelope (a few hundred bytes) throws `ArgumentOutOfRangeException`.
 
 ```csharp
 await broker.PostAsync("Orders", bigOrder, splitThresholdBytes: 200_000);

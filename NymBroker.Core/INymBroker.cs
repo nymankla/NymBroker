@@ -7,10 +7,11 @@ public interface INymBroker
 {
     /// <summary>
     /// Serialize and post a typed message to a named endpoint.
-    /// When <paramref name="splitThresholdBytes"/> is set and the serialized envelope exceeds it,
-    /// the message is transparently split into <see cref="Aggregator.SplitMessage"/> parts (via
-    /// <see cref="Splitter.ISplitter"/>) and each part is posted individually; the receiving side
-    /// reassembles them automatically inside <c>ProcessAsync</c> once all parts arrive.
+    /// When <paramref name="splitThresholdBytes"/> is set and the envelope as written (with payload protection, if the
+    /// endpoint has it) is larger, the message is transparently split into <see cref="Aggregator.SplitMessage"/> parts
+    /// (via <see cref="Splitter.ISplitter"/>), each at most <paramref name="splitThresholdBytes"/> bytes as written, and
+    /// each part is posted individually; the receiving side reassembles them automatically inside <c>ProcessAsync</c>
+    /// once all parts arrive. A threshold too small for one part's envelope throws <see cref="ArgumentOutOfRangeException"/>.
     /// When <paramref name="compress"/> is also true (the default), the payload is compressed
     /// (<see cref="Splitter.ICompressor"/>) before splitting whenever that actually reduces its
     /// size — this typically more than offsets the ~33% Base64 overhead of splitting for
@@ -21,8 +22,8 @@ public interface INymBroker
     /// <summary>
     /// Post bytes as-is to a named endpoint: an existing NymBroker envelope, or raw input for an endpoint with an
     /// input transformer. The stream is read from its current position to the end.
-    /// When <paramref name="splitThresholdBytes"/> is set and the payload exceeds it, it is transparently split into
-    /// <see cref="Aggregator.SplitMessage"/> parts and posted individually.
+    /// When <paramref name="splitThresholdBytes"/> is set and the bytes as written exceed it, they are transparently split
+    /// into <see cref="Aggregator.SplitMessage"/> parts of at most that size and posted individually.
     /// See <see cref="PostAsync{T}"/> for the <paramref name="compress"/> behavior.
     /// </summary>
     // RS0026: the two overloads differ in a required parameter (Stream / ReadOnlyMemory<byte>), so calls are never ambiguous.

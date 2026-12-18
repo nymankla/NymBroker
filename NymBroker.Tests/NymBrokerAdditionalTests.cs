@@ -246,10 +246,10 @@ public sealed class NymBrokerAdditionalTests
     public async Task PostAsync_Typed_SplitsIntoMultipleParts_WhenSplitThresholdExceeded()
     {
         var (broker, dest) = BuildBroker();
-        var big = new BigMessage { Payload = new string('x', 500) };
+        var big = new BigMessage { Payload = new string('x', 3000) };
 
         // compress: false — this test exercises the raw splitting mechanic, independent of compression.
-        await broker.PostAsync("Dest", big, TestContext.Current.CancellationToken, splitThresholdBytes: 64, compress: false);
+        await broker.PostAsync("Dest", big, TestContext.Current.CancellationToken, splitThresholdBytes: 512, compress: false);
 
         var items = new List<string>();
         await foreach (var item in dest.ReadAsync(TestContext.Current.CancellationToken)) items.Add(item);
@@ -311,7 +311,7 @@ public sealed class NymBrokerAdditionalTests
         var dest = new MemoryQueueEndPoint("Dest");
         broker.AddEndpoint("Dest", dest);
 
-        await broker.PostAsync("Dest", new BigMessage { Payload = new string('x', 500) }, TestContext.Current.CancellationToken, splitThresholdBytes: 64, compress: true);
+        await broker.PostAsync("Dest", new BigMessage { Payload = new string('x', 3000) }, TestContext.Current.CancellationToken, splitThresholdBytes: 512, compress: true);
 
         var items = new List<string>();
         await foreach (var item in dest.ReadAsync(TestContext.Current.CancellationToken)) items.Add(item);
@@ -426,7 +426,8 @@ public sealed class NymBrokerAdditionalTests
         var dest = new MemoryQueueEndPoint("Dest");
         broker.AddEndpoint("Dest", dest);
 
-        await broker.PostAsync("Dest", new StockMessage { Symbol = "TEST" }, TestContext.Current.CancellationToken, splitThresholdBytes: 10);
+        var symbol = "TEST" + Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(3000));   // barely compressible
+        await broker.PostAsync("Dest", new StockMessage { Symbol = symbol }, TestContext.Current.CancellationToken, splitThresholdBytes: 512);
 
         var parts = new List<string>();
         await foreach (var item in dest.ReadAsync(TestContext.Current.CancellationToken)) parts.Add(item);
@@ -436,6 +437,6 @@ public sealed class NymBrokerAdditionalTests
             await broker.ProcessAsync(part, null, TestContext.Current.CancellationToken);
 
         Assert.Single(consumer.Received);
-        Assert.Equal("TEST", consumer.Received[0].Symbol);
+        Assert.Equal(symbol, consumer.Received[0].Symbol);
     }
 }

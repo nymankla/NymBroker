@@ -74,7 +74,7 @@ The `handler` the broker passes in is `ProcessAsync(raw, endpointName, ct)`. The
 
 `PostAsync` receives a fully serialized UTF-8 JSON envelope (`id`, `correlationId`, `address`, `messageType`, `created`, `message`). Store or transmit those bytes **unchanged**, and give the same bytes back to `handler` on the receiving side. Don't parse or re-encode them: the broker owns the format. That includes `SplitMessage` parts and compressed payloads.
 
-If your transport has a size limit (UDP datagrams, some queue services), callers pass `splitThresholdBytes` to `broker.PostAsync`. The broker then splits the message into parts your endpoint can carry, and reassembles them on the receiving side. The endpoint needs no special handling.
+If your transport has a size limit (UDP datagrams, some queue services), callers pass `splitThresholdBytes` to `broker.PostAsync`. The broker then splits the message into parts of at most that many bytes as passed to your `PostAsync` (envelope included), and reassembles them on the receiving side. The endpoint needs no special handling.
 
 ### Settling a message: the `ProcessResult`
 

@@ -269,8 +269,10 @@ internal sealed partial class NymBrokerImpl
     }
 
     /// <summary>
-    /// The envelope(s) to send for one serialized message: the message itself, or — when it exceeds
-    /// <paramref name="splitThresholdBytes"/> — its (optionally compressed) <see cref="SplitMessage"/> parts, in order.
+    /// The envelope(s) to send for one serialized message: the message itself, or — when it is larger than
+    /// <paramref name="splitThresholdBytes"/> as written — its (optionally compressed) <see cref="SplitMessage"/> parts,
+    /// in order, each at most that size. With payload protection they are returned protected, and the send path leaves
+    /// them as they are, so the size that is checked is the size written (#187).
     /// </summary>
     private List<byte[]> ToWireMessages(string name, byte[] message, int? splitThresholdBytes, bool compress)
     {
@@ -278,24 +280,53 @@ internal sealed partial class NymBrokerImpl
         if (_outputTransformers.ContainsKey(name))
             throw new InvalidOperationException(
                 $"Endpoint '{name}' has an output transformer, so its messages cannot be split: the parts would not be in the destination's format.");
-        if (message.Length <= threshold) return [message];
+        var whole = ProtectFor(name, message);
+        if (whole.Length <= threshold) return [whole];
 
         var (payload, compressionName) = compress ? TryCompress(message) : (message, null);
-        var parts = SplitPayload(payload, threshold, compressionName);
+        var parts = SplitToFit(new PartTarget(name, compressionName, _time.GetUtcNow().UtcDateTime), payload, splitThresholdBytes: threshold);
 
         _logger.LogDebug(
             "Splitting message of {Size} bytes ({PayloadSize} bytes after compression) into {Count} part(s) for endpoint '{Endpoint}' (threshold={Threshold} bytes, compression={Compression})",
             message.Length, payload.Length, parts.Count, name, threshold, compressionName ?? "none");
-
-        return parts
-            .Select(part => SerializeOutgoing(new MessageContext<SplitMessage>
-            {
-                Message = part,
-                Address = EndpointAddress.Create(name),
-                Created = _time.GetUtcNow().UtcDateTime
-            }))
-            .ToList();
+        return parts;
     }
+
+    /// <summary>Where the parts of one split message go, and what every part of it shares.</summary>
+    private readonly record struct PartTarget(string Endpoint, string? Compression, DateTime Created);
+
+    /// <summary>
+    /// The written parts of the payload, each at most <paramref name="splitThresholdBytes"/> bytes: envelope, Base64, JSON escaping
+    /// and payload protection included. The chunk size starts from the cost of an empty part and Base64's 4 bytes per 3,
+    /// and shrinks by the overshoot while escaping or protection still makes a part too large.
+    /// </summary>
+    private List<byte[]> SplitToFit(PartTarget target, byte[] payload, int splitThresholdBytes)
+    {
+        // An empty part with the widest counters: what every part costs besides its body.
+        var overhead = WirePart(target, new SplitMessage
+        {
+            CorrelationId = Guid.NewGuid(), CorrelationSequence = int.MaxValue, GroupSize = int.MaxValue, Body = "", Compression = target.Compression
+        }).Length;
+
+        for (var chunk = (splitThresholdBytes - overhead) / 4 * 3; chunk >= 3;)
+        {
+            var parts = SplitPayload(payload, chunk, target.Compression).Select(part => WirePart(target, part)).ToList();
+            var largest = parts.Max(static part => part.Length);
+            if (largest <= splitThresholdBytes) return parts;
+            chunk = (int)((long)chunk * (splitThresholdBytes - overhead) / (largest - overhead)) / 3 * 3 - 3;
+        }
+        throw new ArgumentOutOfRangeException(nameof(splitThresholdBytes), splitThresholdBytes,
+            $"A split threshold of {splitThresholdBytes} bytes is too small for endpoint '{target.Endpoint}': the envelope of one part takes {overhead} bytes, so the threshold must be at least {overhead + 4}.");
+    }
+
+    /// <summary>One part as it is written to the endpoint: its envelope, protected when the endpoint protects payloads.</summary>
+    private byte[] WirePart(PartTarget target, SplitMessage part)
+        => ProtectFor(target.Endpoint, SerializeOutgoing(new MessageContext<SplitMessage>
+        {
+            Message = part,
+            Address = EndpointAddress.Create(target.Endpoint),
+            Created = target.Created
+        }));
 
     /// <summary>The compressed bytes and the codec name, or the original bytes and null when compression doesn't make them smaller (e.g. already-compressed or binary data).</summary>
     private (byte[] Payload, string? CompressionName) TryCompress(byte[] message)
@@ -304,10 +335,10 @@ internal sealed partial class NymBrokerImpl
         return compressed.Length < message.Length ? (compressed, _compressor.Name) : (message, null);
     }
 
-    /// <summary>Splits the payload into <see cref="SplitMessage"/> parts of at most <paramref name="threshold"/> bytes, each tagged with the compression used.</summary>
-    private List<SplitMessage> SplitPayload(byte[] payload, int threshold, string? compressionName)
+    /// <summary>Splits the payload into <see cref="SplitMessage"/> parts of at most <paramref name="chunkBytes"/> raw bytes, each tagged with the compression used.</summary>
+    private List<SplitMessage> SplitPayload(byte[] payload, int chunkBytes, string? compressionName)
     {
-        var parts = _splitter.Split(payload, new DefaultSplitCondition(threshold)).ToList();
+        var parts = _splitter.Split(payload, new DefaultSplitCondition(chunkBytes)).ToList();
         if (parts.Count == 0)
         {
             // Compression alone brought the payload under the threshold, so the splitter saw nothing to do. It still

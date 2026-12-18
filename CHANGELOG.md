@@ -8,6 +8,10 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 - `DeadLetterReasons.DecompressionFailed`, for a split message whose reassembled bytes can't be decompressed (#186).
 
+### Changed
+
+- `splitThresholdBytes` is now the largest message written to the endpoint: every part, with its envelope, Base64 encoding and payload protection, is at most that size, and a message is split when its envelope as written is larger (#187). Before, the threshold limited only the raw chunk, so each part was about 1.34 × the threshold plus its envelope (more with payload protection), and the documented `splitThresholdBytes: 200_000` for Azure Service Bus Standard still failed with `MessageSizeExceeded`. Senders now produce more, smaller parts for the same threshold; the wire format is unchanged, so older receivers reassemble them. A threshold too small to hold one part's envelope throws `ArgumentOutOfRangeException`.
+
 ### Fixed
 
 - When a broker was started again after a normal stop, messages that arrived during that start were processed at once instead of waiting for the start to finish, because the completed gate of the earlier start was reused (#188). If that start then failed, those messages had already been processed and settled; on a first start they get `Retry`. Every start now holds messages until it has finished.
