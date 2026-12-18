@@ -63,6 +63,7 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
     private PostgresEndPoint(string name, PostgresSettings settings, ILogger<PostgresEndPoint> logger, EndpointMode mode,
         Lazy<NpgsqlDataSource> dataSource, bool ownsDataSource)
     {
+        PostgresQueueSql.ValidateTableNameLength(settings.TableName);
         _name = name;
         Mode = mode;
         _settings = settings;

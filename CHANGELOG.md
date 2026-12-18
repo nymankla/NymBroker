@@ -11,6 +11,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ### Changed
 
+- A PostgreSQL endpoint `TableName` longer than 47 bytes (a schema and its dot included) now throws `ArgumentException` at registration and when the endpoint is created (#202). PostgreSQL cuts every name to 63 bytes with only a notice, so the index names derived from a longer table name collided and some indexes were silently never created; from 63 bytes the deferred table got the queue table's own name, and deferred posts failed. Migration: an endpoint with a longer `TableName` no longer starts; rename the table (its indexes were incomplete anyway) and set the new name.
 - A `BatchSize` below 1 on a SQL endpoint (or any `LeasedQueueListener`) now throws `ArgumentException` when the endpoint is created (#204). With 0 every claim returned nothing, so the queue stalled without an error; with -1 every poll failed. Migration: an endpoint configured with 0 or less no longer starts; set `BatchSize` to 1 or more, or leave it out for the default of 10.
 
 ## [0.33.0] - 2026-12-18
