@@ -49,7 +49,7 @@ Turn on TLS and use the broker's TLS port:
     Password        = builder.Configuration["Rabbit:Password"],
     VirtualHost     = "orders",
     ReadQueueName   = "orders.in"
-})
+}, EndpointMode.ReadOnly)                                    // consumes only, so no WriteQueueName
 ```
 
 | Setting | Meaning |

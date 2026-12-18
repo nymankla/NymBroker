@@ -473,7 +473,8 @@ public sealed class BuilderConfigurationTests
             Endpoints =
             [
                 new EndPointConfiguration { Name = "Pg", Type = "postgres", Config = ConfigWith(PlaceholderConnectionStrings.Postgres) },
-                new EndPointConfiguration { Name = "Rabbit", Type = "RabbitMq" }
+                new EndPointConfiguration { Name = "Rabbit", Type = "RabbitMq", Config = System.Text.Json.JsonSerializer.SerializeToElement(
+                    new Dictionary<string, string> { ["readQueueName"] = "q", ["writeQueueName"] = "q" }) }
             ]
         };
         var services = new ServiceCollection();
