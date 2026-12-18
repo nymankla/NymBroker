@@ -148,7 +148,8 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         RequireRabbitMq();
         var logger = new CapturingLogger<RabbitMqEndPoint>();
         var ep = new RabbitMqEndPoint("RabbitTls",
-            new RabbitMqSettings { HostName = Host!, Port = 5672, UseTls = true, ReadQueueName = _queue, ReconnectDelaySeconds = 1 }, logger);
+            new RabbitMqSettings { HostName = Host!, Port = 5672, UseTls = true, ReadQueueName = _queue, ReconnectDelaySeconds = 1 }, logger,
+            EndpointMode.ReadOnly);
         _endpoints.Add(ep);
 
         await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), TestContext.Current.CancellationToken);
@@ -380,6 +381,43 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         Assert.Contains("PrefetchCount", ex.Message);
     }
 
+    public static TheoryData<EndpointMode, string?, string?, string> MissingQueueNames => new()
+    {
+        { EndpointMode.ReadWrite, "q", null, "WriteQueueName" },
+        { EndpointMode.ReadWrite, null, "q", "ReadQueueName" },
+        { EndpointMode.WriteOnly, "q", " ", "WriteQueueName" },
+        { EndpointMode.ReadOnly, "", "q", "ReadQueueName" },
+    };
+
+    [Theory]
+    [MemberData(nameof(MissingQueueNames))]
+    public void QueueName_TheModeNeeds_IsMissing_Throws(EndpointMode mode, string? readQueue, string? writeQueue, string missing)
+    {
+        // #215: an empty name made RabbitMQ declare a server-named queue, so posts vanished and the listener received nothing.
+        var settings = new RabbitMqSettings { ReadQueueName = readQueue ?? "", WriteQueueName = writeQueue ?? "" };
+
+        var ex = Assert.Throws<InvalidOperationException>(() => new RabbitMqEndPoint("Rabbit", settings, new CapturingLogger<RabbitMqEndPoint>(), mode));
+
+        Assert.Contains(missing, ex.Message);
+        Assert.Contains("'Rabbit'", ex.Message);
+    }
+
+    [Theory]
+    [InlineData(EndpointMode.ReadOnly)]
+    [InlineData(EndpointMode.WriteOnly)]
+    public async Task QueueName_TheModeDoesNotUse_MayBeEmpty(EndpointMode mode)
+    {
+        var settings = new RabbitMqSettings
+        {
+            ReadQueueName = mode == EndpointMode.ReadOnly ? "q" : "",
+            WriteQueueName = mode == EndpointMode.WriteOnly ? "q" : ""
+        };
+
+        await using var ep = new RabbitMqEndPoint("Rabbit", settings, new CapturingLogger<RabbitMqEndPoint>(), mode);
+
+        Assert.Equal(mode, ep.Mode);
+    }
+
     // --- Helpers ---
 
     /// <summary>An ack for an unknown tag makes the server close the channel, the same way its consumer timeout does.</summary>
@@ -478,7 +516,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         var b = Assert.IsType<RabbitMqEndPoint>(sp.GetRequiredKeyedService<IEndPoint>("B"));
 
         Assert.Same(a.Connections, b.Connections);
-        await using var direct = new RabbitMqEndPoint("C", new RabbitMqSettings(), new CapturingLogger<RabbitMqEndPoint>());
+        await using var direct = new RabbitMqEndPoint("C", new RabbitMqSettings { ReadQueueName = "c", WriteQueueName = "c" }, new CapturingLogger<RabbitMqEndPoint>());
         Assert.NotSame(a.Connections, direct.Connections);
     }
 

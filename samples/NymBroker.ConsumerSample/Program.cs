@@ -30,7 +30,7 @@ var host = Host.CreateDefaultBuilder(args)
                 {
                     HostName      = "localhost",
                     ReadQueueName = "consumer.sample"
-                });
+                }, NymBroker.Core.Endpoint.EndpointMode.ReadOnly);
                 break;
 
             default: // sqlite

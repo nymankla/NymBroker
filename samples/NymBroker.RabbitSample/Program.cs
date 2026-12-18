@@ -36,7 +36,7 @@ var rabbitSettings = new RabbitMqSettings
 var endpointMode = mode switch
 {
     "producer" => NymBroker.Core.Endpoint.EndpointMode.WriteOnly,
-    "consumer" => NymBroker.Core.Endpoint.EndpointMode.ReadWrite,
+    "consumer" => NymBroker.Core.Endpoint.EndpointMode.ReadOnly,
     _          => NymBroker.Core.Endpoint.EndpointMode.ReadWrite,
 };
 

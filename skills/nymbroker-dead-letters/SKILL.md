@@ -92,7 +92,7 @@ Its messages carry `context.DeadLetter` filled from Service Bus's reason and des
 
 ### RabbitMQ
 
-Check the queue has `x-dead-letter-exchange` set; dead letters are in the queue bound to that exchange. Read them with a separate `RabbitMqEndPoint` (`ReadQueueName` = the dead-letter queue) and a replay consumer, or shovel them back in the management UI.
+Check the queue has `x-dead-letter-exchange` set; dead letters are in the queue bound to that exchange. Read them with a separate `RabbitMqEndPoint` (`ReadQueueName` = the dead-letter queue, `EndpointMode.ReadOnly`) and a replay consumer, or shovel them back in the management UI.
 
 ## 4. Replay consumer
 

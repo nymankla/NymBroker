@@ -57,8 +57,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     {
         _connections = connections;
         _ownsConnections = ownsConnections;
-        if (settings.PrefetchCount is < 0 or > ushort.MaxValue)
-            throw new InvalidOperationException($"RabbitMQ endpoint '{name}': PrefetchCount must be between 0 and {ushort.MaxValue}.");
+        ValidateSettings(name, settings, mode);
 
         _name = name;
         Mode = mode;
@@ -459,6 +458,21 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
 
     /// <summary>The connection the publish channel was opened on (tests).</summary>
     internal IConnection? PublishConnection => _publishConnection;
+
+    /// <summary>
+    /// Throws for settings the endpoint can't work with. An empty queue name would make RabbitMQ declare a new
+    /// server-named queue: posts would be confirmed and routed nowhere, and the listener would consume from an empty
+    /// queue, both without an error (#215).
+    /// </summary>
+    private static void ValidateSettings(string name, RabbitMqSettings settings, EndpointMode mode)
+    {
+        if (settings.PrefetchCount is < 0 or > ushort.MaxValue)
+            throw new InvalidOperationException($"RabbitMQ endpoint '{name}': PrefetchCount must be between 0 and {ushort.MaxValue}.");
+        if (mode != EndpointMode.ReadOnly && string.IsNullOrWhiteSpace(settings.WriteQueueName))
+            throw new InvalidOperationException($"RabbitMQ endpoint '{name}': WriteQueueName is required when the endpoint can write (mode {mode}); use EndpointMode.ReadOnly for an endpoint that only consumes.");
+        if (mode != EndpointMode.WriteOnly && string.IsNullOrWhiteSpace(settings.ReadQueueName))
+            throw new InvalidOperationException($"RabbitMQ endpoint '{name}': ReadQueueName is required when the endpoint can read (mode {mode}); use EndpointMode.WriteOnly for an endpoint that only publishes.");
+    }
 
     internal static ConnectionFactory CreateConnectionFactory(RabbitMqSettings settings, string? connectionName = null) => new()
     {
