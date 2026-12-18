@@ -362,6 +362,40 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task UndecodableBody_IsLeftToRedrive_AndTheListenerKeepsHandlingOtherMessages()
+    {
+        // #212: a body marked as Base64 that isn't Base64 used to throw out of the batch and stop the listener.
+        var queue = await CreateQueueAsync();
+        var logger = new CapturingLogger<AwsSqsEndPoint>();
+        var ep = CreateEndPoint(queue, logger: logger);
+        var handled = new List<string>();
+        var good = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await _admin!.SendMessageAsync(new SendMessageRequest(queue.Url, "not base64 !!")
+        {
+            MessageAttributes = new() { ["nymbroker-encoding"] = new MessageAttributeValue { DataType = "String", StringValue = "base64" } }
+        }, Ct);
+        await ep.StartListeningAsync((raw, _) =>
+        {
+            lock (handled) handled.Add(Encoding.UTF8.GetString(raw));
+            good.TrySetResult();
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
+        }, Ct);
+
+        var deadLettered = await ReceiveOneAsync(queue.DeadLetterUrl!);
+        await ep.PostAsync("after"u8.ToArray(), Ct);
+        await good.Task.WaitAsync(Timeout, Ct);
+        var health = await ep.HealthCheckAsync(Ct);
+        await ep.StopListeningAsync();
+
+        Assert.Equal("not base64 !!", deadLettered.Body);
+        Assert.Equal(["after"], handled);
+        Assert.True(health.IsHealthy);
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Error && e.Message.Contains("could not be decoded"));
+        Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Critical);
+    }
+
+    [Fact]
     public async Task ThrowingHandler_CountsAsRetry_AndTheRedeliveryIsProcessed()
     {
         var queue = await CreateQueueAsync();
