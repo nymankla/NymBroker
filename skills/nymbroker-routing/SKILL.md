@@ -49,7 +49,7 @@ builder.Services.AddNymBroker()
 |---|---|
 | `.WhenFrom("X")` / `.WhenNotFrom("X")` | received on / not on endpoint X (one source filter per route; a second call replaces it) |
 | `.When(json => …)` | predicate on the **message payload** `JsonElement` (camelCase names, not the envelope) |
-| `.WhenMessageIsOlderThan(age)` | envelope `created` older than `age` |
+| `.WhenMessageIsOlderThan(age)` | envelope `created` older than `age`; a message without `created` never matches (newer than 0.32.0; before, it always matched) |
 | `.And(a, b)` / `.Or(a, b)` | condition objects from `NymBroker.Core.Route`: `JsonRouteCondition`, `FromRouteCondition`, `NotFromRouteCondition`, `MessageAgeRouteCondition`, `AndRouteCondition`, `OrRouteCondition` |
 
 - All conditions in one chain are **AND-ed**. Use `.Or(...)` for alternatives.

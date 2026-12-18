@@ -62,6 +62,54 @@ public sealed class MessageTtlTests
         return await reader.ReadToEndAsync();
     }
 
+    // --- A message whose age is unknown is not expired (#184) ---
+
+    /// <summary>A legacy-queue transformer that builds the context without setting <c>Created</c>.</summary>
+    private sealed class NoCreatedTransformer : Core.Transform.IInputTransformer
+    {
+        public RawMessageContext? Transform(ReadOnlySpan<byte> input, string? sourceEndpoint) => new()
+        {
+            Id = Guid.NewGuid(),
+            MessageType = MessageTypeName.Get(typeof(Report)),
+            RawMessage = System.Text.Json.JsonDocument.Parse(input.ToArray()).RootElement.Clone()
+        };
+    }
+
+    [Fact]
+    public async Task InputTransformerWithoutCreated_IsNotExpired()
+    {
+        var consumer = new ReportConsumer();
+        var dlq = new MemoryQueueEndPoint("DLQ");
+        var broker = BuildBroker(BuildServices(consumer), consumer, maxAge: TimeSpan.FromHours(1), dlq);
+        broker.AddInputTransformer(new NoCreatedTransformer(), "Legacy");
+
+        await broker.ProcessAsync("""{"Id":5}""", "Legacy", TestContext.Current.CancellationToken);
+
+        Assert.Equal(5, Assert.Single(consumer.Received).Id);
+        Assert.Empty(await DrainAsync(dlq));
+    }
+
+    [Fact]
+    public async Task EnvelopeWithoutCreated_IsNotExpired()
+    {
+        var consumer = new ReportConsumer();
+        var dlq = new MemoryQueueEndPoint("DLQ");
+        var broker = BuildBroker(BuildServices(consumer), consumer, maxAge: TimeSpan.FromHours(1), dlq);
+        var json = $$$"""{"id":"{{{Guid.NewGuid()}}}","messageType":"{{{MessageTypeName.Get(typeof(Report))}}}","message":{"Id":6}}""";
+
+        await broker.ProcessAsync(json, "In", TestContext.Current.CancellationToken);
+
+        Assert.Equal(6, Assert.Single(consumer.Received).Id);
+        Assert.Empty(await DrainAsync(dlq));
+    }
+
+    private static async Task<List<string>> DrainAsync(MemoryQueueEndPoint endpoint)
+    {
+        var items = new List<string>();
+        await foreach (var item in endpoint.ReadAsync(TestContext.Current.CancellationToken)) items.Add(item);
+        return items;
+    }
+
     [Fact]
     public async Task ExpiredMessage_NotDeliveredToConsumer()
     {

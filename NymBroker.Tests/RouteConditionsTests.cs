@@ -124,6 +124,14 @@ public sealed class RouteConditionsTests
         Assert.False(condition.Evaluate(ctx, EmptyElement));
     }
 
+    [Fact]
+    public void MessageAgeRouteCondition_ReturnsFalse_WhenCreatedIsUnset()
+    {
+        // An unknown age is not "older than" anything (#184).
+        var condition = new MessageAgeRouteCondition(TimeSpan.FromMinutes(5));
+        Assert.False(condition.Evaluate(ContextWithCreated(default), EmptyElement));
+    }
+
     // --- AndRouteCondition ---
 
     [Fact]

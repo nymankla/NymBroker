@@ -270,11 +270,13 @@ internal sealed partial class NymBrokerImpl
     /// <summary>Records the message's age; if it is older than the maximum age, logs it and returns the dead-letter description.</summary>
     private string? CheckExpired(IMessageContext context, string? sourceEndpoint)
     {
+        // An input transformer or another producer may leave Created unset: the age is unknown, so the message is
+        // neither measured nor expired (#184). Negative ages are clock skew between hosts.
+        if (context.Created == default) return null;
+
         var age = _time.GetUtcNow().UtcDateTime - context.Created;
-        // A transformer may leave Created unset; negative ages are clock skew between hosts.
-        if (context.Created != default)
-            NymBrokerDiagnostics.MessageAge.Record(Math.Max(0, age.TotalSeconds),
-                new KeyValuePair<string, object?>("source", sourceEndpoint));
+        NymBrokerDiagnostics.MessageAge.Record(Math.Max(0, age.TotalSeconds),
+            new KeyValuePair<string, object?>("source", sourceEndpoint));
 
         if (!(age > _maxMessageAge)) return null;
 
