@@ -128,22 +128,29 @@ internal static class SqlServerQueueSql
         """;
 
     /// <summary>
-    /// Moves up to <c>@batchSize</c> due messages to the queue in one transaction and returns how many. Through a table
-    /// variable, because <c>OUTPUT INTO</c> cannot write to a table with a CHECK constraint.
+    /// Moves up to <c>@batchSize</c> due messages to the queue in one transaction and returns how many: the earliest due
+    /// first, inserted in due order, so they get their <c>queue_id</c> (the order they are handled in) by due time (#205).
+    /// <c>DELETE TOP</c> takes no <c>ORDER BY</c>, so the rows are picked by an ordered CTE; the due index holds
+    /// <c>deferred_id</c> as its clustered key, so the order needs no sort. Through a table variable, because
+    /// <c>OUTPUT INTO</c> cannot write to a table with a CHECK constraint.
     /// </summary>
     internal static string PromoteDue(string tableName) => $"""
         SET NOCOUNT ON;
         SET XACT_ABORT ON;
-        DECLARE @due TABLE (message_id UNIQUEIDENTIFIER NOT NULL, payload VARBINARY(MAX) NOT NULL);
+        DECLARE @due TABLE (deliver_at_utc DATETIME2(7) NOT NULL, deferred_id BIGINT NOT NULL, message_id UNIQUEIDENTIFIER NOT NULL, payload VARBINARY(MAX) NOT NULL);
         DECLARE @moved INT;
         BEGIN TRANSACTION;
-        DELETE TOP (@batchSize) FROM {DeferredTable(tableName)} WITH (UPDLOCK, READPAST, ROWLOCK)
-        OUTPUT deleted.message_id, deleted.payload INTO @due (message_id, payload)
-        WHERE deliver_at_utc <= SYSUTCDATETIME();
+        WITH next AS (
+            SELECT TOP (@batchSize) deliver_at_utc, deferred_id, message_id, payload
+            FROM {DeferredTable(tableName)} WITH (UPDLOCK, READPAST, ROWLOCK)
+            WHERE deliver_at_utc <= SYSUTCDATETIME()
+            ORDER BY deliver_at_utc, deferred_id)
+        DELETE FROM next
+        OUTPUT deleted.deliver_at_utc, deleted.deferred_id, deleted.message_id, deleted.payload INTO @due (deliver_at_utc, deferred_id, message_id, payload);
         SET @moved = @@ROWCOUNT;
         IF @moved > 0
             INSERT INTO {QuoteQualifiedIdentifier(tableName)} (message_id, status, created_at_utc, attempt_count, payload)
-            SELECT message_id, {Pending}, SYSUTCDATETIME(), 0, payload FROM @due;
+            SELECT message_id, {Pending}, SYSUTCDATETIME(), 0, payload FROM @due ORDER BY deliver_at_utc, deferred_id;
         COMMIT TRANSACTION;
         SELECT @moved;
         """;

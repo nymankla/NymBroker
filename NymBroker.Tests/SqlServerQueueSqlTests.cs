@@ -89,6 +89,20 @@ public sealed class SqlServerQueueSqlTests
         Assert.Contains("(@messageId, 0, SYSUTCDATETIME(), 0, @payload)", sql);
     }
 
+    // #205: DELETE TOP takes no ORDER BY and the insert had none, so the due order was up to the plan. The integration
+    // test Deferred_Overdue_AreHandledInDueTimeOrder passes on the old SQL too (the plan happens to read the due index
+    // in order), so this checks the SQL states the order.
+    [Fact]
+    public void PromoteDue_PicksAndInsertsTheEarliestDueFirst()
+    {
+        var sql = SqlServerQueueSql.PromoteDue("orders");
+
+        Assert.Contains("SELECT TOP (@batchSize) deliver_at_utc, deferred_id, message_id, payload", sql);
+        Assert.Contains("ORDER BY deliver_at_utc, deferred_id)\n", sql.ReplaceLineEndings("\n"));
+        Assert.EndsWith("FROM @due ORDER BY deliver_at_utc, deferred_id;", sql.ReplaceLineEndings("\n").Split('\n').Single(l => l.Contains("FROM @due", StringComparison.Ordinal)).Trim());
+        Assert.DoesNotContain("DELETE TOP", sql);
+    }
+
     [Fact]
     public void FinalizeAndClaim_IsOneTransactionalBatch()
     {
