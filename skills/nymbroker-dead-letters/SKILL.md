@@ -88,7 +88,7 @@ Add a second endpoint on the same queue (or topic + subscription) that reads the
 })
 ```
 
-Its messages carry `context.DeadLetter` filled from Service Bus's reason and description. Returning normally **removes** the message from the DLQ; throwing abandons it (it stays). Run this endpoint only when replaying, or in a separate admin process, unless an automatic policy is intended. Service Bus Explorer in the Azure portal also shows and resubmits DLQ messages.
+Its messages carry `context.DeadLetter` filled from Service Bus's reason and description. Returning normally **removes** the message from the DLQ. Throwing leaves it there: it is delivered again when its lock expires (`LockDuration`, 1 minute by default), and after 10 failed attempts by this endpoint it is removed with an Error log, since Service Bus can't dead-letter it again. Run this endpoint only when replaying, or in a separate admin process, unless an automatic policy is intended. Service Bus Explorer in the Azure portal also shows and resubmits DLQ messages.
 
 ### RabbitMQ
 

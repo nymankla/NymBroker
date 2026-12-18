@@ -23,7 +23,10 @@ public sealed class AzureServiceBusSettings
 
     public string? SubscriptionName { get; set; }
 
-    /// <summary>Receive from the entity's dead-letter sub-queue instead of the entity itself (for repair / replay endpoints).</summary>
+    /// <summary>
+    /// Receive from the entity's dead-letter sub-queue instead of the entity itself (for repair / replay endpoints). A message
+    /// whose handling fails there is delivered again when its lock expires, and removed after 10 failed attempts.
+    /// </summary>
     public bool ReadDeadLetterQueue { get; set; }
 
     /// <summary>Messages handled in parallel. Values above 1 give up ordering.</summary>

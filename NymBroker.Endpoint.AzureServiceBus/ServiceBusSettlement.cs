@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Logging;
 using NymBroker.Core.Endpoint;
@@ -21,11 +22,42 @@ internal sealed class ProcessMessageEventArgsSettler(ProcessMessageEventArgs arg
         => args.DeadLetterMessageAsync(args.Message, reason, description, ct);
 }
 
-/// <summary>The endpoint a message is settled for: where to log, and whether it reads the dead-letter queue.</summary>
-internal sealed record ServiceBusSettlementEndpoint(ILogger Logger, string Name, bool ReadingDeadLetterQueue);
+/// <summary>
+/// The endpoint a message is settled for: where to log, and, when it reads the dead-letter queue, the failed attempts
+/// of the messages read from it (null otherwise).
+/// </summary>
+internal sealed record ServiceBusSettlementEndpoint(ILogger Logger, string Name, DeadLetterQueueRetries? DeadLetterQueue);
 
 /// <summary>One received message to settle.</summary>
-internal readonly record struct ServiceBusSettlementMessage(IServiceBusMessageSettler Settler, string? MessageId, int DeliveryCount);
+internal readonly record struct ServiceBusSettlementMessage(IServiceBusMessageSettler Settler, string? MessageId, int DeliveryCount,
+    long SequenceNumber);
+
+/// <summary>
+/// Counts the failed attempts of each message read from a dead-letter queue, by sequence number (#213). Service Bus
+/// never dead-letters a message that is already in the dead-letter queue, so nothing else ends its retries. Its
+/// <c>DeliveryCount</c> can't be used: it carries the count from the queue it was dead-lettered from (a message moved
+/// for MaxDeliveryCountExceeded arrives already past the limit), and the emulator doesn't raise it on an abandon. The
+/// count is in memory, so a restart starts it again.
+/// </summary>
+internal sealed class DeadLetterQueueRetries
+{
+    /// <summary>How many times a message read from the dead-letter queue may fail before it is removed.</summary>
+    internal const int MaxAttempts = 10;
+
+    private readonly ConcurrentDictionary<long, int> _attempts = new();
+
+    /// <summary>Records a failed attempt; true, and forgotten, once the message has failed <see cref="MaxAttempts"/> times.</summary>
+    public bool FailedTooOften(long sequenceNumber, out int attempts)
+    {
+        attempts = _attempts.AddOrUpdate(sequenceNumber, 1, static (_, count) => count + 1);
+        if (attempts < MaxAttempts) return false;
+        Forget(sequenceNumber);
+        return true;
+    }
+
+    /// <summary>The message was settled: its count is no longer needed.</summary>
+    public void Forget(long sequenceNumber) => _attempts.TryRemove(sequenceNumber, out _);
+}
 
 /// <summary>Maps a <see cref="ProcessResult"/> to a Service Bus settlement.</summary>
 internal static class ServiceBusSettlement
@@ -37,10 +69,39 @@ internal static class ServiceBusSettlement
     internal static Task SettleAsync(ProcessResult result, ServiceBusSettlementEndpoint endpoint, ServiceBusSettlementMessage message,
         CancellationToken ct) => result switch
         {
-            ProcessResult.Completed => message.Settler.CompleteAsync(ct),
-            ProcessResult.Retry retry => AbandonAsync(retry, endpoint, message, ct),
+            ProcessResult.Completed => CompleteAsync(endpoint, message, ct),
+            ProcessResult.Retry retry => endpoint.DeadLetterQueue is { } retries
+                ? RetryFromDeadLetterQueueAsync(retry, retries, endpoint, message, ct)
+                : AbandonAsync(retry, endpoint, message, ct),
             ProcessResult.DeadLetter dead => DeadLetterAsync(dead, endpoint, message, ct)
         };
+
+    private static Task CompleteAsync(ServiceBusSettlementEndpoint endpoint, ServiceBusSettlementMessage message, CancellationToken ct)
+    {
+        endpoint.DeadLetterQueue?.Forget(message.SequenceNumber);
+        return message.Settler.CompleteAsync(ct);
+    }
+
+    /// <summary>
+    /// A message from the dead-letter queue is not abandoned, which would deliver it again at once, forever (#213): it is
+    /// left locked, so it comes back when the lock expires (<c>LockDuration</c>), and is removed after
+    /// <see cref="DeadLetterQueueRetries.MaxAttempts"/> failed attempts.
+    /// </summary>
+    private static Task RetryFromDeadLetterQueueAsync(ProcessResult.Retry retry, DeadLetterQueueRetries retries,
+        ServiceBusSettlementEndpoint endpoint, ServiceBusSettlementMessage message, CancellationToken ct)
+    {
+        ProcessResult result = retry;
+        if (retries.FailedTooOften(message.SequenceNumber, out var attempts))
+        {
+            endpoint.Logger.LogError("Message {MessageId} read from the dead-letter queue of endpoint '{Name}' failed {Attempts} times and is removed: {Failure}",
+                message.MessageId, endpoint.Name, attempts, result.FailureText);
+            return message.Settler.CompleteAsync(ct);
+        }
+
+        endpoint.Logger.LogWarning("Message {MessageId} read from the dead-letter queue of endpoint '{Name}' failed (attempt {Attempt} of {MaxAttempts}); it is delivered again when its lock expires: {Failure}",
+            message.MessageId, endpoint.Name, attempts, DeadLetterQueueRetries.MaxAttempts, result.FailureText);
+        return Task.CompletedTask;
+    }
 
     /// <summary>
     /// Abandons the message so Service Bus redelivers it; the entity's MaxDeliveryCount dead-letters it (reason
@@ -59,9 +120,10 @@ internal static class ServiceBusSettlement
         CancellationToken ct)
     {
         ProcessResult result = dead;
-        var (logger, endpointName, readingDeadLetterQueue) = endpoint;
-        if (readingDeadLetterQueue)
+        var (logger, endpointName, deadLetterQueue) = endpoint;
+        if (deadLetterQueue is not null)
         {
+            deadLetterQueue.Forget(message.SequenceNumber);
             // Already in the dead-letter queue: dead-lettering again isn't possible, so remove it and say so.
             logger.LogWarning("Message {MessageId} read from the dead-letter queue of endpoint '{Name}' still cannot be processed and is removed: {Failure}",
                 message.MessageId, endpointName, result.FailureText);

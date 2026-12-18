@@ -22,6 +22,7 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
     // False when the client comes from the builder's shared ServiceBusClients (#138), which disposes it.
     private readonly bool _ownsClient;
     private readonly Lazy<ServiceBusSender> _sender;
+    private readonly DeadLetterQueueRetries? _deadLetterQueueRetries;
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
     private ServiceBusProcessor? _processor;
@@ -43,6 +44,7 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
         settings.Validate(name);
         _name = name;
         _settings = settings;
+        _deadLetterQueueRetries = settings.ReadDeadLetterQueue ? new DeadLetterQueueRetries() : null;
         _logger = logger;
         Mode = mode;
 
@@ -217,6 +219,11 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
         _lifecycleLock.Dispose();
     }
 
+    private Task SettleAsync(ProcessResult result, ProcessMessageEventArgs args)
+        => ServiceBusSettlement.SettleAsync(result, new ServiceBusSettlementEndpoint(_logger, _name, _deadLetterQueueRetries),
+            new ServiceBusSettlementMessage(new ProcessMessageEventArgsSettler(args), args.Message.MessageId, args.Message.DeliveryCount,
+                args.Message.SequenceNumber), CancellationToken.None);
+
     private async Task OnMessageAsync(ProcessMessageEventArgs args, Func<byte[], CancellationToken, Task<ProcessResult>> handler)
     {
         var message = args.Message;
@@ -237,8 +244,7 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
             // Not args.CancellationToken: stopping the processor cancels it, and a handled message must still be settled —
             // otherwise a stop right after the handler finished would leave it in the queue to be delivered again.
             // StopProcessingAsync waits for this handler (settlement included), and the SDK's TryTimeout bounds the call.
-            await ServiceBusSettlement.SettleAsync(result, new ServiceBusSettlementEndpoint(_logger, _name, _settings.ReadDeadLetterQueue),
-                new ServiceBusSettlementMessage(new ProcessMessageEventArgsSettler(args), message.MessageId, message.DeliveryCount), CancellationToken.None);
+            await SettleAsync(result, args);
         }
         catch (Exception ex)
         {
