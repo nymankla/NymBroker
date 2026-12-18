@@ -133,7 +133,7 @@ A topic is triggered in two ways:
 
 Subscribers:
 
-- `ISubscribe<T>` is the topic counterpart of `IConsume<T>`; register them with `SubscribeWith<T>()` (or `AddSubscriber<T>()`). Each topic can have any number.
+- `ISubscribe<T>` is the topic counterpart of `IConsume<T>`; register them with `SubscribeWith<T>()` (or `AddSubscriber<T>()`). Each topic can have any number. One class may implement `ISubscribe<T>` for several types and subscribe to each of those topics: each topic calls the `ReceiveAsync` for its own message type.
 - Subscribers of one delivery run one after another in a shared DI scope. If one throws, the others still run; afterwards the delivery counts as failed and is retried or dead-lettered like a consumer failure ([Reliability](reliability.md)).
 - When a topic posts a copy to an endpoint the broker also listens on, guard it like a route so the copy doesn't trigger the topic again: `.When(new NotFromRouteCondition("Audit"))`.
 

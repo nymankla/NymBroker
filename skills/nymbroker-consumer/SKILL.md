@@ -100,6 +100,7 @@ builder.Services.AddNymBroker()
 - Every `OrderCreated` received on any endpoint (or `PublishAsync(message)`) goes to the topic's subscribers; `PublishAsync("orders.created", message)` targets the topic directly.
 - A message that matches a topic or route is **not** also given to a consumer — pick one model per message type.
 - Subscribers of one delivery run in sequence in a shared scope; if any throws, the whole delivery is retried, so each subscriber must be idempotent.
+- One subscriber class may implement `ISubscribe<T>` for several types and be subscribed to each of those topics; each topic calls the `ReceiveAsync` for its own type. Up to 0.32.0 one of the two topics failed with `InvalidCastException`, so on older versions use one class per topic.
 
 ## 5. Test it
 

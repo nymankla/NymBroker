@@ -99,7 +99,7 @@ internal sealed partial class NymBrokerImpl
             context.MessageType ?? (message != null ? MessageTypeName.Get(message.GetType()) : "unknown"), source, ct);
 
         if (message != null && topic.SubscriberDispatchers.Count > 0)
-            await _subscriberDispatcher.DispatchAsync(topic.SubscriberDispatchers, message, context, ct);
+            await _subscriberDispatcher.DispatchAsync(topic.SubscriberDispatchers, topic.MessageType, message, context, ct);
     }
 
     /// <summary>
