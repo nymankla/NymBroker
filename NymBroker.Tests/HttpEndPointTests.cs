@@ -45,6 +45,7 @@ public sealed class HttpEndPointTests
         { "bad health url", new HttpSettings { Url = Url, HealthCheckUrl = "health" } },
         { "empty secret", new HttpSettings { Url = Url, SigningSecret = "" } },
         { "invalid header name", new HttpSettings { Url = Url, Headers = { ["X Api Key"] = "v" } } },
+        { "negative redirects", new HttpSettings { Url = Url, MaxRedirects = -1 } },
     };
 
     [Theory]
@@ -389,33 +390,234 @@ public sealed class HttpEndPointTests
         Assert.DoesNotContain("pw", ex.Message);
     }
 
-    [Fact]
-    public async Task Redirect_IsAFailure_AndTheTargetIsNotPostedAsAGet()
-    {
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Logging.ClearProviders();
-        await using var app = builder.Build();
-        var targetMethods = new List<string>();
-        app.MapPost("/redirect", () => Results.Redirect("/target"));
-        app.MapMethods("/target", ["GET", "POST"], (HttpContext ctx) =>
-        {
-            lock (targetMethods) targetMethods.Add(ctx.Request.Method);
-            return Results.Ok();
-        });
-        await app.StartAsync(Ct);
-        var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+    // =====================================================================
+    // Redirects (#180)
+    // =====================================================================
 
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddNymBroker().AddHttpEndPoint("Hook", new HttpSettings { Url = address + "/redirect", MaxRetryAttempts = 0 }).Build();
-        await using var sp = services.BuildServiceProvider();
+    [Fact]
+    public async Task Redirect_ByDefault_IsAFailure_AndTheTargetIsNotPostedAsAGet()
+    {
+        await using var server = await RedirectServer.StartAsync();
+        await using var sp = RegisteredEndpoint(new HttpSettings { Url = server.Address + "/redirect", MaxRetryAttempts = 0 });
         var ep = sp.GetRequiredKeyedService<IEndPoint>("Hook");
 
         var ex = await Assert.ThrowsAsync<HttpRequestException>(() => ep.PostAsync(Envelope(Guid.NewGuid(), Guid.NewGuid()), Ct));
 
         Assert.Equal(HttpStatusCode.Found, ex.StatusCode);
-        Assert.Empty(targetMethods);
+        Assert.Empty(server.Received);
+    }
+
+    [Fact]
+    public async Task Redirect_WithMaxRedirects_IsFollowed_AsAPostWithTheBody()
+    {
+        await using var server = await RedirectServer.StartAsync();
+        await using var sp = RegisteredEndpoint(new HttpSettings { Url = server.Address + "/redirect", MaxRetryAttempts = 0, MaxRedirects = 1 });
+        var ep = sp.GetRequiredKeyedService<IEndPoint>("Hook");
+        var envelope = Envelope(Guid.NewGuid(), Guid.NewGuid());
+
+        await ep.PostAsync(envelope, Ct);
+
+        var (method, body) = Assert.Single(server.Received);
+        Assert.Equal("POST", method);
+        Assert.Equal(envelope, body);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.MovedPermanently)]
+    [InlineData(HttpStatusCode.Found)]
+    [InlineData(HttpStatusCode.TemporaryRedirect)]
+    [InlineData(HttpStatusCode.PermanentRedirect)]
+    public async Task Redirect_IsSentAgain_WithTheSameMethodBodyAndHeaders_AndANewSignature(HttpStatusCode status)
+    {
+        const string secret = "whsec_test";
+        var now = new DateTimeOffset(2026, 10, 12, 12, 0, 0, TimeSpan.Zero);
+        var (ep, handler) = Create(new HttpSettings { Url = Url, Method = "PUT", SigningSecret = secret, MaxRedirects = 1 }, new FixedTime(now),
+            responses: [status, HttpStatusCode.OK], locations: ["https://hooks.example.com/v2/orders", null]);
+        var id = Guid.NewGuid();
+        var envelope = Envelope(id, Guid.NewGuid());
+
+        await ep.PostAsync(envelope, Ct);
+
+        Assert.Equal(2, handler.Requests.Count);
+        var redirected = handler.Requests[1];
+        Assert.Equal(HttpMethod.Put, redirected.Method);
+        Assert.Equal("https://hooks.example.com/v2/orders", redirected.Uri.ToString());
+        Assert.Equal(envelope, redirected.Body);
+        Assert.Equal(id.ToString(), redirected.Headers["Idempotency-Key"]);
+        var t = now.ToUnixTimeSeconds();
+        var mac = Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes($"{t}.").Concat(envelope).ToArray()));
+        Assert.Equal($"t={t},v1={mac}", redirected.Headers["X-NymBroker-Signature"]);
+    }
+
+    [Fact]
+    public async Task Redirect_RelativeLocation_IsResolvedAgainstTheCurrentUrl()
+    {
+        var (ep, handler) = Create(new HttpSettings { Url = Url, MaxRedirects = 1 },
+            responses: [HttpStatusCode.TemporaryRedirect, HttpStatusCode.OK], locations: ["/v2/orders", null]);
+
+        await ep.PostAsync(Envelope(Guid.NewGuid(), Guid.NewGuid()), Ct);
+
+        Assert.Equal("https://hooks.example.com/v2/orders", handler.Requests[1].Uri.ToString());
+    }
+
+    [Fact]
+    public async Task Redirect_PastTheLimit_ThrowsWithTheStatus_AndIsNotRetried()
+    {
+        var (ep, handler) = Create(new HttpSettings { Url = Url, MaxRedirects = 2, RetryDelay = TimeSpan.Zero },
+            responses: [HttpStatusCode.Found], locations: ["/again"]);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => ep.PostAsync(Envelope(Guid.NewGuid(), Guid.NewGuid()), Ct));
+
+        Assert.Equal(HttpStatusCode.Found, ex.StatusCode);
+        Assert.Contains("redirect limit (2) reached", ex.Message);
+        Assert.Equal(3, handler.Requests.Count);   // Url + 2 redirects, no retry
+    }
+
+    [Fact]
+    public async Task Redirect_FromHttpsToHttp_IsRefused()
+    {
+        var (ep, handler) = Create(new HttpSettings { Url = Url, MaxRedirects = 3 },
+            responses: [HttpStatusCode.PermanentRedirect, HttpStatusCode.OK], locations: ["http://hooks.example.com/orders", null]);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => ep.PostAsync(Envelope(Guid.NewGuid(), Guid.NewGuid()), Ct));
+
+        Assert.Equal(HttpStatusCode.PermanentRedirect, ex.StatusCode);
+        Assert.Contains("from https to http refused", ex.Message);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Redirect_FromHttpToHttps_IsFollowed()
+    {
+        var (ep, handler) = Create(new HttpSettings { Url = "http://hooks.example.com/orders", MaxRedirects = 1 },
+            responses: [HttpStatusCode.PermanentRedirect, HttpStatusCode.OK], locations: [Url, null]);
+
+        await ep.PostAsync(Envelope(Guid.NewGuid(), Guid.NewGuid()), Ct);
+
+        Assert.Equal(Url, handler.Requests[1].Uri.ToString());
+    }
+
+    [Theory]
+    [InlineData("https://other.example.com/orders", false)]
+    [InlineData("https://hooks.example.com:8443/orders", false)]
+    [InlineData("/v2/orders", true)]
+    public async Task Redirect_ConfiguredHeaders_GoOnlyToTheOriginOfUrl(string location, bool sent)
+    {
+        var (ep, handler) = Create(new HttpSettings { Url = Url, MaxRedirects = 1, Headers = { ["X-Api-Key"] = "secret-key" } },
+            responses: [HttpStatusCode.TemporaryRedirect, HttpStatusCode.OK], locations: [location, null]);
+
+        await ep.PostAsync(Envelope(Guid.NewGuid(), Guid.NewGuid()), Ct);
+
+        var redirected = handler.Requests[1];
+        Assert.Equal(sent, redirected.Headers.ContainsKey("X-Api-Key"));
+        Assert.True(redirected.Headers.ContainsKey("Idempotency-Key"));
+    }
+
+    [Fact]
+    public async Task Redirect_SeeOther_IsNotFollowed()
+    {
+        var (ep, handler) = Create(new HttpSettings { Url = Url, MaxRedirects = 3 },
+            responses: [HttpStatusCode.SeeOther, HttpStatusCode.OK], locations: ["/result", null]);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => ep.PostAsync(Envelope(Guid.NewGuid(), Guid.NewGuid()), Ct));
+
+        Assert.Equal(HttpStatusCode.SeeOther, ex.StatusCode);
+        Assert.Single(handler.Requests);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.PermanentRedirect, true)]
+    [InlineData(HttpStatusCode.MovedPermanently, true)]
+    [InlineData(HttpStatusCode.Found, false)]
+    [InlineData(HttpStatusCode.TemporaryRedirect, false)]
+    public async Task Redirect_Permanent_LogsAWarning_WithoutTheQuery(HttpStatusCode status, bool warning)
+    {
+        var logger = new CapturingLogger<HttpEndPoint>();
+        var (ep, _) = Create(new HttpSettings { Url = Url, MaxRedirects = 1 }, logger: logger,
+            responses: [status, HttpStatusCode.OK], locations: ["https://hooks.example.com/v2/orders?token=secret", null]);
+
+        await ep.PostAsync(Envelope(Guid.NewGuid(), Guid.NewGuid()), Ct);
+
+        var warnings = logger.Entries.Where(e => e.Level == LogLevel.Warning).ToList();
+        Assert.Equal(warning ? 1 : 0, warnings.Count);
+        if (warning) Assert.Contains("https://hooks.example.com/v2/orders; update the configured URL", warnings[0].Message);
+        Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("secret"));
+    }
+
+    [Fact]
+    public async Task Redirect_ThenTransientFailure_TheRetryStartsAgainAtUrl()
+    {
+        var (ep, handler) = Create(new HttpSettings { Url = Url, MaxRedirects = 1, RetryDelay = TimeSpan.Zero },
+            responses: [HttpStatusCode.Found, HttpStatusCode.ServiceUnavailable, HttpStatusCode.OK], locations: ["/v2/orders", null]);
+
+        await ep.PostAsync(Envelope(Guid.NewGuid(), Guid.NewGuid()), Ct);
+
+        Assert.Equal([Url, "https://hooks.example.com/v2/orders", Url], handler.Requests.Select(r => r.Uri.ToString()));
+    }
+
+    [Fact]
+    public async Task Redirect_HealthCheck_FollowsTheRedirect()
+    {
+        var (ep, handler) = Create(new HttpSettings { Url = Url, HealthCheckUrl = "https://hooks.example.com/health", MaxRedirects = 1 },
+            responses: [HttpStatusCode.Found, HttpStatusCode.OK], locations: ["/healthz", null]);
+
+        var result = await ep.HealthCheckAsync(Ct);
+
+        Assert.True(result.IsHealthy);
+        Assert.Equal(["https://hooks.example.com/health", "https://hooks.example.com/healthz"], handler.Requests.Select(r => r.Uri.ToString()));
+        Assert.All(handler.Requests, r => Assert.Equal(HttpMethod.Get, r.Method));
+    }
+
+    [Fact]
+    public void MaxRedirects_IsReadFromConfiguration()
+    {
+        var settings = System.Text.Json.JsonSerializer.Deserialize("""{ "url": "https://x.example.com", "maxRedirects": 2 }""", HttpJsonContext.Default.HttpSettings);
+        Assert.Equal(2, settings!.MaxRedirects);
+    }
+
+    /// <summary>The endpoint as <c>AddHttpEndPoint</c> registers it, with the real handler (which follows no redirects).</summary>
+    private static ServiceProvider RegisteredEndpoint(HttpSettings settings)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNymBroker().AddHttpEndPoint("Hook", settings).Build();
+        return services.BuildServiceProvider();
+    }
+
+    /// <summary>Kestrel on a free port: POST <c>/redirect</c> answers 302 to <c>/target</c>, which records each method and body.</summary>
+    private sealed class RedirectServer : IAsyncDisposable
+    {
+        private readonly WebApplication _app;
+        private readonly List<(string Method, byte[] Body)> _received = [];
+
+        private RedirectServer(WebApplication app) => _app = app;
+
+        public string Address => _app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+
+        public IReadOnlyList<(string Method, byte[] Body)> Received
+        {
+            get { lock (_received) return [.. _received]; }
+        }
+
+        public static async Task<RedirectServer> StartAsync()
+        {
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            builder.Logging.ClearProviders();
+            var server = new RedirectServer(builder.Build());
+            server._app.MapPost("/redirect", () => Results.Redirect("/target"));
+            server._app.MapMethods("/target", ["GET", "POST"], async (HttpContext ctx) =>
+            {
+                using var body = new MemoryStream();
+                await ctx.Request.Body.CopyToAsync(body);
+                lock (server._received) server._received.Add((ctx.Request.Method, body.ToArray()));
+                return Results.Ok();
+            });
+            await server._app.StartAsync(Ct);
+            return server;
+        }
+
+        public ValueTask DisposeAsync() => _app.DisposeAsync();
     }
 
     [MessageName("tests.http.order")]
@@ -462,9 +664,10 @@ public sealed class HttpEndPointTests
     // =====================================================================
 
     private static (HttpEndPoint Endpoint, StubHandler Handler) Create(HttpSettings settings, TimeProvider? time = null,
-        CapturingLogger<HttpEndPoint>? logger = null, HttpStatusCode[]? responses = null, TimeSpan? retryAfter = null, Exception? throwFirst = null)
+        CapturingLogger<HttpEndPoint>? logger = null, HttpStatusCode[]? responses = null, TimeSpan? retryAfter = null, Exception? throwFirst = null,
+        string?[]? locations = null)
     {
-        var handler = new StubHandler { Responses = responses ?? [HttpStatusCode.OK], RetryAfter = retryAfter, ThrowFirst = throwFirst };
+        var handler = new StubHandler { Responses = responses ?? [HttpStatusCode.OK], RetryAfter = retryAfter, ThrowFirst = throwFirst, Locations = locations ?? [] };
         var client = new HttpClient(handler);
         var ep = new HttpEndPoint("Hook", settings, () => client, logger ?? new CapturingLogger<HttpEndPoint>(), time ?? TimeProvider.System);
         return (ep, handler);
@@ -472,12 +675,16 @@ public sealed class HttpEndPointTests
 
     private sealed record RecordedRequest(HttpMethod Method, Uri Uri, byte[] Body, string? ContentType, Dictionary<string, string> Headers, DateTime At);
 
-    /// <summary>Records each request and answers with the next scripted status (the last one repeats).</summary>
+    /// <summary>
+    /// Records each request and answers with the next scripted status (the last one repeats) and, where
+    /// <see cref="Locations"/> has one at the same index (the last one repeats), a <c>Location</c> header.
+    /// </summary>
     private sealed class StubHandler : HttpMessageHandler
     {
         private int _calls;
         public List<RecordedRequest> Requests { get; } = [];
         public HttpStatusCode[] Responses { get; init; } = [HttpStatusCode.OK];
+        public string?[] Locations { get; init; } = [];
         public TimeSpan? RetryAfter { get; init; }
         public Exception? ThrowFirst { get; init; }
         public bool Hang { get; init; }
@@ -496,6 +703,8 @@ public sealed class HttpEndPointTests
 
             var response = new HttpResponseMessage(Responses[Math.Min(call, Responses.Length - 1)]);
             if (RetryAfter is { } wait) response.Headers.RetryAfter = new RetryConditionHeaderValue(wait);
+            if (Locations.Length > 0 && Locations[Math.Min(call, Locations.Length - 1)] is { } location)
+                response.Headers.Location = new Uri(location, UriKind.RelativeOrAbsolute);
             return response;
         }
     }

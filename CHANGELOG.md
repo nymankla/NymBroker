@@ -4,10 +4,14 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- HTTP endpoint: `HttpSettings.MaxRedirects` (default 0) follows up to that many 301, 302, 307 and 308 redirects per attempt. Each is sent again with the same method, body and broker headers, and with a new signature (#180). A redirect from `https` to `http`, a 303 and a redirect past the limit are failures with that status. Configured `Headers` are sent only to the scheme, host and port of `Url`. A 301 or 308 logs a Warning to update `Url`. The health-check probe follows redirects too. An `HttpClient` passed to the public `HttpEndPoint` constructor should have `AllowAutoRedirect = false`.
+
 ### Fixed
 
 - HTTP endpoint: a configured header with the same name as one the broker sets (`Idempotency-Key`, `X-NymBroker-Message-Id`, `X-NymBroker-Message-Type`, `X-NymBroker-Correlation-Id`, `X-NymBroker-Signature`) was sent together with the broker's value, so a receiver saw two values. The broker's value now replaces it.
-- HTTP endpoint: a redirect (301, 302) turned the POST into a GET without its body, and the message was reported as delivered. Redirects are no longer followed, so a 3xx is a failure.
+- HTTP endpoint: a redirect (301, 302) turned the POST into a GET without its body, and the message was reported as delivered. Redirects are no longer followed by default, so a 3xx is a failure; set `MaxRedirects` to follow them with the body kept.
 - HTTP endpoint: a `Headers` entry with an invalid header name was dropped without a warning. Registration now fails with the name.
 - HTTP endpoint: the endpoint kept one `HttpClient` for its whole life, so handler rotation and DNS changes did not reach it. It now takes a client from `IHttpClientFactory` for each attempt.
 - HTTP endpoint: a `Retry-After` date was compared with the system clock rather than the broker's `TimeProvider`. Settings changed after registration were used, and validation and health-check messages showed the full URL, which can carry a token in its query. Settings are now copied, and messages show the URL without user info or query.

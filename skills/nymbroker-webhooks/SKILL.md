@@ -35,14 +35,15 @@ builder.Services.AddNymBroker()
         Timeout          = TimeSpan.FromSeconds(30),                      // per attempt
         MaxRetryAttempts = 3,                                             // timeouts, network errors, 408, 429, 5xx
         RetryDelay       = TimeSpan.FromSeconds(1),                       // exponential with jitter; Retry-After honoured (≤ 60 s)
-        HealthCheckUrl   = null                                           // set to a GET URL to probe it in health checks
+        HealthCheckUrl   = null,                                          // set to a GET URL to probe it in health checks
+        MaxRedirects     = 0                                              // > 0: follow 301/302/307/308 with the same method and body
     }, client => client.AddHttpMessageHandler<PartnerAuthHandler>())     // optional: OAuth tokens, proxy
     .Build();
 ```
 
 Or from configuration: type `"Http"` and `.WithHttp()`. Keep secrets out of `appsettings.json`.
 
-Every request carries `Idempotency-Key` (= message id), `X-NymBroker-Message-Id`, `-Message-Type` and `-Correlation-Id`, so the receiver can drop repeats. A 2xx is success; other statuses throw `HttpRequestException` (400/401 at once, transient ones after the retries).
+Every request carries `Idempotency-Key` (= message id), `X-NymBroker-Message-Id`, `-Message-Type` and `-Correlation-Id`, so the receiver can drop repeats. A 2xx is success; other statuses throw `HttpRequestException` (400/401 at once, transient ones after the retries). A 3xx is a failure unless `MaxRedirects` > 0; never `https` → `http`, and `Headers` go only to the host of `Url`.
 
 For a partner schema that differs from the message type, add an output transformer (**nymbroker-input-transformer** covers `IOutputTransformer`). For a rate-limited API add `LimitSendsTo("PartnerHook", …)` (**nymbroker-resilience**).
 

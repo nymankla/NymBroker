@@ -175,6 +175,7 @@ Connections use HTTPS with certificate verification; nothing to configure (only 
 - Use `https://` URLs; the server certificate is always verified (there is no setting to turn that off). Plain `http://` is for local development only.
 - **Signing.** With `SigningSecret` set, every request carries `X-NymBroker-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256>` over `"<t>." + body`. The receiver recomputes it with the same secret, compares in constant time and rejects timestamps more than a few minutes old (replays) — [NymBroker.WebhookSample](../samples/NymBroker.WebhookSample) has a verifier. Use a long random secret per receiver and rotate it like a password.
 - API keys and tokens go in `Headers` or, better, in a handler added through `AddHttpEndPoint`'s client configuration (refreshing OAuth tokens). Header values are never logged; keep them out of `queuesettings.json` — load them from a secret store.
+- **Redirects** are not followed unless `MaxRedirects` is above 0. When they are, the endpoint never follows `https` to `http`, and it sends `Headers` only to the scheme, host and port of `Url`. Handlers added through the client configuration run on every hop, so an auth handler should check the request's host before it adds a token.
 - **Receiving:** authenticate every webhook (signature or API key) before storing anything, limit the body size, and answer quickly (store, then `202`).
 
 ## SQLite

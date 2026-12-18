@@ -55,18 +55,24 @@ internal static class HttpRequestFactory
     private static string? StringOrNull(JsonElement root, string name)
         => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } s ? s : null;
 
-    internal static HttpRequestMessage Create(HttpSettings settings, byte[] message, DateTimeOffset now)
+    /// <summary>
+    /// The request for one message, sent to <paramref name="url"/>: <see cref="HttpSettings.Url"/>, or the target of a
+    /// redirect. The configured headers go only to the scheme, host and port of <see cref="HttpSettings.Url"/>, since
+    /// they can hold an API key; the broker's own headers and the signature go everywhere.
+    /// </summary>
+    internal static HttpRequestMessage Create(HttpSettings settings, byte[] message, DateTimeOffset now, Uri url)
     {
         var envelope = ReadEnvelope(message);
         var body = settings.BodyFormat == HttpBodyFormat.Payload && envelope.Payload is { } payload ? payload : message;
 
-        var request = new HttpRequestMessage(new HttpMethod(settings.Method.ToUpperInvariant()), settings.Url)
+        var request = new HttpRequestMessage(new HttpMethod(settings.Method.ToUpperInvariant()), url)
         {
             Content = new ByteArrayContent(body)
         };
         request.Content.Headers.ContentType = new MediaTypeHeaderValue(envelope.IsJson ? "application/json" : "application/octet-stream");
 
-        AddConfiguredHeaders(request, settings.Headers);
+        if (IsSameOrigin(url, new Uri(settings.Url)))
+            AddConfiguredHeaders(request, settings.Headers);
         AddEnvelopeHeaders(request, envelope);
 
         if (settings.SigningSecret is { } secret)
@@ -74,6 +80,10 @@ internal static class HttpRequestFactory
 
         return request;
     }
+
+    /// <summary>Same scheme, host and port.</summary>
+    internal static bool IsSameOrigin(Uri a, Uri b)
+        => Uri.Compare(a, b, UriComponents.SchemeAndServer, UriFormat.SafeUnescaped, StringComparison.OrdinalIgnoreCase) == 0;
 
     private static void AddConfiguredHeaders(HttpRequestMessage request, IEnumerable<KeyValuePair<string, string>> headers)
     {

@@ -47,29 +47,46 @@ public sealed class HttpSettings
     /// </summary>
     public string? HealthCheckUrl { get; set; }
 
+    /// <summary>
+    /// Redirects followed per attempt (301, 302, 307 and 308), each sent again with the same method, body and headers.
+    /// 0 (default): redirects are not followed and a 3xx response is a failure. A redirect from <c>https</c> to <c>http</c>
+    /// is never followed, and <see cref="Headers"/> are sent only to the scheme, host and port of <see cref="Url"/>.
+    /// </summary>
+    public int MaxRedirects { get; set; }
+
     internal static readonly string[] AllowedMethods = ["POST", "PUT", "PATCH"];
 
     /// <summary>Throws <see cref="InvalidOperationException"/> describing the first invalid setting.</summary>
     internal void Validate(string endpointName)
     {
-        void Fail(string message) => throw new InvalidOperationException($"HTTP endpoint '{endpointName}': {message}");
+        if ((RequestProblem() ?? LimitProblem()) is { } problem)
+            throw new InvalidOperationException($"HTTP endpoint '{endpointName}': {problem}");
+    }
 
+    /// <summary>What is wrong with the URLs, method, secret or header names, or null.</summary>
+    private string? RequestProblem()
+    {
         if (!IsHttpUrl(Url))
-            Fail($"Url '{DisplayUrl(Url)}' must be an absolute http or https URL.");
+            return $"Url '{DisplayUrl(Url)}' must be an absolute http or https URL.";
         if (!AllowedMethods.Contains(Method.ToUpperInvariant()))
-            Fail($"Method '{Method}' is not supported; use POST, PUT or PATCH.");
-        if (Timeout <= TimeSpan.Zero)
-            Fail("Timeout must be positive.");
-        if (MaxRetryAttempts < 0)
-            Fail("MaxRetryAttempts cannot be negative.");
-        if (RetryDelay < TimeSpan.Zero)
-            Fail("RetryDelay cannot be negative.");
+            return $"Method '{Method}' is not supported; use POST, PUT or PATCH.";
         if (HealthCheckUrl is not null && !IsHttpUrl(HealthCheckUrl))
-            Fail($"HealthCheckUrl '{DisplayUrl(HealthCheckUrl)}' must be an absolute http or https URL.");
+            return $"HealthCheckUrl '{DisplayUrl(HealthCheckUrl)}' must be an absolute http or https URL.";
         if (SigningSecret is { Length: 0 })
-            Fail("SigningSecret cannot be empty; leave it unset to disable signing.");
-        if (InvalidHeaderName() is { } invalid)
-            Fail($"Header name '{invalid}' is not valid.");
+            return "SigningSecret cannot be empty; leave it unset to disable signing.";
+        return InvalidHeaderName() is { } invalid ? $"Header name '{invalid}' is not valid." : null;
+    }
+
+    /// <summary>What is wrong with the timeout, retry or redirect limits, or null.</summary>
+    private string? LimitProblem()
+    {
+        if (Timeout <= TimeSpan.Zero)
+            return "Timeout must be positive.";
+        if (MaxRetryAttempts < 0)
+            return "MaxRetryAttempts cannot be negative.";
+        if (RetryDelay < TimeSpan.Zero)
+            return "RetryDelay cannot be negative.";
+        return MaxRedirects < 0 ? "MaxRedirects cannot be negative." : null;
     }
 
     private string? InvalidHeaderName()
@@ -96,6 +113,7 @@ public sealed class HttpSettings
         MaxRetryAttempts = MaxRetryAttempts,
         RetryDelay = RetryDelay,
         HealthCheckUrl = HealthCheckUrl,
+        MaxRedirects = MaxRedirects,
     };
 
     /// <summary>The URL without user info, query or fragment, for messages: those can carry credentials or tokens.</summary>

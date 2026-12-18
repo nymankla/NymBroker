@@ -20,7 +20,8 @@ public static class NymBrokerBuilderHttpExtensions
             snapshot.Validate(name);   // fail at registration, not at first resolve
             var clientName = HttpClientName(name);
             var client = builder.Services.AddHttpClient(clientName, c => c.Timeout = snapshot.Timeout)
-                // Redirects are not followed: a POST redirected with 301/302 would be re-sent as a GET without its body.
+                // The handler never follows redirects: it would re-send a POST redirected with 301/302 as a GET without its body.
+                // HttpEndPoint follows them itself, keeping the method and body, when MaxRedirects > 0.
                 .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
             configureClient?.Invoke(client);
 
