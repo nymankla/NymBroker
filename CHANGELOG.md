@@ -4,6 +4,14 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Fixed
+
+- HTTP endpoint: a configured header with the same name as one the broker sets (`Idempotency-Key`, `X-NymBroker-Message-Id`, `X-NymBroker-Message-Type`, `X-NymBroker-Correlation-Id`, `X-NymBroker-Signature`) was sent together with the broker's value, so a receiver saw two values. The broker's value now replaces it.
+- HTTP endpoint: a redirect (301, 302) turned the POST into a GET without its body, and the message was reported as delivered. Redirects are no longer followed, so a 3xx is a failure.
+- HTTP endpoint: a `Headers` entry with an invalid header name was dropped without a warning. Registration now fails with the name.
+- HTTP endpoint: the endpoint kept one `HttpClient` for its whole life, so handler rotation and DNS changes did not reach it. It now takes a client from `IHttpClientFactory` for each attempt.
+- HTTP endpoint: a `Retry-After` date was compared with the system clock rather than the broker's `TimeProvider`. Settings changed after registration were used, and validation and health-check messages showed the full URL, which can carry a token in its query. Settings are now copied, and messages show the URL without user info or query.
+
 ## [0.31.0] - 2026-12-15
 
 ### Fixed

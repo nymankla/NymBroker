@@ -2,6 +2,11 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NymBroker.Core.DI;
@@ -39,6 +44,7 @@ public sealed class HttpEndPointTests
         { "negative retries", new HttpSettings { Url = Url, MaxRetryAttempts = -1 } },
         { "bad health url", new HttpSettings { Url = Url, HealthCheckUrl = "health" } },
         { "empty secret", new HttpSettings { Url = Url, SigningSecret = "" } },
+        { "invalid header name", new HttpSettings { Url = Url, Headers = { ["X Api Key"] = "v" } } },
     };
 
     [Theory]
@@ -130,6 +136,37 @@ public sealed class HttpEndPointTests
         var (ep, handler) = Create(new HttpSettings { Url = Url });
         await ep.PostAsync(Envelope(Guid.NewGuid(), Guid.NewGuid()), Ct);
         Assert.False(Assert.Single(handler.Requests).Headers.ContainsKey("X-NymBroker-Signature"));
+    }
+
+    [Fact]
+    public async Task BrokerHeaders_ReplaceConfiguredHeadersOfTheSameName()
+    {
+        var (ep, handler) = Create(new HttpSettings
+        {
+            Url = Url,
+            SigningSecret = "whsec_test",
+            Headers = { ["Idempotency-Key"] = "configured", ["X-NymBroker-Message-Id"] = "configured", ["X-NymBroker-Signature"] = "forged" },
+        });
+        var id = Guid.NewGuid();
+
+        await ep.PostAsync(Envelope(id, Guid.NewGuid()), Ct);
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(id.ToString(), request.Headers["Idempotency-Key"]);
+        Assert.Equal(id.ToString(), request.Headers["X-NymBroker-Message-Id"]);
+        Assert.StartsWith("t=", request.Headers["X-NymBroker-Signature"]);
+    }
+
+    [Fact]
+    public async Task RawJson_IsSentAs_ApplicationJson_WithoutEnvelopeHeaders()
+    {
+        var (ep, handler) = Create(new HttpSettings { Url = Url });
+
+        await ep.PostAsync("[1,2]"u8.ToArray(), Ct);
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal("application/json", request.ContentType);
+        Assert.False(request.Headers.ContainsKey("Idempotency-Key"));
     }
 
     // =====================================================================
@@ -328,6 +365,59 @@ public sealed class HttpEndPointTests
         }
     }
 
+    [Fact]
+    public async Task SettingsChangedAfterConstruction_AreNotUsed()
+    {
+        var settings = new HttpSettings { Url = Url, RetryDelay = TimeSpan.Zero };
+        var (ep, handler) = Create(settings);
+        settings.Url = "ftp://elsewhere.example/x";
+
+        await ep.PostAsync(Envelope(Guid.NewGuid(), Guid.NewGuid()), Ct);
+
+        Assert.Equal(Url, Assert.Single(handler.Requests).Uri.ToString());
+    }
+
+    [Fact]
+    public void InvalidUrl_MessageOmitsUserInfoAndQuery()
+    {
+        var settings = new HttpSettings { Url = Url, HealthCheckUrl = "ftp://user:pw@hooks.example.com/health?token=secret" };
+
+        var ex = Assert.Throws<InvalidOperationException>(() => settings.Validate("Hook"));
+
+        Assert.Contains("ftp://hooks.example.com/health", ex.Message);
+        Assert.DoesNotContain("secret", ex.Message);
+        Assert.DoesNotContain("pw", ex.Message);
+    }
+
+    [Fact]
+    public async Task Redirect_IsAFailure_AndTheTargetIsNotPostedAsAGet()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        await using var app = builder.Build();
+        var targetMethods = new List<string>();
+        app.MapPost("/redirect", () => Results.Redirect("/target"));
+        app.MapMethods("/target", ["GET", "POST"], (HttpContext ctx) =>
+        {
+            lock (targetMethods) targetMethods.Add(ctx.Request.Method);
+            return Results.Ok();
+        });
+        await app.StartAsync(Ct);
+        var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNymBroker().AddHttpEndPoint("Hook", new HttpSettings { Url = address + "/redirect", MaxRetryAttempts = 0 }).Build();
+        await using var sp = services.BuildServiceProvider();
+        var ep = sp.GetRequiredKeyedService<IEndPoint>("Hook");
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => ep.PostAsync(Envelope(Guid.NewGuid(), Guid.NewGuid()), Ct));
+
+        Assert.Equal(HttpStatusCode.Found, ex.StatusCode);
+        Assert.Empty(targetMethods);
+    }
+
     [MessageName("tests.http.order")]
     public sealed class HttpOrder { public string OrderId { get; set; } = ""; }
 
@@ -375,7 +465,8 @@ public sealed class HttpEndPointTests
         CapturingLogger<HttpEndPoint>? logger = null, HttpStatusCode[]? responses = null, TimeSpan? retryAfter = null, Exception? throwFirst = null)
     {
         var handler = new StubHandler { Responses = responses ?? [HttpStatusCode.OK], RetryAfter = retryAfter, ThrowFirst = throwFirst };
-        var ep = new HttpEndPoint("Hook", settings, new HttpClient(handler), logger ?? new CapturingLogger<HttpEndPoint>(), time ?? TimeProvider.System);
+        var client = new HttpClient(handler);
+        var ep = new HttpEndPoint("Hook", settings, () => client, logger ?? new CapturingLogger<HttpEndPoint>(), time ?? TimeProvider.System);
         return (ep, handler);
     }
 

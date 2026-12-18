@@ -14,34 +14,43 @@ internal static class HttpRequestFactory
     internal const string IdempotencyKeyHeader = "Idempotency-Key";
     internal const string SignatureHeader = "X-NymBroker-Signature";
 
-    /// <summary>The envelope fields the request needs; all null when the bytes are not a NymBroker envelope.</summary>
-    internal sealed record EnvelopeInfo(string? Id, string? MessageType, string? CorrelationId, byte[]? Payload);
+    /// <summary>
+    /// What the request needs from the message bytes. The envelope fields and <c>Payload</c> are null when the bytes are not a
+    /// NymBroker envelope; <c>IsJson</c> is whether the bytes are valid JSON at all.
+    /// </summary>
+    internal sealed record EnvelopeInfo(string? Id, string? MessageType, string? CorrelationId, byte[]? Payload, bool IsJson);
 
     /// <summary>
-    /// Reads <c>id</c>, <c>messageType</c>, <c>correlationId</c> and the raw <c>message</c> of an envelope. Bytes that are
-    /// not a JSON object with a <c>message</c> property (e.g. raw input posted with <c>PostRawAsync</c>) give an empty result.
+    /// Reads <c>id</c>, <c>messageType</c>, <c>correlationId</c> and the raw <c>message</c> of an envelope, parsing the bytes once.
+    /// Bytes that are not a JSON object with a <c>message</c> property (e.g. raw input posted with <c>PostRawAsync</c>) give no envelope fields.
     /// </summary>
     internal static EnvelopeInfo ReadEnvelope(byte[] bytes)
     {
+        JsonDocument doc;
         try
         {
-            using var doc = JsonDocument.Parse(bytes);
+            doc = JsonDocument.Parse(bytes);
+        }
+        catch (JsonException)
+        {
+            return NotJson;
+        }
+        using (doc)
+        {
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("message", out var message))
-                return Empty;
+                return NotAnEnvelope;
             return new EnvelopeInfo(
                 StringOrNull(root, "id"),
                 StringOrNull(root, "messageType"),
                 StringOrNull(root, "correlationId"),
-                Encoding.UTF8.GetBytes(message.GetRawText()));
-        }
-        catch (JsonException)
-        {
-            return Empty;
+                Encoding.UTF8.GetBytes(message.GetRawText()),
+                IsJson: true);
         }
     }
 
-    private static readonly EnvelopeInfo Empty = new(null, null, null, null);
+    private static readonly EnvelopeInfo NotJson = new(null, null, null, null, IsJson: false);
+    private static readonly EnvelopeInfo NotAnEnvelope = new(null, null, null, null, IsJson: true);
 
     private static string? StringOrNull(JsonElement root, string name)
         => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } s ? s : null;
@@ -49,20 +58,19 @@ internal static class HttpRequestFactory
     internal static HttpRequestMessage Create(HttpSettings settings, byte[] message, DateTimeOffset now)
     {
         var envelope = ReadEnvelope(message);
-        var isEnvelope = envelope.Payload is not null;
-        var body = settings.BodyFormat == HttpBodyFormat.Payload && isEnvelope ? envelope.Payload! : message;
+        var body = settings.BodyFormat == HttpBodyFormat.Payload && envelope.Payload is { } payload ? payload : message;
 
         var request = new HttpRequestMessage(new HttpMethod(settings.Method.ToUpperInvariant()), settings.Url)
         {
             Content = new ByteArrayContent(body)
         };
-        request.Content.Headers.ContentType = new MediaTypeHeaderValue(isEnvelope || LooksLikeJson(body) ? "application/json" : "application/octet-stream");
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue(envelope.IsJson ? "application/json" : "application/octet-stream");
 
         AddConfiguredHeaders(request, settings.Headers);
         AddEnvelopeHeaders(request, envelope);
 
         if (settings.SigningSecret is { } secret)
-            request.Headers.TryAddWithoutValidation(SignatureHeader, Sign(secret, now.ToUnixTimeSeconds(), body));
+            SetHeader(request, SignatureHeader, Sign(secret, now.ToUnixTimeSeconds(), body));
 
         return request;
     }
@@ -81,13 +89,20 @@ internal static class HttpRequestFactory
     {
         if (envelope.Id is { } id)
         {
-            request.Headers.TryAddWithoutValidation(MessageIdHeader, id);
-            request.Headers.TryAddWithoutValidation(IdempotencyKeyHeader, id);
+            SetHeader(request, MessageIdHeader, id);
+            SetHeader(request, IdempotencyKeyHeader, id);
         }
         if (envelope.MessageType is { } type)
-            request.Headers.TryAddWithoutValidation(MessageTypeHeader, type);
+            SetHeader(request, MessageTypeHeader, type);
         if (envelope.CorrelationId is { } correlation)
-            request.Headers.TryAddWithoutValidation(CorrelationIdHeader, correlation);
+            SetHeader(request, CorrelationIdHeader, correlation);
+    }
+
+    /// <summary>Sets a header the broker owns, replacing a configured header of the same name instead of sending both.</summary>
+    private static void SetHeader(HttpRequestMessage request, string name, string value)
+    {
+        request.Headers.Remove(name);
+        request.Headers.TryAddWithoutValidation(name, value);
     }
 
     /// <summary><c>t=&lt;timestamp&gt;,v1=&lt;lowercase hex HMAC-SHA256(secret, "&lt;timestamp&gt;." + body)&gt;</c>.</summary>
@@ -99,18 +114,5 @@ internal static class HttpRequestFactory
         body.CopyTo(signed, prefix.Length);
         var mac = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), signed);
         return $"t={timestamp},v1={Convert.ToHexStringLower(mac)}";
-    }
-
-    private static bool LooksLikeJson(byte[] body)
-    {
-        try
-        {
-            using var _ = JsonDocument.Parse(body);
-            return true;
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
     }
 }

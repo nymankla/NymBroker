@@ -21,7 +21,7 @@ public sealed class HttpEndPoint : IEndPoint
 
     private readonly string _name;
     private readonly HttpSettings _settings;
-    private readonly HttpClient _client;
+    private readonly Func<HttpClient> _createClient;
     private readonly ILogger<HttpEndPoint> _logger;
     private readonly RetryPolicy? _retryPolicy;
     private readonly TimeProvider _timeProvider;
@@ -31,25 +31,25 @@ public sealed class HttpEndPoint : IEndPoint
     /// <c>IHttpClientFactory</c>. Its <see cref="HttpClient.Timeout"/> limits each attempt.
     /// </param>
     public HttpEndPoint(string name, HttpSettings settings, HttpClient client, ILogger<HttpEndPoint> logger)
-        : this(name, settings, client, logger, TimeProvider.System)
+        : this(name, settings, () => client, logger, TimeProvider.System)
     {
     }
 
-    internal HttpEndPoint(string name, HttpSettings settings, HttpClient client, ILogger<HttpEndPoint> logger, TimeProvider timeProvider)
+    internal HttpEndPoint(string name, HttpSettings settings, Func<HttpClient> createClient, ILogger<HttpEndPoint> logger, TimeProvider timeProvider)
     {
-        settings.Validate(name);
+        _settings = settings.Snapshot();
+        _settings.Validate(name);
         _name = name;
-        _settings = settings;
-        _client = client;
+        _createClient = createClient;
         _logger = logger;
         _timeProvider = timeProvider;
 
-        if (settings.MaxRetryAttempts > 0)
+        if (_settings.MaxRetryAttempts > 0)
         {
             _retryPolicy = new RetryPolicy(new RetryOptions
             {
-                MaxRetryAttempts = settings.MaxRetryAttempts,
-                Delay = settings.RetryDelay,
+                MaxRetryAttempts = _settings.MaxRetryAttempts,
+                Delay = _settings.RetryDelay,
                 MaxDelay = TimeSpan.FromSeconds(30),
                 BackoffType = RetryBackoffType.Exponential,
                 UseJitter = true,
@@ -90,16 +90,18 @@ public sealed class HttpEndPoint : IEndPoint
     /// <summary>Sends one attempt. Returns normally on 2xx; otherwise throws (and reports a <c>Retry-After</c> through <paramref name="onRetryAfter"/>).</summary>
     private async Task SendOnceAsync(byte[] message, Action<TimeSpan?>? onRetryAfter, CancellationToken ct)
     {
-        using var request = HttpRequestFactory.Create(_settings, message, _timeProvider.GetUtcNow());
+        var client = _createClient();
+        var now = _timeProvider.GetUtcNow();
+        using var request = HttpRequestFactory.Create(_settings, message, now);
         HttpResponseMessage response;
         try
         {
-            response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         }
         catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
         {
             // HttpClient.Timeout surfaces as a cancellation; make it a retryable failure, not a shutdown.
-            throw new TimeoutException($"HTTP endpoint '{_name}': no response within {_client.Timeout}.", ex);
+            throw new TimeoutException($"HTTP endpoint '{_name}': no response within {client.Timeout}.", ex);
         }
 
         using (response)
@@ -107,7 +109,7 @@ public sealed class HttpEndPoint : IEndPoint
             if (response.IsSuccessStatusCode)
                 return;
 
-            onRetryAfter?.Invoke(RetryAfter(response));
+            onRetryAfter?.Invoke(RetryAfter(response, now));
             throw new HttpRequestException(
                 $"HTTP endpoint '{_name}': {_settings.Method.ToUpperInvariant()} returned {(int)response.StatusCode} {response.ReasonPhrase}.",
                 null, response.StatusCode);
@@ -124,9 +126,9 @@ public sealed class HttpEndPoint : IEndPoint
 
         return HealthCheckResult.FromProbeAsync("HTTP", _name, _logger, async ct =>
         {
-            using var response = await _client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var response = await _createClient().GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!response.IsSuccessStatusCode)
-                throw new HttpRequestException($"Health check GET {url} returned {(int)response.StatusCode} {response.ReasonPhrase}.", null, response.StatusCode);
+                throw new HttpRequestException($"Health check GET {HttpSettings.DisplayUrl(url)} returned {(int)response.StatusCode} {response.ReasonPhrase}.", null, response.StatusCode);
         }, cancellationToken: cancellationToken);
     }
 
@@ -139,12 +141,12 @@ public sealed class HttpEndPoint : IEndPoint
         _ => false
     };
 
-    private static TimeSpan? RetryAfter(HttpResponseMessage response)
+    private static TimeSpan? RetryAfter(HttpResponseMessage response, DateTimeOffset now)
     {
         if (response.StatusCode is not (HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable))
             return null;
         var header = response.Headers.RetryAfter;
-        var wait = header?.Delta ?? (header?.Date is { } date ? date - DateTimeOffset.UtcNow : null);
+        var wait = header?.Delta ?? (header?.Date is { } date ? date - now : null);
         if (wait is not { } w || w <= TimeSpan.Zero) return null;
         return w > MaxRetryAfter ? MaxRetryAfter : w;
     }
