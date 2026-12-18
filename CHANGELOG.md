@@ -7,6 +7,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 ### Security
 
 - A small crafted split message could make a receiving broker decompress it into gigabytes and run out of memory, because decompression had no size limit (GHSA-h662-fqjq-w6mw). A split message may now be at most 64 MiB once reassembled and decompressed. The built-in zstd and Brotli decoders stop at the limit, and the message is dead-lettered with the new reason `DeadLetterReasons.MessageTooLarge`. **Breaking** for receivers of split messages larger than 64 MiB: raise the limit with `NymBrokerBuilder.LimitSplitMessageSize(maxBytes)`. A custom `ICompressor` is checked only after it has decompressed, so it should cap its own output.
+- The `messageType` of a received envelope could name any type in the process: an unregistered, assembly-qualified name was loaded with `Type.GetType`, added to the type registry, and the payload was deserialized into it before the broker checked for a consumer (GHSA-766x-968x-vxgc). Received names now resolve only to types registered by a consumer, route or topic, and nothing is registered at run time from the wire. A payload is deserialized only when a consumer is registered for its type. The application's own configuration (a configured topic's `MessageType`) may still name a CLR type. Behaviour change: a topic for every message (`IAnyMessage`) no longer hands its subscribers objects of types the application never registered. Register those types with a consumer, route or topic.
 
 ### Added
 

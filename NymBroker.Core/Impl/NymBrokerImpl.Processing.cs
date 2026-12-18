@@ -383,6 +383,13 @@ internal sealed partial class NymBrokerImpl
     /// <summary>Dispatches to the message type's consumer; a failing consumer is settled by <see cref="SettlementFor"/>.</summary>
     private async ValueTask<ProcessResult> DispatchToConsumerAsync(byte[] raw, RawMessageContext context, Type messageType, ProcessingRun run, CancellationToken ct)
     {
+        // Checked before deserializing: the payload is untrusted, so it is only turned into an object that a consumer takes.
+        if (!_consumerDispatcher.HasConsumer(messageType))
+        {
+            _logger.LogWarning("No consumer registered for message type '{MessageType}' from {Source}", messageType.Name, run.Source);
+            return ProcessResult.Completed.Instance;
+        }
+
         var message = _serializer.DeserializeMessageObjectRegistered(context, messageType);
         if (message == null) return ProcessResult.Completed.Instance;
 

@@ -242,7 +242,7 @@ public sealed partial class NymBrokerBuilder
         private static Type ConfigTopicType(TopicConfiguration topic, MessageTypeRegistry registry)
             => string.IsNullOrWhiteSpace(topic.MessageType)
                 ? typeof(Message.IAnyMessage)
-                : registry.Resolve(topic.MessageType) ?? throw new InvalidOperationException(
+                : registry.ResolveConfigured(topic.MessageType) ?? throw new InvalidOperationException(
                     $"The configured topic '{topic.TopicName}' has the unknown message type '{topic.MessageType}'. " +
                     "Correct the name, or register the type with a consumer, route or topic in code. Leave MessageType out for a topic that gets every message.");
     }
