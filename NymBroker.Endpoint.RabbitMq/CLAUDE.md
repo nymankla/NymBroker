@@ -2,7 +2,7 @@
 
 `RabbitMqEndPoint` — `autoAck: false`; every message is settled by its `ProcessResult`:
 
-- `Completed` → ack, batched by `BatchAckSize`.
+- `Completed` → ack, batched by `BatchAckSize`; a partial batch is also sent after `IdleAckFlush` (1 s) without another ack (#214: it used to wait for the next batch, and a channel drop in a quiet period redelivered it). The timer is the subscription's (`FlushWhenIdle`); its callback takes `_deliveryLock` and flushes only if that subscription is still current, and stopping or replacing the subscription disposes it before the final flush.
 - `Retry` → nack `requeue: true`, or `requeue: false` once already redelivered (`RejectRedeliveredFailures`) — poison protection.
 - `DeadLetter` → nack `requeue: false`, so it reaches the queue's dead-letter exchange if configured (RabbitMQ records `x-death` reason `rejected`; our reason is only logged).
 - Handler exception → `LogError`, treated as `Retry`. Settle failure → `LogError` (redelivered). Exceptions escaping a consumer callback are logged via the channel's `CallbackExceptionAsync` (RabbitMQ.Client would swallow them).

@@ -142,6 +142,34 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task PartialAckBatch_IsAckedWhenTrafficPauses()
+    {
+        // #214: with BatchAckSize 10, three handled messages stayed unacked until more traffic came; a channel drop in
+        // that time requeued them and they were handled twice.
+        RequireRabbitMq();
+        var ep = CreateEndPoint(batchAckSize: 10);
+        var handled = 0;
+
+        await ep.StartListeningAsync((_, _) =>
+        {
+            Interlocked.Increment(ref handled);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
+        }, TestContext.Current.CancellationToken);
+        for (var i = 0; i < 3; i++)
+            await ep.PostAsync([(byte)i], TestContext.Current.CancellationToken);
+        await WaitUntilAsync(() => Volatile.Read(ref handled) == 3);
+        await Task.Delay(RabbitMqEndPoint.IdleAckFlush * 3, TestContext.Current.CancellationToken);
+
+        var closed = ep.ConsumeChannel!;
+        await CloseChannelFromServerAsync(ep);
+        await WaitUntilAsync(() => ep.ConsumeChannel is { IsOpen: true } channel && channel != closed, RecoveryTimeout);
+        await Task.Delay(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);   // room for a redelivery to arrive
+
+        Assert.Equal(3, Volatile.Read(ref handled));
+        Assert.Equal(0u, await ReadyMessageCountAsync());
+    }
+
+    [Fact]
     public async Task UseTls_AgainstThePlaintextPort_DoesNotConnect()
     {
         // Proves UseTls really reaches the connection: the container's 5672 speaks plain AMQP, so the TLS handshake fails.

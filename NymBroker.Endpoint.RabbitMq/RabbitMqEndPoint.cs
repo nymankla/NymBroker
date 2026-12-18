@@ -131,6 +131,7 @@ public sealed partial class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDispo
         await _deliveryLock.WaitAsync();
         try
         {
+            subscription?.Dispose();   // no idle flush any more: this one is final
             if (subscription is not null) await subscription.FlushAcksAsync();
         }
         catch (Exception ex)
@@ -279,10 +280,48 @@ public sealed partial class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDispo
     // which it does not for a switch statement (#164).
     private Task SettleAsync(RabbitMqSubscription subscription, BasicDeliverEventArgs ea, ProcessResult result) => result switch
     {
-        ProcessResult.Completed => subscription.AckAsync(ea.DeliveryTag, AckBatchSize),
+        ProcessResult.Completed => AckAsync(subscription, ea),
         ProcessResult.Retry => RequeueAsync(subscription, ea, result),
         ProcessResult.DeadLetter => DeadLetterAsync(subscription, ea, result)
     };
+
+    /// <summary>How long a partial ack batch waits for more messages before it is sent anyway (#214).</summary>
+    internal static readonly TimeSpan IdleAckFlush = TimeSpan.FromSeconds(1);
+
+    // Must be called while holding _deliveryLock.
+    private async Task AckAsync(RabbitMqSubscription subscription, BasicDeliverEventArgs ea)
+    {
+        await subscription.AckAsync(ea.DeliveryTag, AckBatchSize);
+        if (subscription.PendingAcks > 0)
+            subscription.FlushWhenIdle(IdleAckFlush, () => FlushIdleAcksAsync(subscription));
+    }
+
+    /// <summary>
+    /// Sends a partial ack batch once traffic has paused: otherwise the last messages before a pause stayed unacked
+    /// until the batch filled, and were handled again if the channel dropped meanwhile (#214).
+    /// </summary>
+    private async Task FlushIdleAcksAsync(RabbitMqSubscription subscription)
+    {
+        try
+        {
+            await _deliveryLock.WaitAsync();
+            try
+            {
+                // A replaced or stopped subscription has already been flushed, and its channel closed.
+                if (!_stopping && ReferenceEquals(_subscription, subscription) && subscription.Channel.IsOpen)
+                    await subscription.FlushAcksAsync();
+            }
+            finally
+            {
+                _deliveryLock.Release();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "RabbitMQ [{Name}] could not ack {Count} handled message(s) after a pause; they are acked with the next batch or redelivered",
+                _name, subscription.PendingAcks);
+        }
+    }
 
     // At PrefetchCount at the latest: the server sends nothing more until something is acked, so a larger batch never fills.
     private int AckBatchSize => _settings.PrefetchCount > 0 ? Math.Min(_settings.BatchAckSize, _settings.PrefetchCount) : _settings.BatchAckSize;
@@ -361,6 +400,7 @@ public sealed partial class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDispo
         {
             var old = _subscription;
             _subscription = null;
+            old?.Dispose();   // its idle flush: the flush below is its last
             if (old?.Channel.IsOpen == true)
             {
                 try { await old.FlushAcksAsync(); }
