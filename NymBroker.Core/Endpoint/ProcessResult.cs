@@ -81,6 +81,12 @@ public static class DeadLetterReasons
     /// </summary>
     public const string MessageTooLarge = "MessageTooLarge";
 
+    /// <summary>
+    /// A reassembled split message could not be decompressed with the codec its parts name: the data is corrupt or
+    /// truncated. The description names the correlation id and the number of parts, so the other parts can be found.
+    /// </summary>
+    public const string DecompressionFailed = "DecompressionFailed";
+
     /// <summary>A consumer threw. Only used on the broker dead-letter endpoint path; native endpoints get <see cref="ProcessResult.Retry"/>.</summary>
     public const string ConsumerFailed = "ConsumerFailed";
 

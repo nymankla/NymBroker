@@ -1,1 +1,2 @@
 #nullable enable
+const NymBroker.Core.Endpoint.DeadLetterReasons.DecompressionFailed = "DecompressionFailed" -> string!

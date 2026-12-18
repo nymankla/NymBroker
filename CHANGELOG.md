@@ -4,8 +4,13 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- `DeadLetterReasons.DecompressionFailed`, for a split message whose reassembled bytes can't be decompressed (#186).
+
 ### Fixed
 
+- A split message whose reassembled bytes were corrupt was lost: the decompression error became a `Retry` of only the last part, the earlier parts were already completed, and the lone part waited in the aggregator until it expired (#186). It is now dead-lettered as `DecompressionFailed`, with the correlation id and the number of parts in the description.
 - With duplicate detection on, a dead-lettered message stayed claimed as processed for the whole TTL, so replaying it (dashboard or `IQueueReplayer`, which keep the envelope id) or re-posting the dead-lettered copy dropped it as a duplicate without processing it (#182). A dead letter, by the endpoint or by the broker, now releases the claim like a `Retry`, and only a message that was processed completes it. Behaviour change: a dead-lettered message that the transport delivers again is processed again instead of dropped.
 
 ## [0.32.0] - 2026-12-18
