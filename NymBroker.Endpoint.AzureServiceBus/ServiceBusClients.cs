@@ -14,13 +14,31 @@ namespace NymBroker.Endpoint.AzureServiceBus;
 internal sealed class ServiceBusClients : IAsyncDisposable
 {
     private readonly ConcurrentDictionary<object, Lazy<ServiceBusClient>> _clients = new();
+    private readonly Lock _lock = new();
+    private bool _disposed;
 
+    /// <summary>
+    /// The client for <paramref name="settings"/>'s namespace. Throws once disposed: a client created then would have no
+    /// owner and keep its connection open until the process exits (#217). Creating a client doesn't connect, so it is
+    /// done under the lock, which makes the check and the creation one step for <see cref="DisposeAsync"/>.
+    /// </summary>
     public ServiceBusClient Get(AzureServiceBusSettings settings)
-        => _clients.GetOrAdd(Key(settings),
-            static (_, s) => new Lazy<ServiceBusClient>(() => Create(s), LazyThreadSafetyMode.ExecutionAndPublication), settings).Value;
+    {
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _clients.GetOrAdd(Key(settings),
+                static (_, s) => new Lazy<ServiceBusClient>(() => Create(s), LazyThreadSafetyMode.ExecutionAndPublication), settings).Value;
+        }
+    }
 
     public async ValueTask DisposeAsync()
     {
+        lock (_lock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+        }
         foreach (var client in _clients.Values.Where(static c => c.IsValueCreated))
             await client.Value.DisposeAsync();
         _clients.Clear();

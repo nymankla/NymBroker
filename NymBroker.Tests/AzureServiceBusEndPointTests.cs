@@ -751,6 +751,20 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ServiceBusClients_AfterDispose_Throws_InsteadOfCreatingAnUnownedClient()
+    {
+        // #217: Get after DisposeAsync created a client that nothing disposed.
+        var clients = new ServiceBusClients();
+        var before = clients.Get(new AzureServiceBusSettings { ConnectionString = EmulatorA, QueueName = "q" });
+
+        await clients.DisposeAsync();
+        await clients.DisposeAsync();   // a second dispose is harmless
+
+        Assert.True(before.IsClosed);
+        Assert.Throws<ObjectDisposedException>(() => clients.Get(new AzureServiceBusSettings { ConnectionString = EmulatorB, QueueName = "q" }));
+    }
+
+    [Fact]
     public void ClientKey_HidesTheConnectionString()
         => Assert.DoesNotContain("key", Assert.IsType<string>(ServiceBusClients.Key(new AzureServiceBusSettings { ConnectionString = EmulatorA })),
             StringComparison.OrdinalIgnoreCase);
