@@ -102,6 +102,14 @@ internal sealed partial class NymBrokerImpl
         public Activity? Activity { get; } = activity;
         public bool Failed { get; private set; }
 
+        /// <summary>
+        /// The message was dead-lettered, by the endpoint or by the broker (posted to its dead-letter endpoint, or dropped
+        /// when none is configured). The broker then reports Completed for a non-native source, although nothing processed it.
+        /// </summary>
+        public bool DeadLettered { get; private set; }
+
+        public void MarkDeadLettered() => DeadLettered = true;
+
         public void RecordFailure(Exception? exception = null)
         {
             if (Failed) return;

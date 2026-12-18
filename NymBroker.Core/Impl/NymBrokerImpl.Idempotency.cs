@@ -24,8 +24,8 @@ internal sealed partial class NymBrokerImpl
     /// <summary>
     /// Routes and dispatches the message under an idempotency claim on its id:
     /// <list type="bullet">
-    /// <item><c>Claimed</c> → process; a <c>Retry</c> result (or an exception) releases the claim so the redelivery is
-    /// processed, any other result completes it.</item>
+    /// <item><c>Claimed</c> → process; a <c>Completed</c> result completes the claim. A <c>Retry</c>, an exception or a
+    /// dead letter releases it, so the redelivery or replay is processed.</item>
     /// <item><c>Duplicate</c> → dropped, <c>Completed</c>.</item>
     /// <item><c>InProgress</c> → <c>Retry</c>: another delivery is being processed; the transport redelivers later.</item>
     /// <item>The store fails to claim → <c>Retry</c> (fail closed: never process without the duplicate check).</item>
@@ -57,9 +57,21 @@ internal sealed partial class NymBrokerImpl
             throw;
         }
 
-        await SettleClaimAsync(store, messageId, complete: result is not ProcessResult.Retry);
+        await SettleClaimAsync(store, messageId, complete: CompletesClaim(result, run));
         return result;
     }
+
+    /// <summary>
+    /// Only a message that was processed completes its claim. A dead-lettered one releases it like a Retry, so a replay
+    /// or a re-post of the dead-lettered copy (same id) is processed instead of dropped as a duplicate (#182).
+    /// </summary>
+    private static bool CompletesClaim(ProcessResult result, ProcessingRun run) => result switch
+    {
+        // A non-native source reports Completed after the broker dead-lettered the message itself.
+        ProcessResult.Completed => !run.DeadLettered,
+        ProcessResult.Retry => false,
+        ProcessResult.DeadLetter => false
+    };
 
     /// <summary>Claims the message id; null when claimed, otherwise the result to return (the store failing to claim is a Retry).</summary>
     private async Task<ProcessResult?> ClaimAsync(IIdempotencyStore store, Guid messageId, ProcessingRun run, CancellationToken ct)

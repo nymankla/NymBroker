@@ -4,6 +4,10 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Fixed
+
+- With duplicate detection on, a dead-lettered message stayed claimed as processed for the whole TTL, so replaying it (dashboard or `IQueueReplayer`, which keep the envelope id) or re-posting the dead-lettered copy dropped it as a duplicate without processing it (#182). A dead letter, by the endpoint or by the broker, now releases the claim like a `Retry`, and only a message that was processed completes it. Behaviour change: a dead-lettered message that the transport delivers again is processed again instead of dropped.
+
 ## [0.32.0] - 2026-12-18
 
 ### Security

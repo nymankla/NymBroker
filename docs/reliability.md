@@ -225,7 +225,7 @@ The broker claims the message id after decoding (and after reassembling a split 
 
 | Claim | What happens |
 |---|---|
-| new | The message is processed. If processing ends in `Retry` (or throws), the claim is **released**, so the transport's redelivery is processed. Any other result (`Completed`, `DeadLetter`, also after the broker posted it to its dead-letter endpoint) **completes** the claim, and the id is remembered for the TTL. |
+| new | The message is processed. If processing ends in `Completed`, the claim is **completed**, and the id is remembered for the TTL. If it ends in `Retry`, throws, or the message is dead-lettered (by the endpoint, or by the broker posting it to its dead-letter endpoint), the claim is **released**, so a redelivery, a [replay](#inspecting-and-replaying) or a re-post of the dead-lettered copy is processed. |
 | already processed within the TTL | Dropped as a duplicate: `Completed`, counted in `nymbroker.messages.duplicates`. |
 | claimed by another delivery that is still running | `Retry`: the transport redelivers it later, when the other delivery has finished. |
 | the store fails | `Retry`, logged as an error. The broker never processes a message without the duplicate check. |
