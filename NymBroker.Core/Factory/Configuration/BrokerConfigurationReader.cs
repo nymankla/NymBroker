@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using NymBroker.Core.Serialize;
 using Microsoft.Extensions.Configuration;
 
@@ -32,8 +33,8 @@ public static class BrokerConfigurationReader
         var section = configuration.GetSection(sectionKey);
         // Re-serialize the section to JSON so JsonElement? Config survives the round-trip.
         var json = SerializeSectionToJson(section);
-        using var doc = JsonDocument.Parse(json);
-        return JsonSerializer.Deserialize(doc.RootElement, CoreJsonContext.Default.BrokerConfiguration) ?? new();
+        var typeInfo = CoreJsonContext.Default.BrokerConfiguration;
+        return ConfigurationValues.Coerce(JsonNode.Parse(json), typeInfo).Deserialize(typeInfo) ?? new();
     }
 
     private static string SerializeSectionToJson(IConfigurationSection section)
@@ -57,17 +58,14 @@ public static class BrokerConfigurationReader
             WriteObject(writer, children);
     }
 
-    /// <summary>A leaf: configuration holds only strings, so a value that parses as a bool or number is written as one.</summary>
+    /// <summary>
+    /// A leaf, written as the string configuration holds: only the settings type knows whether <c>"5"</c> is a number and
+    /// <c>"00123"</c> a queue name. <c>EndPointConfiguration.GetSettings</c> converts it to the property's kind (#185).
+    /// </summary>
     private static void WriteValue(Utf8JsonWriter writer, string? value)
     {
         if (value is null)
             writer.WriteNullValue();
-        else if (bool.TryParse(value, out var b))
-            writer.WriteBooleanValue(b);
-        else if (long.TryParse(value, out var l))
-            writer.WriteNumberValue(l);
-        else if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var d))
-            writer.WriteNumberValue(d);
         else
             writer.WriteStringValue(value);
     }

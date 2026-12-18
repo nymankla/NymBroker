@@ -232,7 +232,7 @@ services.AddNymBroker()
 - A topic's `MessageType` is the type's name on the wire (its `[MessageName]`, or the full CLR name) and must belong to a type registered in code by a consumer, route or topic. An unknown name throws `InvalidOperationException` when the broker is created. Without `MessageType` the topic gets every message.
 - `Mode` is a name, case-insensitive (`"ReadWrite"`, `"ReadOnly"`, `"WriteOnly"`), or a number (`0`, `1`, `2`). Omitted means `ReadWrite`. An unknown value makes the configuration fail to load with a `JsonException`.
 - Secrets such as a Service Bus `TokenCredential` cannot come from the file; register those endpoints in code.
-- To read from `appsettings.json` / `IConfiguration` instead of a file: `.ApplyConfiguration(BrokerConfigurationReader.Read(configuration))`.
+- To read from `appsettings.json` / `IConfiguration` instead of a file: `.ApplyConfiguration(BrokerConfigurationReader.Read(configuration))`. `IConfiguration` holds every value as text; each one is converted to the type of the setting it binds to, so a password `123456` or a queue named `00123` stays text, and `"5"` for a number setting or `"true"` for a bool setting still works. In a JSON file, a number for a text setting (`"password": 123456`) is read as its text too.
 
 ## Deferred messages table
 
