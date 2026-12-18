@@ -271,6 +271,7 @@ public sealed class PayloadProtectionTests
 
         Assert.True(parts.Count > 1);
         Assert.All(parts, p => Assert.Contains("\"protection\"", p));
+        Assert.All(parts, p => Assert.InRange(Encoding.UTF8.GetByteCount(p), 1, 2048));   // protection included (#187)
         var receiver = CreateNode(keys, require: ["In"]);   // the reassembled message is not checked again
         foreach (var part in parts)
             await receiver.Broker.ProcessAsync(Encoding.UTF8.GetBytes(part), "In", Ct);
