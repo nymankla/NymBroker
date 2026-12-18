@@ -44,6 +44,8 @@ The fast in-process scenarios finish in a few hundred milliseconds, so warm-up m
 - Before any scenario, a full Memory scenario runs unmeasured. With only a short warm-up, the first scenarios measured ran up to twice as slow as the same scenario later in the process: GC budgets, the thread pool and the JIT-compiled broker code were still settling. The order of the Memory rows then decided which looked fastest.
 - Each of them first sends unmeasured messages through its own broker (so its route, topic or transformer code is compiled), waits half a second for the optimized code, then does steps 2–4 five times and reports the median run (`InProcessWarmup` and `InProcessRuns` at the top of `Program.cs`).
 
+The other scenarios, the transports among them, run once, but first send one unmeasured message, or one batch in a batch scenario, and wait for it. Each scenario's broker and its connections are new, and the first send opens connections and loads the transport client's types. Without it, `Postgres – batch/100`, which posts only ten batches, spent about 500 ms of its 640 ms on the first batch, and the row moved between about 1 500 and 5 000 msg/s depending on which scenarios had run before it in the process. A `drain backlog` scenario gets no warm-up, since it starts the broker inside the measurement; its backlog is posted before the stopwatch, which opens the posting connections.
+
 ## Scenarios
 
 | Scenario | Messages | What it measures |

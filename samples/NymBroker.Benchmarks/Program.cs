@@ -99,7 +99,7 @@ Console.OutputEncoding = System.Text.Encoding.UTF8;
 Console.WriteLine("NymBroker Throughput Benchmarks");
 Console.WriteLine(new string('=', 42));
 Console.WriteLine($"  In-process scenarios: median of {InProcessRuns} runs, each after its own warm-up");
-Console.WriteLine($"  Transport scenarios: one run, skipped if the service is not reachable");
+Console.WriteLine($"  Other scenarios     : one run after one warm-up message or batch; transports are skipped if not reachable");
 if (Filter != null) Console.WriteLine($"  --filter           : only scenarios containing '{Filter}'");
 if (Latency) Console.WriteLine("  --latency        : broker metrics collected; Msg/sec is lower than without it");
 Console.WriteLine();
@@ -772,10 +772,14 @@ async Task<BenchmarkResult?> RunAsync(
     foreach (var service in hostedServices) await service.StartAsync(CancellationToken.None);
 
     // Warm up this scenario's own code path (filter, routing, topics…) and give tiered JIT time to install the
-    // optimized code, so the measured runs don't include compilation.
-    if (warmup > 0)
+    // optimized code, so the measured runs don't include compilation. A scenario without its own warm-up still sends
+    // one message (one batch for a batch scenario) first: its broker and connections are new, and the first send opens
+    // connections and loads the transport's types. "Postgres – batch/100" posts only ten batches, and that first one
+    // took about 500 ms of its 640 ms. A drain scenario starts the broker inside the measurement, so it gets none.
+    var warmupMessages = warmup > 0 ? warmup : drainBacklog ? 0 : postBatchSize ?? 1;
+    if (warmupMessages > 0)
     {
-        await MeasureAsync(warmup, collectLatency: false);
+        await MeasureAsync(warmupMessages, collectLatency: false);
         await Task.Delay(500);
     }
 
