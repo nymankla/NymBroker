@@ -28,6 +28,42 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
         Assert.Equal(payload, items[0]);
     }
 
+    // #198: stopping early returned only the current item; the rest of the batch stayed InProgress until the lease expired.
+    [Fact]
+    public async Task ReadAsync_StoppedAfterTheFirstItem_ReturnsTheWholeBatchToPending()
+    {
+        await Post("""{"n":1}""");
+        await Post("""{"n":2}""");
+        await Post("""{"n":3}""");
+
+        await foreach (var _ in _ep.ReadAsync(TestContext.Current.CancellationToken))
+            break;
+
+        var items = new List<string>();
+        await foreach (var item in _ep.ReadAsync(TestContext.Current.CancellationToken))
+            items.Add(item);
+        Assert.Equal(["""{"n":1}""", """{"n":2}""", """{"n":3}"""], items);
+    }
+
+    [Fact]
+    public async Task ReadAsync_MovingPastAnItem_CompletesIt_AndStoppingReturnsTheRest()
+    {
+        await Post("""{"n":1}""");
+        await Post("""{"n":2}""");
+        await Post("""{"n":3}""");
+
+        var first = new List<string>();
+        await foreach (var item in _ep.ReadAsync(TestContext.Current.CancellationToken))
+            if (first.Count == 1) break;
+            else first.Add(item);
+
+        var rest = new List<string>();
+        await foreach (var item in _ep.ReadAsync(TestContext.Current.CancellationToken))
+            rest.Add(item);
+        Assert.Equal(["""{"n":1}"""], first);
+        Assert.Equal(["""{"n":2}""", """{"n":3}"""], rest);
+    }
+
     [Fact]
     public async Task ReadAsync_YieldsPendingRows()
     {
