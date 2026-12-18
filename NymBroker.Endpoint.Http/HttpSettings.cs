@@ -47,28 +47,81 @@ public sealed class HttpSettings
     /// </summary>
     public string? HealthCheckUrl { get; set; }
 
+    /// <summary>
+    /// Redirects followed per attempt (301, 302, 307 and 308), each sent again with the same method, body and headers.
+    /// 0 (default): redirects are not followed and a 3xx response is a failure. A redirect from <c>https</c> to <c>http</c>
+    /// is never followed, and <see cref="Headers"/> are sent only to the scheme, host and port of <see cref="Url"/>.
+    /// </summary>
+    public int MaxRedirects { get; set; }
+
     internal static readonly string[] AllowedMethods = ["POST", "PUT", "PATCH"];
 
     /// <summary>Throws <see cref="InvalidOperationException"/> describing the first invalid setting.</summary>
     internal void Validate(string endpointName)
     {
-        void Fail(string message) => throw new InvalidOperationException($"HTTP endpoint '{endpointName}': {message}");
-
-        if (!IsHttpUrl(Url))
-            Fail($"Url '{Url}' must be an absolute http or https URL.");
-        if (!AllowedMethods.Contains(Method.ToUpperInvariant()))
-            Fail($"Method '{Method}' is not supported; use POST, PUT or PATCH.");
-        if (Timeout <= TimeSpan.Zero)
-            Fail("Timeout must be positive.");
-        if (MaxRetryAttempts < 0)
-            Fail("MaxRetryAttempts cannot be negative.");
-        if (RetryDelay < TimeSpan.Zero)
-            Fail("RetryDelay cannot be negative.");
-        if (HealthCheckUrl is not null && !IsHttpUrl(HealthCheckUrl))
-            Fail($"HealthCheckUrl '{HealthCheckUrl}' must be an absolute http or https URL.");
-        if (SigningSecret is { Length: 0 })
-            Fail("SigningSecret cannot be empty; leave it unset to disable signing.");
+        if ((RequestProblem() ?? LimitProblem()) is { } problem)
+            throw new InvalidOperationException($"HTTP endpoint '{endpointName}': {problem}");
     }
+
+    /// <summary>What is wrong with the URLs, method, secret or header names, or null.</summary>
+    private string? RequestProblem()
+    {
+        if (!IsHttpUrl(Url))
+            return $"Url '{DisplayUrl(Url)}' must be an absolute http or https URL.";
+        if (!AllowedMethods.Contains(Method.ToUpperInvariant()))
+            return $"Method '{Method}' is not supported; use POST, PUT or PATCH.";
+        if (HealthCheckUrl is not null && !IsHttpUrl(HealthCheckUrl))
+            return $"HealthCheckUrl '{DisplayUrl(HealthCheckUrl)}' must be an absolute http or https URL.";
+        if (SigningSecret is { Length: 0 })
+            return "SigningSecret cannot be empty; leave it unset to disable signing.";
+        return InvalidHeaderName() is { } invalid ? $"Header name '{invalid}' is not valid." : null;
+    }
+
+    /// <summary>What is wrong with the timeout, retry or redirect limits, or null.</summary>
+    private string? LimitProblem()
+    {
+        if (Timeout <= TimeSpan.Zero)
+            return "Timeout must be positive.";
+        if (MaxRetryAttempts < 0)
+            return "MaxRetryAttempts cannot be negative.";
+        if (RetryDelay < TimeSpan.Zero)
+            return "RetryDelay cannot be negative.";
+        return MaxRedirects < 0 ? "MaxRedirects cannot be negative." : null;
+    }
+
+    private string? InvalidHeaderName()
+    {
+        foreach (var (name, value) in Headers)
+        {
+            using var content = new ByteArrayContent(Array.Empty<byte>());
+            using var probe = new HttpRequestMessage { Content = content };
+            if (!probe.Headers.TryAddWithoutValidation(name, value) && !content.Headers.TryAddWithoutValidation(name, value))
+                return name;
+        }
+        return null;
+    }
+
+    /// <summary>A copy, so later changes to this object are not seen by an endpoint built from it.</summary>
+    internal HttpSettings Snapshot() => new()
+    {
+        Url = Url,
+        Method = Method,
+        Headers = new Dictionary<string, string>(Headers),
+        Timeout = Timeout,
+        BodyFormat = BodyFormat,
+        SigningSecret = SigningSecret,
+        MaxRetryAttempts = MaxRetryAttempts,
+        RetryDelay = RetryDelay,
+        HealthCheckUrl = HealthCheckUrl,
+        MaxRedirects = MaxRedirects,
+    };
+
+    /// <summary>The URL without user info, query or fragment, for messages: those can carry credentials or tokens.</summary>
+    internal static string DisplayUrl(string? url)
+        // .NET's ftp parser keeps '?' in the path, so the query is cut before parsing.
+        => Uri.TryCreate(url?.Split('?', '#')[0], UriKind.Absolute, out var uri)
+            ? $"{uri.Scheme}://{uri.Host}{(uri.IsDefaultPort ? "" : $":{uri.Port}")}{uri.AbsolutePath}"
+            : "<not an absolute URL>";
 
     private static bool IsHttpUrl(string? url)
         => Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);

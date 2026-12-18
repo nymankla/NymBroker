@@ -16,15 +16,21 @@ public static class NymBrokerBuilderHttpExtensions
         /// </summary>
         public NymBrokerBuilder AddHttpEndPoint(string name, HttpSettings settings, Action<IHttpClientBuilder>? configureClient = null)
         {
-            settings.Validate(name);   // fail at registration, not at first resolve
+            var snapshot = settings.Snapshot();
+            snapshot.Validate(name);   // fail at registration, not at first resolve
             var clientName = HttpClientName(name);
-            var client = builder.Services.AddHttpClient(clientName, c => c.Timeout = settings.Timeout);
+            var client = builder.Services.AddHttpClient(clientName, c => c.Timeout = snapshot.Timeout)
+                // The handler never follows redirects: it would re-send a POST redirected with 301/302 as a GET without its body.
+                // HttpEndPoint follows them itself, keeping the method and body, when MaxRedirects > 0.
+                .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
             configureClient?.Invoke(client);
 
-            builder.Services.AddKeyedSingleton<IEndPoint>(name, (sp, _) => new HttpEndPoint(
-                name, settings,
-                sp.GetRequiredService<IHttpClientFactory>().CreateClient(clientName),
-                sp.GetRequiredService<ILogger<HttpEndPoint>>()));
+            builder.Services.AddKeyedSingleton<IEndPoint>(name, (sp, _) =>
+            {
+                var factory = sp.GetRequiredService<IHttpClientFactory>();
+                return new HttpEndPoint(name, snapshot, () => factory.CreateClient(clientName),
+                    sp.GetRequiredService<ILogger<HttpEndPoint>>(), TimeProvider.System);
+            });
             builder.RegisterEndpoint(name);
             return builder;
         }
