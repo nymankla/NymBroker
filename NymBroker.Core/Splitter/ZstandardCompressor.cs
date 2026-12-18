@@ -12,7 +12,7 @@ namespace NymBroker.Core.Splitter;
 /// whichever compressor it uses itself. A receiver on 0.24 or earlier dead-letters <c>zstd</c> parts
 /// as <c>UnknownCompression</c>: until every receiver is upgraded, register <see cref="BrotliCompressor"/> on the sender.
 /// </remarks>
-public sealed class ZstandardCompressor : ICompressor
+public sealed class ZstandardCompressor : ICompressor, IBoundedDecompressor
 {
     private readonly int _quality;
 
@@ -50,13 +50,15 @@ public sealed class ZstandardCompressor : ICompressor
     /// Decompresses through a stream rather than allocating the size the frame header claims, since
     /// the bytes come from the transport and a crafted header could ask for an arbitrary allocation.
     /// </summary>
-    public byte[] Decompress(byte[] data)
+    public byte[] Decompress(byte[] data) => DecompressAtMost(data, Array.MaxLength);
+
+    byte[] IBoundedDecompressor.Decompress(byte[] data, int maxBytes) => DecompressAtMost(data, maxBytes);
+
+    private static byte[] DecompressAtMost(byte[] data, int maxBytes)
     {
         ArgumentNullException.ThrowIfNull(data);
         using var input = new MemoryStream(data);
         using var zstd = new ZstandardStream(input, CompressionMode.Decompress);
-        using var output = new MemoryStream();
-        zstd.CopyTo(output);
-        return output.ToArray();
+        return BoundedDecompression.ReadAtMost(zstd, maxBytes);
     }
 }

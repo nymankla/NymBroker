@@ -11,6 +11,8 @@ using NymBroker.Core.Factory;
 using NymBroker.Core;
 using NymBroker.Core.Message;
 using NymBroker.Core.Serialize;
+using NymBroker.Core.Impl;
+using NymBroker.Core.Splitter;
 
 namespace NymBroker.Tests;
 
@@ -232,6 +234,74 @@ public sealed class ProcessResultTests
             Assert.Equal(DeadLetterReasons.UnknownCompression, Assert.IsType<ProcessResult.DeadLetter>(result.Value).Reason);
         Assert.Equal(expectedOnDeadLetterEndpoint, (await h.DrainDeadLettersAsync()).Count);
     }
+
+    // --- Split message over the size limit (decompression bomb, GHSA-h662-fqjq-w6mw) ---
+
+    private static byte[] SplitPart(MessageSerializerJson serializer, byte[] body, string? compression) => Envelope(serializer, new SplitMessage
+    {
+        CorrelationId = Guid.NewGuid(),
+        CorrelationSequence = 0,
+        GroupSize = 1,
+        Body = Convert.ToBase64String(body),
+        Compression = compression
+    });
+
+    [Theory]
+    [InlineData("zstd", Native, typeof(ProcessResult.DeadLetter), 0)]
+    [InlineData("brotli", Native, typeof(ProcessResult.DeadLetter), 0)]
+    [InlineData("zstd", Plain, typeof(ProcessResult.Completed), 1)]
+    public async Task DecompressionBomb_IsDeadLettered_AsMessageTooLarge(string codec, string source, Type expected, int expectedOnDeadLetterEndpoint)
+    {
+        var h = Build(b => b.AddConsumer<OkConsumer>().LimitSplitMessageSize(1024 * 1024));
+        ICompressor compressor = codec == "zstd" ? new ZstandardCompressor() : new BrotliCompressor();
+        var bomb = compressor.Compress(new byte[8 * 1024 * 1024]);   // a few KB that expand to 8 MiB
+
+        var result = await h.Broker.ProcessAsync(SplitPart(h.Serializer, bomb, codec), source, TestContext.Current.CancellationToken);
+
+        Assert.IsType(expected, result.Value);
+        if (expected == typeof(ProcessResult.DeadLetter))
+            Assert.Equal(DeadLetterReasons.MessageTooLarge, Assert.IsType<ProcessResult.DeadLetter>(result.Value).Reason);
+        Assert.Equal(expectedOnDeadLetterEndpoint, (await h.DrainDeadLettersAsync()).Count);
+    }
+
+    [Fact]
+    public async Task DecompressionBomb_OverTheDefaultLimit_IsDeadLettered()
+    {
+        var h = Build(b => b.AddConsumer<OkConsumer>());
+        var bomb = new ZstandardCompressor().Compress(new byte[NymBrokerImpl.DefaultMaxSplitMessageBytes + 1]);
+
+        var result = await h.Broker.ProcessAsync(SplitPart(h.Serializer, bomb, "zstd"), Native, TestContext.Current.CancellationToken);
+
+        Assert.Equal(DeadLetterReasons.MessageTooLarge, Assert.IsType<ProcessResult.DeadLetter>(result.Value).Reason);
+    }
+
+    [Fact]
+    public async Task UncompressedSplitMessage_OverTheLimit_IsDeadLettered()
+    {
+        var h = Build(b => b.AddConsumer<OkConsumer>().LimitSplitMessageSize(1024));
+
+        var result = await h.Broker.ProcessAsync(SplitPart(h.Serializer, new byte[2048], null), Native, TestContext.Current.CancellationToken);
+
+        Assert.Equal(DeadLetterReasons.MessageTooLarge, Assert.IsType<ProcessResult.DeadLetter>(result.Value).Reason);
+    }
+
+    [Fact]
+    public async Task SplitMessage_UnderTheLimit_IsStillProcessed()
+    {
+        var h = Build(b => b.AddConsumer<OkConsumer>().LimitSplitMessageSize(64 * 1024));
+        var envelope = Envelope(h.Serializer, new ResultOrder { Id = 7 });
+
+        var result = await h.Broker.ProcessAsync(SplitPart(h.Serializer, new ZstandardCompressor().Compress(envelope), "zstd"), Native,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(ProcessResult.Completed.Instance, result);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void LimitSplitMessageSize_NotPositive_Throws(int maxBytes)
+        => Assert.Throws<ArgumentOutOfRangeException>(() => new ServiceCollection().AddNymBroker().LimitSplitMessageSize(maxBytes));
 
     // --- Consumer throws: native endpoints retry (transport dead-letters at its limit) ---
 

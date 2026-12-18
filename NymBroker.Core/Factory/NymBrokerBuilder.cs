@@ -38,6 +38,7 @@ public sealed partial class NymBrokerBuilder
     private readonly List<(string Endpoint, WireTapOptions? Options)> _wireTaps = [];
     private string? _deadLetterEndpoint;
     private TimeSpan? _maxMessageAge;
+    private int? _maxSplitMessageBytes;
     private readonly BrokerHealthCheckOptions _healthCheckOptions = new();
     private readonly Diagnostics.TracingOptions _tracingOptions = new();
     private bool _idempotentReceiver;

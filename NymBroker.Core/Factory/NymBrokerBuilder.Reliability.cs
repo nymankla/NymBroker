@@ -67,6 +67,20 @@ public sealed partial class NymBrokerBuilder
         return this;
     }
 
+    /// <summary>
+    /// The largest split message this broker reassembles, measured after decompression (default 64 MiB). A larger one
+    /// is dead-lettered with <see cref="Endpoint.DeadLetterReasons.MessageTooLarge"/>. The built-in compressors stop
+    /// decompressing at the limit, so a small crafted message cannot expand until the process runs out of memory. Raise
+    /// it only if your senders split messages larger than that.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxBytes"/> is 0 or negative.</exception>
+    public NymBrokerBuilder LimitSplitMessageSize(int maxBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
+        _maxSplitMessageBytes = maxBytes;
+        return this;
+    }
+
     /// <summary>Log every incoming message at Debug level before routing and consumer dispatch.</summary>
     public NymBrokerBuilder AddMessageLoggingFilter()
     {
