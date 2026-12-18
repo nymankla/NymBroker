@@ -20,7 +20,7 @@ Every envelope carries the message's **type name**, which the receiving side use
 
 Use `[MessageName]` for anything that crosses process boundaries. It decouples the wire name from your namespace, so producer and consumer can live in different assemblies and you can rename or move the class without breaking messages already in a queue.
 
-Types are registered automatically when you register a consumer, subscriber, route or topic for them. A message whose type name is unknown on the receiving side is not dispatched (a warning is logged), unless a type-independent route picks it up.
+Types are registered automatically when you register a consumer, subscriber, route or topic for them. A message whose type name is unknown on the receiving side is not dispatched (a warning is logged), unless a type-independent route picks it up. The receiver only ever looks the name up among these registered types. It never loads a type by its CLR name from the wire, and it deserializes the payload only for a consumer or subscriber that takes it, so a sender cannot pick a type to instantiate.
 
 ## The envelope
 

@@ -44,6 +44,9 @@ internal sealed class ConsumerDispatcher(IServiceScopeFactory scopeFactory, ILog
         throw Factory.NymBrokerBuilder.DuplicateConsumer(add.MessageType, existing.ServiceKey, add.ServiceKey);
     }
 
+    /// <summary>Whether a consumer is registered for exactly <paramref name="messageType"/>.</summary>
+    internal bool HasConsumer(Type messageType) => _consumers.ContainsKey(messageType);
+
     public async Task DispatchAsync(Type messageType, object message, IMessageContext context, CancellationToken ct)
     {
         if (!_consumers.TryGetValue(messageType, out var registration))

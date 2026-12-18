@@ -60,13 +60,28 @@ public sealed class MessageTypeRegistryTests
     }
 
     [Fact]
-    public void Resolve_FallsBackToTypeGetType_ForAssemblyQualifiedName_WithoutExplicitRegistration()
+    public void Resolve_DoesNotFallBackToTypeGetType_ForAnUnregisteredName()
     {
+        // The name comes from a received message (GHSA-766x-968x-vxgc): only registered types may be returned.
         var registry = new MessageTypeRegistry();
-        // PlainOrder is in this assembly; Type.GetType should resolve it by assembly-qualified name.
-        var result = registry.Resolve(typeof(PlainOrder).AssemblyQualifiedName);
-        Assert.Equal(typeof(PlainOrder), result);
+
+        Assert.Null(registry.Resolve(typeof(PlainOrder).AssemblyQualifiedName));
+        Assert.Null(registry.Resolve(typeof(PlainOrder).FullName));   // and nothing was registered on the way
     }
+
+    [Fact]
+    public void ResolveConfigured_FallsBackToTypeGetType_AndRegistersTheType()
+    {
+        // The application's own configuration is trusted: a configured topic may name a CLR type.
+        var registry = new MessageTypeRegistry();
+
+        Assert.Equal(typeof(PlainOrder), registry.ResolveConfigured(typeof(PlainOrder).AssemblyQualifiedName!));
+        Assert.Equal(typeof(PlainOrder), registry.Resolve(typeof(PlainOrder).FullName));
+    }
+
+    [Fact]
+    public void ResolveConfigured_UnknownName_ReturnsNull()
+        => Assert.Null(new MessageTypeRegistry().ResolveConfigured("completely.unknown.type.name"));
 
     [Fact]
     public void Register_OverwritesPreviousEntry_WithSameName()
