@@ -41,13 +41,14 @@ internal sealed partial class NymBrokerImpl
         {
             FailureSettlement.EndpointDeadLetters => NativeDeadLetter(run, cause),
             FailureSettlement.EndpointRetries => new ProcessResult.Retry(cause.Exception),
-            FailureSettlement.BrokerDeadLetters => await TryPostToDeadLetterAsync(raw, run.Source, cause, ct),
+            FailureSettlement.BrokerDeadLetters => await TryPostToDeadLetterAsync(raw, run, cause, ct),
             _ => throw new UnreachableException($"Unknown settlement {settlement}.")
         };
 
     /// <summary>The transport dead-letters the message: counts it and returns the result that tells the endpoint to.</summary>
     private static ProcessResult NativeDeadLetter(ProcessingRun run, DeadLetterCause cause)
     {
+        run.MarkDeadLettered();
         RecordDeadLettered(cause.Reason, run.Source, "native");
         return new ProcessResult.DeadLetter(cause.Reason, cause.Description, cause.Exception);
     }
@@ -79,7 +80,7 @@ internal sealed partial class NymBrokerImpl
             return NativeDeadLetter(run, cause);
         }
 
-        return await TryPostToDeadLetterAsync(raw, run.Source, cause, ct) ?? ProcessResult.Completed.Instance;
+        return await TryPostToDeadLetterAsync(raw, run, cause, ct) ?? ProcessResult.Completed.Instance;
     }
 
     private static void RecordDeadLettered(string reason, string? sourceEndpoint, string mode)
@@ -92,9 +93,17 @@ internal sealed partial class NymBrokerImpl
 
     /// <summary>
     /// Returns null when the message is done with: posted, or dropped (logged) because no dead-letter endpoint is
-    /// configured. Otherwise the Retry that keeps it.
+    /// configured; both mark the run dead-lettered. Otherwise the Retry that keeps it.
     /// </summary>
-    private async Task<ProcessResult?> TryPostToDeadLetterAsync(byte[] raw, string? sourceEndpoint, DeadLetterCause cause, CancellationToken ct)
+    private async Task<ProcessResult?> TryPostToDeadLetterAsync(byte[] raw, ProcessingRun run, DeadLetterCause cause, CancellationToken ct)
+    {
+        var retry = await PostToDeadLetterEndpointAsync(raw, run.Source, cause, ct);
+        if (retry is null) run.MarkDeadLettered();
+        return retry;
+    }
+
+    /// <summary>Posts to the broker's dead-letter endpoint, or drops when none is configured: null. Otherwise the Retry that keeps it.</summary>
+    private async Task<ProcessResult?> PostToDeadLetterEndpointAsync(byte[] raw, string? sourceEndpoint, DeadLetterCause cause, CancellationToken ct)
     {
         if (_deadLetterEndpoint == null)
         {

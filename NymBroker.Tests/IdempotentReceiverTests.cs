@@ -69,7 +69,8 @@ public sealed class IdempotentReceiverTests
 
     private sealed record Setup(NymBrokerImpl Broker, PingConsumer Consumer, MessageSerializerJson Serializer, IIdempotencyStore Store);
 
-    private static Setup BuildBroker(TimeSpan? ttl = null, IIdempotencyStore? store = null, ILogger<NymBrokerImpl>? logger = null)
+    private static Setup BuildBroker(TimeSpan? ttl = null, IIdempotencyStore? store = null, ILogger<NymBrokerImpl>? logger = null,
+        bool retryOnFailure = true)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -80,7 +81,7 @@ public sealed class IdempotentReceiverTests
 
         var broker = TestBroker.Create(sp, logger: logger, serializer: serializer);
 
-        broker.RegisterConsumer(typeof(Ping), nameof(PingConsumer));
+        broker.RegisterConsumer(typeof(Ping), nameof(PingConsumer), ConsumerSettings.Default with { RetryOnFailure = retryOnFailure });
         broker.AddEndpoint("Native", new NativeEndPoint());
 
         store ??= new InMemoryIdempotencyStore(ttl ?? TimeSpan.FromHours(1));
@@ -160,19 +161,76 @@ public sealed class IdempotentReceiverTests
         Assert.Equal(2, s.Consumer.Calls);                        // the duplicate never reached the consumer
     }
 
+    // --- A dead-lettered message releases its claim, so a replay is processed (#182) ---
+
     [Fact]
-    public async Task ConsumerFailure_DeadLetteredByBroker_CompletesClaim_AndRedeliveryIsDropped()
+    public async Task ConsumerFailure_DeadLetteredByEndpoint_ReleasesClaim_AndReplayIsProcessed()
     {
-        // A non-native source: the broker handles the failure itself (dead-letter endpoint) and reports Completed.
-        var s = BuildBroker();
+        // A native source with retry off: the endpoint dead-letters it; a replay moves the same envelope back.
+        var s = BuildBroker(retryOnFailure: false);
         s.Consumer.FailNext(1);
         var json = Serialize(s.Serializer, new Ping { Id = 8 });
 
+        Assert.IsType<ProcessResult.DeadLetter>((await s.Broker.ProcessAsync(json, "Native", Ct)).Value);
+        Assert.IsType<ProcessResult.Completed>((await s.Broker.ProcessAsync(json, "Native", Ct)).Value);   // the replay
+        Assert.IsType<ProcessResult.Completed>((await s.Broker.ProcessAsync(json, "Native", Ct)).Value);   // now a duplicate
+
+        Assert.Equal(2, s.Consumer.Calls);
+        Assert.Equal(8, Assert.Single(s.Consumer.Received).Id);
+    }
+
+    [Fact]
+    public async Task ConsumerFailure_DeadLetteredByBroker_ReleasesClaim_AndRepostIsProcessed()
+    {
+        // A non-native source: the broker posts the failure to its dead-letter endpoint and reports Completed.
+        var s = BuildBroker();
+        var dlq = new MemoryQueueEndPoint("Dlq");
+        s.Broker.AddEndpoint("Dlq", dlq);
+        s.Broker.SetDeadLetterEndpoint("Dlq");
+        s.Consumer.FailNext(1);
+        var json = Serialize(s.Serializer, new Ping { Id = 15 });
+
+        Assert.IsType<ProcessResult.Completed>((await s.Broker.ProcessAsync(json, "In", Ct)).Value);
+        var deadLettered = new List<string>();
+        await foreach (var copy in dlq.ReadAsync(Ct)) deadLettered.Add(copy);
+        Assert.IsType<ProcessResult.Completed>((await s.Broker.ProcessAsync(Assert.Single(deadLettered), "In", Ct)).Value);
+
+        Assert.Equal(2, s.Consumer.Calls);
+        Assert.Equal(15, Assert.Single(s.Consumer.Received).Id);
+    }
+
+    [Fact]
+    public async Task ConsumerFailure_DroppedWithoutDeadLetterEndpoint_ReleasesClaim()
+    {
+        var s = BuildBroker();
+        s.Consumer.FailNext(1);
+        var json = Serialize(s.Serializer, new Ping { Id = 16 });
+
         Assert.IsType<ProcessResult.Completed>((await s.Broker.ProcessAsync(json, "In", Ct)).Value);
         Assert.IsType<ProcessResult.Completed>((await s.Broker.ProcessAsync(json, "In", Ct)).Value);
 
-        Assert.Equal(1, s.Consumer.Calls);
-        Assert.Empty(s.Consumer.Received);
+        Assert.Equal(2, s.Consumer.Calls);
+        Assert.Single(s.Consumer.Received);
+    }
+
+    [Fact]
+    public async Task TopicFailure_DeadLetteredByBroker_ReleasesClaim_AndRepostIsDelivered()
+    {
+        var s = BuildBroker();
+        var subscriber = new FlakyEndPoint(failures: 1);
+        s.Broker.AddEndpoint("Sub", subscriber);
+        s.Broker.AddTopic(new TopicContext
+        {
+            TopicName = "pings",
+            MessageType = typeof(Ping),
+            SubscriberEndpoints = System.Collections.Immutable.ImmutableList.Create("Sub")
+        });
+        var json = Serialize(s.Serializer, new Ping { Id = 17 });
+
+        Assert.IsType<ProcessResult.Completed>((await s.Broker.ProcessAsync(json, "In", Ct)).Value);   // dropped: no dead-letter endpoint
+        Assert.IsType<ProcessResult.Completed>((await s.Broker.ProcessAsync(json, "In", Ct)).Value);
+
+        Assert.Equal(1, subscriber.Delivered);
     }
 
     [Fact]
