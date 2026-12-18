@@ -271,10 +271,11 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
     private async Task<ProcessResult?> HandleOneAsync(Message message, Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken token)
     {
         if (token.IsCancellationRequested) return null;
+        if (DecodeOrRetry(message, out var body) is { } undecodable) return undecodable;
         ProcessResult result;
         try
         {
-            result = await EndpointHandler.InvokeAsync(handler, SqsWireFormat.Decode(message), _logger, _name, token, message.MessageId);
+            result = await EndpointHandler.InvokeAsync(handler, body, _logger, _name, token, message.MessageId);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -289,6 +290,26 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
                 message.MessageId, _name, ReceiveCount(message), result.FailureText);
         }
         return result;
+    }
+
+    /// <summary>
+    /// Decodes the body, or returns a <see cref="ProcessResult.Retry"/> for a body that can't be decoded (#212): it is
+    /// left to the queue's redrive policy like any other failing message, and the rest of the batch is still handled.
+    /// </summary>
+    private ProcessResult.Retry? DecodeOrRetry(Message message, out byte[] body)
+    {
+        try
+        {
+            body = SqsWireFormat.Decode(message);
+            return null;
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentNullException)
+        {
+            body = [];
+            _logger.LogError(ex, "Message {MessageId} on endpoint '{Name}' could not be decoded and will be redelivered (receive {ReceiveCount})",
+                message.MessageId, _name, ReceiveCount(message));
+            return new ProcessResult.Retry(ex);
+        }
     }
 
     private async Task SettleAsync(string queueUrl, List<Message> messages, ProcessResult?[] outcomes)
