@@ -381,6 +381,19 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         Assert.Contains("PrefetchCount", ex.Message);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void ReconnectDelaySeconds_BelowOne_Throws(int seconds)
+    {
+        // #218: 0 made the unlimited reconnect policy retry without any delay while the broker was down.
+        var ex = Assert.Throws<InvalidOperationException>(() => new RabbitMqEndPoint("Rabbit",
+            new RabbitMqSettings { ReadQueueName = "q", WriteQueueName = "q", ReconnectDelaySeconds = seconds }, new CapturingLogger<RabbitMqEndPoint>()));
+
+        Assert.Contains("ReconnectDelaySeconds must be at least 1", ex.Message);
+        Assert.Contains("'Rabbit'", ex.Message);
+    }
+
     public static TheoryData<EndpointMode, string?, string?, string> MissingQueueNames => new()
     {
         { EndpointMode.ReadWrite, "q", null, "WriteQueueName" },

@@ -468,6 +468,9 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     {
         if (settings.PrefetchCount is < 0 or > ushort.MaxValue)
             throw new InvalidOperationException($"RabbitMQ endpoint '{name}': PrefetchCount must be between 0 and {ushort.MaxValue}.");
+        // 0 gave the unlimited reconnect policy no delay: a tight loop while the broker is down (#218).
+        if (settings.ReconnectDelaySeconds < 1)
+            throw new InvalidOperationException($"RabbitMQ endpoint '{name}': ReconnectDelaySeconds must be at least 1.");
         if (mode != EndpointMode.ReadOnly && string.IsNullOrWhiteSpace(settings.WriteQueueName))
             throw new InvalidOperationException($"RabbitMQ endpoint '{name}': WriteQueueName is required when the endpoint can write (mode {mode}); use EndpointMode.ReadOnly for an endpoint that only consumes.");
         if (mode != EndpointMode.WriteOnly && string.IsNullOrWhiteSpace(settings.ReadQueueName))
