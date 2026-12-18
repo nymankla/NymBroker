@@ -25,7 +25,7 @@ public sealed class RabbitMqSettings
     public string ReadQueueName { get; set; } = string.Empty;
     public string WriteQueueName { get; set; } = string.Empty;
 
-    /// <summary>Seconds before attempting reconnect after connection loss.</summary>
+    /// <summary>Seconds before attempting reconnect after connection loss; at least 1. Default 5.</summary>
     public int ReconnectDelaySeconds { get; set; } = 5;
 
     /// <summary>
