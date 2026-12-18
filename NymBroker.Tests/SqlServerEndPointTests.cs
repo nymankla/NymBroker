@@ -152,6 +152,28 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
         Assert.Equal(35, received.Distinct().Count());
     }
 
+    // #205: PromoteDue took any due rows (DELETE TOP without an order) and inserted them in no set order, so overdue
+    // messages reached the queue, and the consumer, out of due-time order.
+    [Fact]
+    public async Task Deferred_Overdue_AreHandledInDueTimeOrder()
+    {
+        RequireSqlServer();
+        var ep = CreateEndPoint(batchSize: 10);
+        var now = DateTimeOffset.UtcNow;
+        for (var i = 0; i < 20; i++)   // posted latest-due first, so posting order is the reverse of due order
+            await ep.PostDeferredAsync(Encoding.UTF8.GetBytes($"{{\"n\":{i}}}"), now.AddMinutes(-1 - i), TestContext.Current.CancellationToken);
+
+        var received = new ConcurrentQueue<string>();
+        await ep.StartListeningAsync((raw, _) =>
+        {
+            received.Enqueue(Encoding.UTF8.GetString(raw));
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
+        }, TestContext.Current.CancellationToken);
+        await WaitUntilAsync(() => Task.FromResult(received.Count >= 20));
+
+        Assert.Equal(Enumerable.Range(0, 20).Reverse().Select(i => $"{{\"n\":{i}}}"), received);
+    }
+
     [Fact]
     public async Task Deferred_TwoListeners_DeliverEachMessageOnce()
     {

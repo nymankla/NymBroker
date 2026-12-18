@@ -4,6 +4,10 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Fixed
+
+- The SQL Server endpoint promoted due deferred messages without a defined order: `DELETE TOP` picked any due rows and the insert into the queue had no `ORDER BY`, so overdue messages could be handled out of due-time order, unlike PostgreSQL and MySQL (#205). It now picks the earliest due first and inserts them in due order. In tests the old statement happened to keep the order, because its plan read the due index in order.
+
 ### Changed
 
 - A `BatchSize` below 1 on a SQL endpoint (or any `LeasedQueueListener`) now throws `ArgumentException` when the endpoint is created (#204). With 0 every claim returned nothing, so the queue stalled without an error; with -1 every poll failed. Migration: an endpoint configured with 0 or less no longer starts; set `BatchSize` to 1 or more, or leave it out for the default of 10.
