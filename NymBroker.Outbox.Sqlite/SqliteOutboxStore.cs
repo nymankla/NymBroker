@@ -22,7 +22,7 @@ public sealed class SqliteOutboxStore : IOutboxStore, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(settings);
         settings.Validate();
         var createSchema = settings.AutoCreateTable ? SqliteOutboxSql.CreateSchema(settings.TableName) : null;
-        _db = new SqliteStoreConnection(settings.ConnectionString, createSchema, logger, $"Outbox table {settings.TableName}");
+        _db = new SqliteStoreConnection(new SqliteStoreFile(settings.ConnectionString, settings.UseWal), createSchema, logger, $"Outbox table {settings.TableName}");
         // The dispatcher's connection creates the table when it opens, so there is nothing else to ensure.
         _core = new OutboxStoreCore<SqliteConnection>(new Dialect(SqliteOutboxSql.Statements(settings.TableName)), OpenAsync,
             static _ => Task.CompletedTask, createSchema);

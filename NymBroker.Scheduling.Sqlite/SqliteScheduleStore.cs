@@ -22,7 +22,7 @@ public sealed class SqliteScheduleStore : IScheduleStore, IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(settings);
         settings.Validate();
-        _db = new SqliteStoreConnection(settings.ConnectionString, settings.AutoCreateTable ? SqliteScheduleSql.CreateSchema(settings.TableName) : null,
+        _db = new SqliteStoreConnection(new SqliteStoreFile(settings.ConnectionString, settings.UseWal), settings.AutoCreateTable ? SqliteScheduleSql.CreateSchema(settings.TableName) : null,
             logger, $"Schedule table {settings.TableName}");
         _core = new ScheduleStoreCore(
             new Dialect(new ScheduleStatements(SqliteScheduleSql.GetLastRun(settings.TableName), SqliteScheduleSql.Claim(settings.TableName))),

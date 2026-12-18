@@ -22,7 +22,7 @@ public sealed class SqliteIdempotencyStore : IExpiringIdempotencyStore, ITransac
     {
         ArgumentNullException.ThrowIfNull(settings);
         settings.Validate();
-        _db = new SqliteStoreConnection(settings.ConnectionString, settings.AutoCreateTable ? SqliteIdempotencySql.CreateSchema(settings.TableName) : null,
+        _db = new SqliteStoreConnection(new SqliteStoreFile(settings.ConnectionString, settings.UseWal), settings.AutoCreateTable ? SqliteIdempotencySql.CreateSchema(settings.TableName) : null,
             logger, $"Idempotency table {settings.TableName}");
         var sql = new IdempotencyStatements(
             SqliteIdempotencySql.Complete(settings.TableName),

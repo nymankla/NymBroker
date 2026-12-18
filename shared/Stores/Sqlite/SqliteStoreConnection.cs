@@ -3,12 +3,18 @@ using Microsoft.Extensions.Logging;
 
 namespace NymBroker.Shared;
 
+/// <summary>The database a store opens, and whether it switches a file database to WAL (#203).</summary>
+internal readonly record struct SqliteStoreFile(string ConnectionString, bool UseWal);
+
 /// <summary>
 /// One persistent connection (also required for <c>Data Source=:memory:</c>), serialized by a semaphore, as in
-/// <c>SqliteEndPoint</c>. File databases use WAL mode and a busy timeout so several processes on the host can share them.
+/// <c>SqliteEndPoint</c>. File databases use WAL mode (unless <see cref="SqliteStoreFile.UseWal"/> is off) and a busy
+/// timeout so several processes on the host can share them.
 /// </summary>
-internal sealed class SqliteStoreConnection(string connectionString, string? createSchemaSql, ILogger logger, string description) : IAsyncDisposable
+internal sealed class SqliteStoreConnection(SqliteStoreFile file, string? createSchemaSql, ILogger logger, string description) : IAsyncDisposable
 {
+    private readonly string connectionString = file.ConnectionString;
+
     private readonly SemaphoreSlim _lock = new(1, 1);
     private SqliteConnection? _connection;
     private bool _disposed;
@@ -67,14 +73,18 @@ internal sealed class SqliteStoreConnection(string connectionString, string? cre
         return connection;
     }
 
-    /// <summary>Sets the pragmas (WAL only for a file: an in-memory database has no journal to share) and creates the schema.</summary>
+    /// <summary>
+    /// Sets the pragmas and creates the schema. WAL only for a file (an in-memory database has no journal to share) and
+    /// only when <see cref="SqliteStoreFile.UseWal"/> is on: the journal mode belongs to the file, so a store that set it
+    /// overrode an endpoint's <c>JournalMode</c> on the same file (#203).
+    /// </summary>
     private async Task PrepareAsync(SqliteConnection connection, CancellationToken ct)
     {
         await using (var pragma = connection.CreateCommand())
         {
-            pragma.CommandText = IsInMemory(connectionString)
-                ? "PRAGMA busy_timeout=5000;"
-                : "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;";
+            pragma.CommandText = file.UseWal && !IsInMemory(connectionString)
+                ? "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;"
+                : "PRAGMA busy_timeout=5000;";
             await pragma.ExecuteNonQueryAsync(ct);
         }
 

@@ -1,1 +1,3 @@
 #nullable enable
+NymBroker.Outbox.Sqlite.SqliteOutboxSettings.UseWal.get -> bool
+NymBroker.Outbox.Sqlite.SqliteOutboxSettings.UseWal.set -> void

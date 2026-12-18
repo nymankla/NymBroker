@@ -15,6 +15,14 @@ public sealed class SqliteScheduleStoreSettings
 
     public bool AutoCreateTable { get; set; } = true;
 
+    /// <summary>
+    /// Whether the store switches a file database to WAL when it opens it (default true), so it and other connections
+    /// on the host can read while one writes. Set it to false when an endpoint or the application on the same file
+    /// chooses the journal mode, for example <c>SqliteSettings.JournalMode = Delete</c> on a network share: the journal
+    /// mode belongs to the file, so the last connection to set it wins.
+    /// </summary>
+    public bool UseWal { get; set; } = true;
+
     /// <summary>Throws <see cref="ArgumentException"/> if a setting is invalid. Runs at registration and in the store's constructor.</summary>
     public void Validate()
     {
