@@ -308,12 +308,12 @@ internal sealed partial class NymBrokerImpl
         var reassembled = await _aggregator.AddAsync(split, context, ct);
         if (reassembled == null) return ProcessResult.Completed.Instance;
 
-        var decoded = Decompress(split, reassembled);
-        if (decoded is null)
+        if (DecodeReassembled(split, reassembled, out var decoded) is { } rejected)
         {
-            _logger.LogError("Reassembled message uses unknown compression '{Compression}' — cannot decode.", split.Compression);
+            _logger.LogError("Reassembled split message {CorrelationId} cannot be processed: {Reason} ({Description})",
+                split.CorrelationId, rejected.Reason, rejected.Description);
             run.RecordFailure();
-            return await DeadLetterAsync(raw, run, new DeadLetterCause(DeadLetterReasons.UnknownCompression, $"Unknown compression '{split.Compression}'", null), ct);
+            return await DeadLetterAsync(raw, run, rejected, ct);
         }
 
         // Same run: one received message, one processing duration.
@@ -333,11 +333,34 @@ internal sealed partial class NymBrokerImpl
         return result;
     }
 
-    /// <summary>The reassembled bytes, decompressed if the parts say so; null for a compression this receiver can't decode.</summary>
-    private byte[]? Decompress(SplitMessage split, byte[] reassembled)
-        => string.IsNullOrEmpty(split.Compression)
-            ? reassembled
-            : BuiltInCompressors.ForDecoding(split.Compression, _compressor)?.Decompress(reassembled);
+    /// <summary>
+    /// Puts the reassembled bytes, decompressed if the parts say so, in <paramref name="decoded"/>. Returns null, or the
+    /// reason to dead-letter instead: a codec this receiver can't decode, or a message over the split message limit. The
+    /// built-in codecs stop decompressing at the limit, because the bytes come from the transport (a decompression bomb).
+    /// </summary>
+    private DeadLetterCause? DecodeReassembled(SplitMessage split, byte[] reassembled, out byte[] decoded)
+    {
+        decoded = reassembled;
+        if (string.IsNullOrEmpty(split.Compression))
+            return reassembled.Length > _maxSplitMessageBytes ? TooLarge() : null;
+
+        if (BuiltInCompressors.ForDecoding(split.Compression, _compressor) is not { } codec)
+            return new DeadLetterCause(DeadLetterReasons.UnknownCompression, $"Unknown compression '{split.Compression}'", null);
+        try
+        {
+            decoded = codec is IBoundedDecompressor bounded
+                ? bounded.Decompress(reassembled, _maxSplitMessageBytes)
+                : codec.Decompress(reassembled);
+        }
+        catch (DecompressedTooLargeException)
+        {
+            return TooLarge();
+        }
+        return decoded.Length > _maxSplitMessageBytes ? TooLarge() : null;
+
+        DeadLetterCause TooLarge() => new(DeadLetterReasons.MessageTooLarge,
+            $"Split message is larger than {_maxSplitMessageBytes} bytes (LimitSplitMessageSize)", null);
+    }
 
     /// <summary>Routes, fans out to topics and dispatches to the consumer — the part of processing an idempotency claim covers.</summary>
     private async Task<ProcessResult> RouteAndDispatchAsync(byte[] raw, RawMessageContext context, Type? messageType, ProcessingRun run, CancellationToken ct)

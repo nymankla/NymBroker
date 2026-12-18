@@ -1,1 +1,3 @@
 #nullable enable
+const NymBroker.Core.Endpoint.DeadLetterReasons.MessageTooLarge = "MessageTooLarge" -> string!
+NymBroker.Core.Factory.NymBrokerBuilder.LimitSplitMessageSize(int maxBytes) -> NymBroker.Core.Factory.NymBrokerBuilder!

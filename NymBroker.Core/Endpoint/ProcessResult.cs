@@ -75,6 +75,12 @@ public static class DeadLetterReasons
     /// <summary>A reassembled split message used a compression codec this broker does not have.</summary>
     public const string UnknownCompression = "UnknownCompression";
 
+    /// <summary>
+    /// A reassembled split message was larger than the limit (<c>NymBrokerBuilder.LimitSplitMessageSize</c>, 64 MiB by
+    /// default) after decompression; decompression stopped at the limit.
+    /// </summary>
+    public const string MessageTooLarge = "MessageTooLarge";
+
     /// <summary>A consumer threw. Only used on the broker dead-letter endpoint path; native endpoints get <see cref="ProcessResult.Retry"/>.</summary>
     public const string ConsumerFailed = "ConsumerFailed";
 

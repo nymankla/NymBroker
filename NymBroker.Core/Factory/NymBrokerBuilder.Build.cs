@@ -123,6 +123,7 @@ public sealed partial class NymBrokerBuilder
         private readonly string? _deadLetterEndpoint = builder._deadLetterEndpoint;
         private readonly List<KeyValuePair<string, (Resilience.RateLimitOptions? RateLimit, int? ConcurrencyLimit)>> _sendLimits = builder._sendLimits.ToList();
         private readonly TimeSpan? _maxMessageAge = builder._maxMessageAge;
+        private readonly int? _maxSplitMessageBytes = builder._maxSplitMessageBytes;
         private readonly bool _idempotentReceiver = builder._idempotentReceiver;
         private readonly bool _scheduleStore = builder._scheduleStore;
         private readonly BrokerHealthCheckOptions _healthCheckOptions = builder._healthCheckOptions;
@@ -206,6 +207,9 @@ public sealed partial class NymBrokerBuilder
 
             if (_maxMessageAge.HasValue)
                 broker.SetMaxMessageAge(_maxMessageAge.Value);
+
+            if (_maxSplitMessageBytes is { } maxSplit)
+                broker.SetMaxSplitMessageSize(maxSplit);
 
             foreach (var (endpoint, (rateLimit, concurrencyLimit)) in _sendLimits)
                 broker.LimitSends(endpoint, rateLimit, concurrencyLimit);

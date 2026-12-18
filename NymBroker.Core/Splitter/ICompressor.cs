@@ -12,5 +12,11 @@ public interface ICompressor
     string Name { get; }
 
     byte[] Compress(byte[] data);
+
+    /// <summary>
+    /// Decompresses received bytes. The broker rejects a result larger than its split message limit
+    /// (<c>NymBrokerBuilder.LimitSplitMessageSize</c>). The built-in compressors stop as soon as they pass that limit;
+    /// a custom one decompresses in full first, so read in chunks and cap the output yourself.
+    /// </summary>
     byte[] Decompress(byte[] data);
 }

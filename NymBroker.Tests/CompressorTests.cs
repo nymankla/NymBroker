@@ -103,4 +103,47 @@ public sealed class CompressorTests
 
         Assert.ThrowsAny<Exception>(() => Create(codec).Decompress(garbage));
     }
+
+    /// <summary>
+    /// A bomb of 256 MiB of zeros, compressed through a stream so the test never holds the expanded bytes itself
+    /// (GHSA-h662-fqjq-w6mw). Decompression must stop at the limit, allocating about the limit and not the full size.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Codecs))]
+    public void BoundedDecompress_StopsAtTheLimit_WithoutAllocatingTheExpandedSize(string codec)
+    {
+        var bomb = Bomb(codec, 256 * 1024 * 1024);
+        var sut = (IBoundedDecompressor)Create(codec);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Throws<DecompressedTooLargeException>(() => sut.Decompress(bomb, 1024 * 1024));
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.True(allocated < 16 * 1024 * 1024, $"allocated {allocated} bytes");
+    }
+
+    [Theory]
+    [MemberData(nameof(Codecs))]
+    public void BoundedDecompress_AtTheLimit_ReturnsTheBytes(string codec)
+    {
+        var original = Encoding.UTF8.GetBytes(new string('x', 5000));
+        var sut = Create(codec);
+
+        Assert.Equal(original, ((IBoundedDecompressor)sut).Decompress(sut.Compress(original), original.Length));
+        Assert.Throws<DecompressedTooLargeException>(() => ((IBoundedDecompressor)sut).Decompress(sut.Compress(original), original.Length - 1));
+    }
+
+    private static byte[] Bomb(string codec, int size)
+    {
+        using var output = new MemoryStream();
+        using (Stream compressor = codec == "zstd"
+                   ? new ZstandardStream(output, CompressionLevel.Fastest, leaveOpen: true)
+                   : new BrotliStream(output, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            var zeros = new byte[1024 * 1024];
+            for (var written = 0; written < size; written += zeros.Length)
+                compressor.Write(zeros);
+        }
+        return output.ToArray();
+    }
 }

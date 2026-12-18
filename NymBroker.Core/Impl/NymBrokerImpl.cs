@@ -52,6 +52,10 @@ internal sealed partial class NymBrokerImpl : INymBroker
     private string? _deadLetterEndpoint;
     private TimeSpan? _maxMessageAge;
 
+    /// <summary>Default for <see cref="SetMaxSplitMessageSize"/>: 64 MiB.</summary>
+    internal const int DefaultMaxSplitMessageBytes = 64 * 1024 * 1024;
+    private int _maxSplitMessageBytes = DefaultMaxSplitMessageBytes;
+
     private FrozenDictionary<string, IEndPoint> _endpoints = EmptyRegistry<IEndPoint>();
 
     public NymBrokerImpl(
@@ -153,5 +157,12 @@ internal sealed partial class NymBrokerImpl : INymBroker
     {
         _maxMessageAge = maxAge;
         return this;
+    }
+
+    /// <summary>The largest split message, after reassembly and decompression, that is processed; larger ones are dead-lettered.</summary>
+    internal void SetMaxSplitMessageSize(int maxBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
+        _maxSplitMessageBytes = maxBytes;
     }
 }

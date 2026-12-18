@@ -9,7 +9,7 @@ namespace NymBroker.Core.Splitter;
 /// (<c>services.AddSingleton&lt;ICompressor, BrotliCompressor&gt;()</c>) for receivers on 0.24 or earlier,
 /// which cannot decode <c>zstd</c> parts.
 /// </summary>
-public sealed class BrotliCompressor(CompressionLevel level = CompressionLevel.Fastest) : ICompressor
+public sealed class BrotliCompressor(CompressionLevel level = CompressionLevel.Fastest) : ICompressor, IBoundedDecompressor
 {
     // Matches BrotliStream's default window (BrotliUtils.WindowBits_Default in the runtime source).
     private const int WindowBits = 22;
@@ -43,12 +43,15 @@ public sealed class BrotliCompressor(CompressionLevel level = CompressionLevel.F
         _                              => 4
     };
 
-    public byte[] Decompress(byte[] data)
+    public byte[] Decompress(byte[] data) => DecompressAtMost(data, Array.MaxLength);
+
+    byte[] IBoundedDecompressor.Decompress(byte[] data, int maxBytes) => DecompressAtMost(data, maxBytes);
+
+    private static byte[] DecompressAtMost(byte[] data, int maxBytes)
     {
+        ArgumentNullException.ThrowIfNull(data);
         using var input = new MemoryStream(data);
         using var brotli = new BrotliStream(input, CompressionMode.Decompress);
-        using var output = new MemoryStream();
-        brotli.CopyTo(output);
-        return output.ToArray();
+        return BoundedDecompression.ReadAtMost(brotli, maxBytes);
     }
 }
