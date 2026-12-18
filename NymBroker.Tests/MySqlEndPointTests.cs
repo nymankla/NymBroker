@@ -500,6 +500,54 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
         Assert.Equal(0, await CountAsync("1 = 1"));
     }
 
+    // #206: one multi-row INSERT for the whole batch; over max_allowed_packet the server rejected it, so a large split
+    // message (its parts are one batch) could not be sent at all.
+    [Fact]
+    public async Task PostBatch_LargerThanMaxAllowedPacket_InsertsEveryRowInOrder()
+    {
+        RequireMySql();
+        var ep = CreateEndPoint();
+        var maxPacket = await ScalarAsync<long>("SELECT @@max_allowed_packet");
+        const int size = 1024 * 1024;
+        var count = (int)(maxPacket / size) + 4;
+        var messages = Enumerable.Range(0, count).Select(i => { var p = new byte[size]; Array.Fill(p, (byte)'x'); p[0] = (byte)i; return p; }).ToList();
+
+        await ep.PostBatchAsync(messages, Ct);
+
+        Assert.Equal(count, await CountAsync("1 = 1"));
+        Assert.Equal(Enumerable.Range(0, count).Select(i => (long)(byte)i),
+            await ColumnAsync($"SELECT ASCII(LEFT(payload, 1)) FROM {_tableName} ORDER BY queue_id"));
+    }
+
+    [Fact]
+    public async Task PostBatch_InSeveralChunks_IsAtomic_AFailingRowInTheLastChunkInsertsNothing()
+    {
+        RequireMySql();
+        var ep = CreateEndPoint();
+        await TestWait.UntilHealthyAsync(ep);   // creates the table
+        await ExecuteAsync($"ALTER TABLE {_tableName} ADD CONSTRAINT ck_no_boom_{Guid.NewGuid():N} CHECK (LENGTH(payload) <> 4)");
+        var big = new byte[3 * 1024 * 1024];
+        byte[][] messages = [big, big, big, "boom"u8.ToArray()];
+        Assert.True(MySqlQueueSql.InsertChunks(messages).Count > 1);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => ep.PostBatchAsync(messages, Ct));
+
+        Assert.Equal(0, await CountAsync("1 = 1"));
+    }
+
+    [Fact]
+    public void InsertChunks_LimitPayloadBytesAndRows_AndKeepEveryMessageInOrder()
+    {
+        const int mib = 1024 * 1024;
+        var sizes = new[] { 3 * mib, 1 * mib, 1, 5 * mib, 10, 10 };
+        var chunks = MySqlQueueSql.InsertChunks([.. sizes.Select(s => new byte[s])]);
+        Assert.Equal([0..2, 2..3, 3..4, 4..6], chunks);   // 4 MiB fits exactly; 5 MiB is a chunk of its own
+
+        var many = MySqlQueueSql.InsertChunks([.. Enumerable.Range(0, 2500).Select(_ => new byte[1])]);
+        Assert.Equal([0..1000, 1000..2000, 2000..2500], many);
+        Assert.Equal([0..1], MySqlQueueSql.InsertChunks([new byte[0]]));
+    }
+
     [Fact]
     public async Task BinaryPayloads_RoundTripUnchanged()
     {
@@ -596,6 +644,17 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
         await using var conn = await OpenAsync();
         await using var cmd = new MySqlCommand(sql, conn);
         return (T)Convert.ChangeType((await cmd.ExecuteScalarAsync(Ct))!, typeof(T));
+    }
+
+    private static async Task<List<long>> ColumnAsync(string sql)
+    {
+        await using var conn = await OpenAsync();
+        await using var cmd = new MySqlCommand(sql, conn);
+        await using var reader = await cmd.ExecuteReaderAsync(Ct);
+        var values = new List<long>();
+        while (await reader.ReadAsync(Ct))
+            values.Add(Convert.ToInt64(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture));
+        return values;
     }
 
     private static async Task ExecuteAsync(string sql)

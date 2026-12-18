@@ -76,17 +76,40 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    /// <summary>All messages in one multi-row INSERT (one round trip, one commit); atomic, order preserved.</summary>
+    /// <summary>
+    /// Multi-row INSERTs of at most <see cref="MySqlQueueSql.MaxPayloadBytesPerInsert"/> payload bytes and
+    /// <see cref="MySqlQueueSql.MaxRowsPerInsert"/> rows each (#206): the driver writes the values into the statement, and
+    /// the server rejects a statement over <c>max_allowed_packet</c>. One chunk is one autocommit statement; several run in
+    /// one transaction. Atomic, order preserved.
+    /// </summary>
     public async Task PostBatchAsync(IReadOnlyList<byte[]> messages, CancellationToken ct = default)
     {
         if (messages.Count == 0) return;
 
+        var chunks = MySqlQueueSql.InsertChunks(messages);
         await using var conn = await OpenConnectionAsync(ct);
-        await using var cmd = new MySqlCommand(MySqlQueueSql.InsertMessages(_table, messages.Count), conn);
-        for (var i = 0; i < messages.Count; i++)
+        if (chunks.Count == 1)
+        {
+            await InsertChunkAsync(conn, null, new BatchChunk(messages, chunks[0]), ct);
+            return;
+        }
+
+        await using var transaction = await conn.BeginTransactionAsync(ct);
+        foreach (var chunk in chunks)
+            await InsertChunkAsync(conn, transaction, new BatchChunk(messages, chunk), ct);
+        await transaction.CommitAsync(ct);
+    }
+
+    private readonly record struct BatchChunk(IReadOnlyList<byte[]> Messages, Range Rows);
+
+    private async Task InsertChunkAsync(MySqlConnection conn, MySqlTransaction? transaction, BatchChunk chunk, CancellationToken ct)
+    {
+        var (start, count) = chunk.Rows.GetOffsetAndLength(chunk.Messages.Count);
+        await using var cmd = new MySqlCommand(MySqlQueueSql.InsertMessages(_table, count), conn, transaction);
+        for (var i = 0; i < count; i++)
         {
             cmd.Parameters.AddWithValue($"@m{i}", Guid.NewGuid().ToByteArray());
-            cmd.Parameters.AddWithValue($"@p{i}", messages[i]);
+            cmd.Parameters.AddWithValue($"@p{i}", chunk.Messages[start + i]);
         }
         await cmd.ExecuteNonQueryAsync(ct);
     }
