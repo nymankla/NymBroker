@@ -6,6 +6,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ### Fixed
 
+- The MySQL endpoint wrote a whole `PostBatchAsync` as one `INSERT`, so a batch larger than the server's `max_allowed_packet` (64 MiB on MySQL 8.4, 16 MiB on MariaDB) failed with "Error submitting … packet" (#206). The broker sends the parts of a split message as one batch, so a large message split for MySQL could not be sent at all. Batches are now written in statements of at most 4 MiB of payload and 1 000 messages, in one transaction, so they stay all or nothing.
 - The SQL Server endpoint promoted due deferred messages without a defined order: `DELETE TOP` picked any due rows and the insert into the queue had no `ORDER BY`, so overdue messages could be handled out of due-time order, unlike PostgreSQL and MySQL (#205). It now picks the earliest due first and inserts them in due order. In tests the old statement happened to keep the order, because its plan read the due index in order.
 
 ### Changed

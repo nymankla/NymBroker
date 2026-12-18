@@ -187,7 +187,37 @@ internal static class MySqlQueueSql
 
     internal static string InsertMessage(string table) => $"INSERT INTO {table} (message_id, payload) VALUES (@messageId, @payload);";
 
-    /// <summary>One multi-row INSERT for a batch (atomic); AUTO_INCREMENT values follow the VALUES order.</summary>
+    /// <summary>
+    /// Payload bytes per batch INSERT (#206). MySqlConnector writes the values into the statement text, escaped, so a
+    /// statement can be up to about twice this; MySQL's <c>max_allowed_packet</c> is 64 MiB by default, MariaDB's 16 MiB.
+    /// </summary>
+    internal const int MaxPayloadBytesPerInsert = 4 * 1024 * 1024;
+
+    internal const int MaxRowsPerInsert = 1000;
+
+    /// <summary>
+    /// Splits a batch into consecutive ranges of at most <see cref="MaxRowsPerInsert"/> rows and
+    /// <see cref="MaxPayloadBytesPerInsert"/> payload bytes; a message larger than that is a range of its own.
+    /// </summary>
+    internal static List<Range> InsertChunks(IReadOnlyList<byte[]> messages)
+    {
+        var chunks = new List<Range>();
+        var start = 0;
+        long bytes = 0;
+        for (var i = 0; i < messages.Count; i++)
+        {
+            if (i > start && (i - start == MaxRowsPerInsert || bytes + messages[i].Length > MaxPayloadBytesPerInsert))
+            {
+                chunks.Add(start..i);
+                (start, bytes) = (i, 0);
+            }
+            bytes += messages[i].Length;
+        }
+        chunks.Add(start..messages.Count);
+        return chunks;
+    }
+
+    /// <summary>One multi-row INSERT for a chunk of a batch; AUTO_INCREMENT values follow the VALUES order.</summary>
     internal static string InsertMessages(string table, int count)
         => $"INSERT INTO {table} (message_id, payload) VALUES {string.Join(", ", Enumerable.Range(0, count).Select(i => $"(@m{i}, @p{i})"))};";
 
