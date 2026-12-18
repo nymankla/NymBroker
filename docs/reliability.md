@@ -137,7 +137,7 @@ public sealed class ReplayConsumer(INymBroker broker) : IConsume<OrderCreated>
 }
 ```
 
-**Azure Service Bus** — add a second endpoint on the same queue with `ReadDeadLetterQueue = true`. Its messages carry the same `deadLetter` block, filled from Service Bus's dead-letter reason and description. A consumer that returns normally removes the message from the dead-letter queue.
+**Azure Service Bus** — add a second endpoint on the same queue with `ReadDeadLetterQueue = true`. Its messages carry the same `deadLetter` block, filled from Service Bus's dead-letter reason and description. A consumer that returns normally removes the message from the dead-letter queue. When the consumer fails, the message stays in the dead-letter queue and is delivered again when its lock expires (the entity's `LockDuration`, 1 minute by default), not at once. Service Bus can't dead-letter it a second time, so after 10 failed attempts by this endpoint it is removed and logged as an Error. The count is kept in memory, so a restart starts it again.
 
 **SQL endpoints** — failed rows stay in the queue table with `status = 3` and the reason in `last_error` (`LastError` in SQLite), for 90 days by default ([`FailedRetention`](endpoints-and-configuration.md#removing-old-rows)). To retry them after fixing the cause, list them with the [queue inspector](observability.md#queue-inspection) and pass the ones to retry to `INymBroker.GetQueueReplayer`:
 

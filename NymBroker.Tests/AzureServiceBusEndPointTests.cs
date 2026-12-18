@@ -103,7 +103,7 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
         { "retry", false, "abandon" },
         { "deadletter", false, "deadletter:Expired:too old" },
         { "completed", true, "complete" },
-        { "retry", true, "abandon" },
+        { "retry", true, "" },                // in the DLQ: left locked until the lock expires (#213)
         { "deadletter", true, "complete" },   // already in the DLQ: removed, not dead-lettered again
     };
 
@@ -120,12 +120,53 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
         var settler = new FakeSettler();
         var logger = new CapturingLogger<AzureServiceBusEndPoint>();
 
-        await ServiceBusSettlement.SettleAsync(result, new ServiceBusSettlementEndpoint(logger, "Sb", readingDeadLetterQueue),
-            new ServiceBusSettlementMessage(settler, "msg-1", 1), TestContext.Current.CancellationToken);
+        await ServiceBusSettlement.SettleAsync(result, new ServiceBusSettlementEndpoint(logger, "Sb", readingDeadLetterQueue ? new DeadLetterQueueRetries() : null),
+            new ServiceBusSettlementMessage(settler, "msg-1", 1, 1), TestContext.Current.CancellationToken);
 
-        Assert.Equal([expectedCall], settler.Calls);
+        Assert.Equal(expectedCall == "" ? [] : [expectedCall], settler.Calls);
         if (outcome != "completed")
             Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task DeadLetterQueue_RetryIsNotAbandoned_AndTheMessageIsRemovedAfterMaxAttempts()
+    {
+        // #213: an abandon on the dead-letter queue delivered the message again at once, forever.
+        var retries = new DeadLetterQueueRetries();
+        var logger = new CapturingLogger<AzureServiceBusEndPoint>();
+        var endpoint = new ServiceBusSettlementEndpoint(logger, "Sb", retries);
+        var failing = new FakeSettler();
+        var other = new FakeSettler();
+        var retry = new ProcessResult.Retry(new InvalidOperationException("still failing"));
+
+        for (var attempt = 1; attempt < DeadLetterQueueRetries.MaxAttempts; attempt++)
+        {
+            await ServiceBusSettlement.SettleAsync(retry, endpoint, new ServiceBusSettlementMessage(failing, "a", 4, 100), TestContext.Current.CancellationToken);
+            Assert.Empty(failing.Calls);
+        }
+        // Counted per message: another one's failure doesn't bring the first closer to removal, and isn't removed itself.
+        await ServiceBusSettlement.SettleAsync(retry, endpoint, new ServiceBusSettlementMessage(other, "b", 4, 200), TestContext.Current.CancellationToken);
+        await ServiceBusSettlement.SettleAsync(retry, endpoint, new ServiceBusSettlementMessage(failing, "a", 4, 100), TestContext.Current.CancellationToken);
+
+        Assert.Equal(["complete"], failing.Calls);
+        Assert.Empty(other.Calls);
+        Assert.Single(logger.Entries, e => e.Level == LogLevel.Error && e.Message.Contains($"failed {DeadLetterQueueRetries.MaxAttempts} times"));
+    }
+
+    [Fact]
+    public async Task DeadLetterQueue_SettledMessage_IsForgotten()
+    {
+        var retries = new DeadLetterQueueRetries();
+        var endpoint = new ServiceBusSettlementEndpoint(new CapturingLogger<AzureServiceBusEndPoint>(), "Sb", retries);
+        var settler = new FakeSettler();
+        var message = new ServiceBusSettlementMessage(settler, "a", 4, 100);
+
+        for (var attempt = 1; attempt < DeadLetterQueueRetries.MaxAttempts; attempt++)
+            await ServiceBusSettlement.SettleAsync(new ProcessResult.Retry(), endpoint, message, TestContext.Current.CancellationToken);
+        await ServiceBusSettlement.SettleAsync(ProcessResult.Completed.Instance, endpoint, message, TestContext.Current.CancellationToken);
+
+        Assert.False(retries.FailedTooOften(100, out var attempts));
+        Assert.Equal(1, attempts);
     }
 
     [Fact]
@@ -358,6 +399,41 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
 
         Assert.Equal(1, Volatile.Read(ref calls));
         Assert.Null(await PeekAsync(SubQueue.None));   // completed, not left in the queue
+    }
+
+    [Fact]
+    public async Task ReadDeadLetterQueue_RetryResult_IsDeliveredAgainOnlyAfterTheLockExpires()
+    {
+        // #213: the endpoint abandoned it, so it came back at once, in a tight loop. The test queue's LockDuration is 30 s.
+        RequireServiceBus();
+        var ep = CreateEndPoint();
+        await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(new ProcessResult.DeadLetter(DeadLetterReasons.DeserializationFailed, "bad bytes")),
+            TestContext.Current.CancellationToken);
+        await ep.PostAsync("retry-in-dlq"u8.ToArray(), TestContext.Current.CancellationToken);
+        await WaitUntilAsync(async () => await PeekAsync(SubQueue.DeadLetter) is not null);
+        await ep.StopListeningAsync();
+
+        var deliveries = new List<DateTime>();
+        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dlqReader = CreateEndPoint(readDeadLetterQueue: true);
+        await dlqReader.StartListeningAsync((_, _) =>
+        {
+            lock (deliveries)
+            {
+                deliveries.Add(DateTime.UtcNow);
+                if (deliveries.Count == 1)
+                    return Task.FromResult<ProcessResult>(new ProcessResult.Retry(new InvalidOperationException("not yet")));
+            }
+            second.TrySetResult();
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
+        }, TestContext.Current.CancellationToken);
+
+        await second.Task.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        await WaitUntilAsync(async () => await PeekAsync(SubQueue.DeadLetter) is null);
+        await dlqReader.StopListeningAsync();
+
+        Assert.Equal(2, deliveries.Count);
+        Assert.True(deliveries[1] - deliveries[0] > TimeSpan.FromSeconds(20), $"delivered again after {deliveries[1] - deliveries[0]}");
     }
 
     [Fact]
