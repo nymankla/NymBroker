@@ -57,6 +57,30 @@ public sealed class BrokerStartRollbackTests
             Listening = false;
             return Task.CompletedTask;
         }
+
+        /// <summary>Forgets the delivery of an earlier start, so only a later start's delivery is left.</summary>
+        public void ForgetDelivery() => EarlyDelivery = null;
+    }
+
+    [Fact]
+    public async Task StartAsync_AfterANormalStop_HoldsMessagesAgain_UntilTheStartFails()
+    {
+        // #188: the gate of the first, successful start stayed completed, so the second start let messages through.
+        var plan = new StartPlan { FailAt = -1 };
+        var endpoints = new[] { new PlannedEndPoint(plan), new PlannedEndPoint(plan) };
+        var broker = CreateBroker();
+        broker.AddEndpoint("A", endpoints[0]);
+        broker.AddEndpoint("B", endpoints[1]);
+        await broker.StartAsync(Ct);
+        await broker.StopAsync(CancellationToken.None);
+        foreach (var endpoint in endpoints) endpoint.ForgetDelivery();
+
+        plan.Started = 0;
+        plan.FailAt = 2;
+        await Assert.ThrowsAsync<IOException>(() => broker.StartAsync(Ct));
+
+        var started = Assert.Single(endpoints, e => e.EarlyDelivery is not null);
+        Assert.IsType<ProcessResult.Retry>((await started.EarlyDelivery!.WaitAsync(Timeout, Ct)).Value);
     }
 
     private static NymBrokerImpl CreateBroker()
@@ -105,6 +129,17 @@ public sealed class BrokerStartRollbackTests
         {
             await broker.StopAsync(CancellationToken.None);
         }
+    }
+
+    [Fact]
+    public async Task AfterAStop_PublishDoesNotWaitForAStart()
+    {
+        var broker = CreateBroker();
+        await broker.StartAsync(Ct);
+        await broker.StopAsync(CancellationToken.None);
+
+        // Processed as on a broker that was never started, not held for a start that may never come.
+        await broker.PublishAsync(new Ping { Value = 1 }, Ct).WaitAsync(Timeout, Ct);
     }
 
     [Fact]
