@@ -4,6 +4,10 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Changed
+
+- A `BatchSize` below 1 on a SQL endpoint (or any `LeasedQueueListener`) now throws `ArgumentException` when the endpoint is created (#204). With 0 every claim returned nothing, so the queue stalled without an error; with -1 every poll failed. Migration: an endpoint configured with 0 or less no longer starts; set `BatchSize` to 1 or more, or leave it out for the default of 10.
+
 ## [0.33.0] - 2026-12-18
 
 ### Added

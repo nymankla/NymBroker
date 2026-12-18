@@ -190,6 +190,35 @@ public sealed class LeasedQueueConcurrencyTests
             new SqliteSettings { ConnectionString = "Data Source=:memory:", MaxConcurrentCalls = 0 }, new CapturingLogger<SqliteEndPoint>()));
     }
 
+    // #204: BatchSize 0 claimed nothing and the queue stalled without an error; -1 failed every poll.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void BatchSizeLessThanOne_FailsWhenTheListenerIsCreated(int batchSize)
+    {
+        var ex = Assert.Throws<ArgumentException>(() =>
+            new OneBatchListener(new Settings { BatchSize = batchSize }, new CapturingLogger<OneBatchListener>(), count: 0));
+        Assert.Contains("BatchSize", ex.Message, StringComparison.Ordinal);
+    }
+
+    public static TheoryData<string> EverySqlEndpointKind => ["Sqlite", "Postgres", "SqlServer", "MySql"];
+
+    [Theory]
+    [MemberData(nameof(EverySqlEndpointKind))]
+    public void BatchSizeZero_FailsWhenTheSqlEndpointIsCreated(string kind)
+    {
+        Assert.Throws<ArgumentException>(() => CreateWithBatchSizeZero(kind));
+    }
+
+    private static object CreateWithBatchSizeZero(string kind) => kind switch
+    {
+        "Sqlite" => new SqliteEndPoint("Sql", new SqliteSettings { ConnectionString = "Data Source=:memory:", BatchSize = 0 }, new CapturingLogger<SqliteEndPoint>()),
+        "Postgres" => new PostgresEndPoint("Pg", new PostgresSettings { ConnectionString = "Host=x", BatchSize = 0 }, new CapturingLogger<PostgresEndPoint>()),
+        "SqlServer" => new SqlServerEndPoint("Mssql", new SqlServerSettings { ConnectionString = "Server=x", BatchSize = 0 }, new CapturingLogger<SqlServerEndPoint>()),
+        "MySql" => new MySqlEndPoint("My", new MySqlSettings { ConnectionString = "Server=x", BatchSize = 0 }, new CapturingLogger<MySqlEndPoint>()),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
     [Fact]
     public async Task MoreThanTheBatchSize_LogsAWarningAtStart()
     {

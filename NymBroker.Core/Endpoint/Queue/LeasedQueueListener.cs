@@ -327,6 +327,9 @@ public abstract class LeasedQueueListener
 
     private static void ValidateSettings(ILeasedQueueSettings settings)
     {
+        // 0 claims nothing, so the queue stalls without an error; below 0 every poll fails (#204).
+        if (settings.BatchSize < 1)
+            throw new ArgumentException("BatchSize must be at least 1.", nameof(settings));
         if (settings.MaxConcurrentCalls < 1)
             throw new ArgumentException("MaxConcurrentCalls must be at least 1.", nameof(settings));
 
