@@ -10,6 +10,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ### Fixed
 
+- With `BatchAckSize` above 1, a RabbitMQ endpoint acknowledged handled messages only when the batch was full, when a message failed, or on stop, so the last messages before a pause stayed unacknowledged until more traffic came, and were handled a second time if the channel or connection dropped in that time (#214). A partial batch is now also acknowledged after one second without another message.
 - A RabbitMQ publish channel that the server or a lost connection had closed was replaced without being disposed (#216). It is now disposed first; a failure to dispose it is logged as a warning.
 - The Service Bus clients the builder's endpoints share could still be created after the container had disposed them, for example by an endpoint first used during shutdown; nothing disposed such a client, so its connection stayed open until the process exited (#217). Asking for one after disposal now throws `ObjectDisposedException`.
 - An Azure Service Bus endpoint with `ReadDeadLetterQueue = true` abandoned a message whose handling failed, so it was delivered again at once, forever, in a tight loop: Service Bus doesn't dead-letter a message that is already in the dead-letter queue (#213). It is now left locked and delivered again when its lock expires (`LockDuration`), and after 10 failed attempts by the endpoint it is removed and logged as an Error. The count is kept in memory, so a restart starts it again.
