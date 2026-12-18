@@ -95,7 +95,7 @@ The most important shared settings are:
 | Setting | Endpoints | Meaning |
 |---|---|---|
 | `ConnectionString`, `TableName`, `AutoCreateTable` | SQLite, PostgreSQL, SQL Server, MySQL | where the queue table lives; it is created (and migrated) on first use when `AutoCreateTable` is true |
-| `BatchSize`, `PollInterval` | SQL endpoints | rows claimed per poll; how long to wait after a poll that found nothing |
+| `BatchSize`, `PollInterval` | SQL endpoints | rows claimed per poll (at least 1; default 10); how long to wait after a poll that found nothing |
 | `LeaseTimeout`, `MaxRetryCount` | SQL endpoints | how long a claimed row is locked; attempts before a row becomes `Failed` |
 | `MaxConcurrentCalls` | SQL endpoints | messages of a claimed batch handled at the same time, default 1, which handles them one at a time in queue order. Above 1 they finish in any order and a consumer's shared state must be thread-safe (each message still gets its own DI scope). At most `BatchSize` run at once, so raise `BatchSize` with it. The next batch is claimed when the whole batch is done, so `LeaseTimeout` must cover about `BatchSize` × handler time / `MaxConcurrentCalls`. Gains most for consumers that wait on I/O |
 | `CompletedRetention`, `FailedRetention`, `CleanupInterval`, `CleanupBatchSize` | SQL endpoints | when finished rows are deleted (default after 30 and 90 days, checked every 10 minutes) — see [Removing old rows](#removing-old-rows) |
