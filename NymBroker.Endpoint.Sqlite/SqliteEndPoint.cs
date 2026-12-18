@@ -61,33 +61,33 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
     public Task StopListeningAsync() => _listener.StopAsync();
 
     /// <summary>
-    /// Claims one batch and yields its payloads (UTF-8 decoded). An item is completed when the caller moves past it,
-    /// and returned to Pending if the enumeration stops early.
+    /// Claims one batch and yields its payloads (UTF-8 decoded). An item is completed when the caller moves past it.
+    /// If the enumeration stops early (the caller stops or <paramref name="ct"/> is cancelled), the item it stopped on
+    /// and every item not yet yielded go back to Pending in one write (#198).
     /// </summary>
     public async IAsyncEnumerable<string> ReadAsync(
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         await PromoteDueAsync(ct);
         var messages = await FinalizeAndClaimAsync([], claim: true, ct);
-        foreach (var message in messages)
+        var completed = 0;
+        try
         {
-            if (ct.IsCancellationRequested) yield break;
-
-            var completed = false;
-            try
+            for (; completed < messages.Count && !ct.IsCancellationRequested; completed++)
             {
-                yield return Encoding.UTF8.GetString(message.Payload);
-                completed = true;
-            }
-            finally
-            {
-                QueueMessageOutcome outcome = completed
-                    ? new QueueMessageOutcome.Completed(message)
-                    : new QueueMessageOutcome.RetryLater(message, ReadAsyncLeaseReturnedMessage);
-                await FinalizeAndClaimAsync([outcome], claim: false, CancellationToken.None);
+                yield return Encoding.UTF8.GetString(messages[completed].Payload);
+                await FinalizeAndClaimAsync([new QueueMessageOutcome.Completed(messages[completed])], claim: false, CancellationToken.None);
             }
         }
+        finally
+        {
+            if (completed < messages.Count)
+                await FinalizeAndClaimAsync(ReturnedToPending(messages, completed), claim: false, CancellationToken.None);
+        }
     }
+
+    private static QueueMessageOutcome[] ReturnedToPending(List<QueueMessage> messages, int from)
+        => [.. messages.Skip(from).Select(QueueMessageOutcome (message) => new QueueMessageOutcome.RetryLater(message, ReadAsyncLeaseReturnedMessage))];
 
     // ── IEndPoint ───────────────────────────────────────────────────────────
 
