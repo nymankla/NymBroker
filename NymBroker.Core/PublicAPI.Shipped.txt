@@ -1163,3 +1163,4 @@ NymBroker.Core.Protection.PayloadProtectionOptions.ForEndpoints(params System.Re
 NymBroker.Core.Protection.PayloadProtectionOptions.RequireOnReceive(params System.ReadOnlySpan<string!> endpointNames) -> NymBroker.Core.Protection.PayloadProtectionOptions!
 const NymBroker.Core.Endpoint.DeadLetterReasons.MessageTooLarge = "MessageTooLarge" -> string!
 NymBroker.Core.Factory.NymBrokerBuilder.LimitSplitMessageSize(int maxBytes) -> NymBroker.Core.Factory.NymBrokerBuilder!
+const NymBroker.Core.Endpoint.DeadLetterReasons.DecompressionFailed = "DecompressionFailed" -> string!

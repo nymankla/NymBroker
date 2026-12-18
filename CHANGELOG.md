@@ -4,6 +4,8 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-18
+
 ### Added
 
 - `DeadLetterReasons.DecompressionFailed`, for a split message whose reassembled bytes can't be decompressed (#186).
