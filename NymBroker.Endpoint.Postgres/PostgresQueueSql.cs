@@ -20,6 +20,28 @@ internal static class PostgresQueueSql
 
     internal static string QuoteSimpleIdentifier(string identifier) => PostgresIdentifier.QuoteSimple(identifier);
 
+    /// <summary>PostgreSQL cuts identifiers to 63 bytes (NAMEDATALEN - 1), with only a NOTICE.</summary>
+    internal const int MaxIdentifierBytes = 63;
+
+    /// <summary>
+    /// The longest name the schema derives from <c>TableName</c> (#202): <c>ix_{table}_deferred_due</c>, with <c>.</c> as
+    /// <c>_</c>. A longer name was cut by the server, so index names collided and some indexes were never created, and at
+    /// 63 bytes <c>{table}_deferred</c> was cut to the queue table's own name.
+    /// </summary>
+    internal static string LongestDerivedName(string tableName) => $"ix_{tableName.Replace('.', '_')}_deferred_due";
+
+    /// <summary>Throws when a name derived from <paramref name="tableName"/> would be cut to 63 bytes.</summary>
+    internal static void ValidateTableNameLength(string tableName)
+    {
+        var longest = LongestDerivedName(tableName);
+        var bytes = System.Text.Encoding.UTF8.GetByteCount(longest);
+        if (bytes > MaxIdentifierBytes)
+            throw new ArgumentException(
+                $"TableName '{tableName}' is too long for PostgreSQL: the index name '{longest}' would be {bytes} bytes, and PostgreSQL cuts names to {MaxIdentifierBytes}. "
+                + $"Use at most {MaxIdentifierBytes - (bytes - System.Text.Encoding.UTF8.GetByteCount(tableName))} bytes, a schema and its dot included.",
+                nameof(tableName));
+    }
+
     internal static string GetNotificationChannel(string tableName)
         => $"nymbroker_{string.Concat(tableName.Select(ch => char.IsLetterOrDigit(ch) ? char.ToLowerInvariant(ch) : '_'))}_changed";
 

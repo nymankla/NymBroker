@@ -36,6 +36,7 @@ public static class NymBrokerBuilderPostgresExtensions
         {
             ArgumentNullException.ThrowIfNull(settings);
             ArgumentNullException.ThrowIfNull(dataSource);
+            PostgresQueueSql.ValidateTableNameLength(settings.TableName);   // at registration, not first at resolve
             builder.Services.AddKeyedSingleton<IEndPoint>(name,
                 (sp, _) => new PostgresEndPoint(name, settings, sp.GetRequiredService<ILogger<PostgresEndPoint>>(), mode, dataSource(sp)));
             builder.RegisterEndpoint(name);

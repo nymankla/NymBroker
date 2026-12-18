@@ -1,3 +1,6 @@
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using NymBroker.Core.DI;
 using NymBroker.Endpoint.Postgres;
 
 namespace NymBroker.Tests;
@@ -14,6 +17,43 @@ public sealed class PostgresQueueSqlTests
         Assert.True(settings.AutoCreateTable);
         Assert.True(settings.UseNotifications);
         Assert.Equal(5, settings.MaxRetryCount);
+    }
+
+    // #202: names derived from TableName longer than 63 bytes were cut by PostgreSQL, so index names collided (indexes
+    // silently missing) and at 63 bytes the deferred table got the queue table's own name.
+    [Theory]
+    [InlineData(47)]
+    [InlineData(40)]
+    public void TableName_UpTo47Bytes_IsAccepted(int length)
+    {
+        var name = new string('t', length);
+
+        PostgresQueueSql.ValidateTableNameLength(name);
+        Assert.Equal(63, System.Text.Encoding.UTF8.GetByteCount(PostgresQueueSql.LongestDerivedName(new string('t', 47))));
+    }
+
+    [Theory]
+    [InlineData("", 't', 48)]           // 48 bytes
+    [InlineData("public.", 't', 41)]    // 48 bytes with the schema and its dot
+    [InlineData("", 'å', 24)]           // 24 characters, 48 bytes
+    public void TableName_WhoseDerivedNamesWouldBeCut_Throws_NamingTheLimit(string prefix, char c, int count)
+    {
+        var tableName = prefix + new string(c, count);
+        Assert.Equal(48, System.Text.Encoding.UTF8.GetByteCount(tableName));
+        var ex = Assert.Throws<ArgumentException>(() => PostgresQueueSql.ValidateTableNameLength(tableName));
+
+        Assert.Contains("at most 47 bytes", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TooLongTableName_FailsAtRegistration_AndInTheConstructor()
+    {
+        var settings = new PostgresSettings { ConnectionString = "Host=x", TableName = new string('t', 60) };
+        await using var own = NpgsqlDataSource.Create("Host=x");
+
+        Assert.Throws<ArgumentException>(() => new ServiceCollection().AddNymBroker().AddPostgresEndPoint("Pg", settings));
+        Assert.Throws<ArgumentException>(() => new ServiceCollection().AddNymBroker().AddPostgresEndPoint("Pg", settings, _ => own));
+        Assert.Throws<ArgumentException>(() => new PostgresEndPoint("Pg", settings, new CapturingLogger<PostgresEndPoint>()));
     }
 
     [Fact]
