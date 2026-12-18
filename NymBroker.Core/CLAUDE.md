@@ -142,4 +142,4 @@ Queue monitoring (#133, `Endpoint/Queue/QueueMonitor.cs`, `DI/QueueMonitorServic
 
 ## Metrics
 
-Meter `NymBroker`: `nymbroker.messages.received`, `.routed`, `.consumed`, `.failed`, `.dead_lettered`, `.duplicates`, `nymbroker.message.processing.duration`, `nymbroker.message.age` (s, now − envelope `Created`, recorded before the TTL check; skipped when `Created` is unset, clamped at 0), plus the health metrics above. Names are public contract ([docs/observability.md](../docs/observability.md)).
+Meter `NymBroker`: `nymbroker.messages.received`, `.routed`, `.consumed`, `.failed`, `.dead_lettered`, `.duplicates`, `nymbroker.message.processing.duration`, `nymbroker.message.age` (s, now − envelope `Created`, recorded before the TTL check, clamped at 0; a message with `Created` unset is neither measured nor expired, and `MessageAgeRouteCondition` does not match it, #184), plus the health metrics above. Names are public contract ([docs/observability.md](../docs/observability.md)).

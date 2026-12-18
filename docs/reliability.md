@@ -246,7 +246,7 @@ services.AddNymBroker()
     …
 ```
 
-The age is measured from the envelope's `created` time. Expired messages are dead-lettered with reason `Expired` (natively, or to the broker's dead-letter endpoint) before filters, routes or consumers see them.
+The age is measured from the envelope's `created` time. Expired messages are dead-lettered with reason `Expired` (natively, or to the broker's dead-letter endpoint) before filters, routes or consumers see them. A message without `created` (from another producer, or an input transformer that doesn't set `Created`) has no known age: it is never discarded as expired, and it doesn't match `WhenMessageIsOlderThan`.
 
 ## Wire tap
 

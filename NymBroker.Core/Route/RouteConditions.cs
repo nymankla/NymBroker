@@ -28,8 +28,9 @@ public sealed class NotFromRouteCondition(string sourceEndpoint) : IRouteConditi
 
 public sealed class MessageAgeRouteCondition(TimeSpan age) : IRouteCondition, IDescribedRouteCondition
 {
+    /// <summary>True when the message is at least <c>age</c> old; false when <c>Created</c> is unset, since its age is unknown.</summary>
     public bool Evaluate(IMessageContext context, JsonElement messageElement)
-        => context.Created <= DateTime.UtcNow.Subtract(age);
+        => context.Created != default && context.Created <= DateTime.UtcNow.Subtract(age);
 
     string IDescribedRouteCondition.Describe() => $"older than {age}";
 }

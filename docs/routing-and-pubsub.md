@@ -64,7 +64,7 @@ services.AddNymBroker()
 | `.WhenFrom(endpoint)` | the message was received on that endpoint (never true for a `PublishAsync`, which no endpoint received) |
 | `.WhenNotFrom(endpoint)` | the message was received on any other endpoint, or was published with `PublishAsync` |
 | `.When(json => …)` | the predicate returns true for the **message payload** (a `JsonElement`, camelCase property names) |
-| `.WhenMessageIsOlderThan(age)` | `created` is more than `age` ago |
+| `.WhenMessageIsOlderThan(age)` | `created` is more than `age` ago (never true for a message without `created`) |
 | `.And(a, b)` / `.Or(a, b)` | both / either of two condition objects match |
 
 Conditions in a chain must **all** match: each `When`, `WhenMessageIsOlderThan`, `And` and `Or` is AND-ed with the ones before it, together with the source filter. A route has one source filter, so a second `WhenFrom` / `WhenNotFrom` replaces the first.
