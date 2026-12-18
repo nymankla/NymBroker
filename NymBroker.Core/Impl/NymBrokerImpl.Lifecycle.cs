@@ -26,11 +26,13 @@ internal sealed partial class NymBrokerImpl
         }
     }
 
-    /// <summary>From here on, received messages wait for the start to finish (on a new gate after a failed start).</summary>
+    /// <summary>
+    /// From here on, received messages wait for this start to finish. A new gate for every start: the one of an earlier
+    /// start is completed or faulted, so it would hold nothing (#188).
+    /// </summary>
     private void OpenStartGate()
     {
-        if (_startGate.Task.IsFaulted)
-            _startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _startInitiated = true;
         StartHoldingMessages();
     }
