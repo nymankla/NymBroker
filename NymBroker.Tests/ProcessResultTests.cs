@@ -235,6 +235,39 @@ public sealed class ProcessResultTests
         Assert.Equal(expectedOnDeadLetterEndpoint, (await h.DrainDeadLettersAsync()).Count);
     }
 
+    // --- Split message whose reassembled bytes don't decompress (#186) ---
+
+    [Theory]
+    [InlineData("zstd", Native, typeof(ProcessResult.DeadLetter), 0)]
+    [InlineData("brotli", Native, typeof(ProcessResult.DeadLetter), 0)]
+    [InlineData("zstd", Plain, typeof(ProcessResult.Completed), 1)]
+    public async Task CorruptCompressedSplitMessage_IsDeadLettered_AsDecompressionFailed(string codec, string source, Type expected, int expectedOnDeadLetterEndpoint)
+    {
+        var h = Build(b => b.AddConsumer<OkConsumer>());
+        var correlationId = Guid.NewGuid();
+        var garbage = Enumerable.Range(0, 4096).Select(i => (byte)(i * 151 % 251)).ToArray();
+        SplitMessage Part(int sequence) => new()
+        {
+            CorrelationId = correlationId,
+            CorrelationSequence = sequence,
+            GroupSize = 2,
+            Body = Convert.ToBase64String(garbage[(sequence * 2048)..((sequence + 1) * 2048)]),
+            Compression = codec
+        };
+
+        Assert.Equal(ProcessResult.Completed.Instance, await h.Broker.ProcessAsync(Envelope(h.Serializer, Part(0)), source, TestContext.Current.CancellationToken));
+        var result = await h.Broker.ProcessAsync(Envelope(h.Serializer, Part(1)), source, TestContext.Current.CancellationToken);
+
+        Assert.IsType(expected, result.Value);
+        if (expected == typeof(ProcessResult.DeadLetter))
+        {
+            var deadLetter = Assert.IsType<ProcessResult.DeadLetter>(result.Value);
+            Assert.Equal(DeadLetterReasons.DecompressionFailed, deadLetter.Reason);
+            Assert.Contains(correlationId.ToString(), deadLetter.Description);
+        }
+        Assert.Equal(expectedOnDeadLetterEndpoint, (await h.DrainDeadLettersAsync()).Count);
+    }
+
     // --- Split message over the size limit (decompression bomb, GHSA-h662-fqjq-w6mw) ---
 
     private static byte[] SplitPart(MessageSerializerJson serializer, byte[] body, string? compression) => Envelope(serializer, new SplitMessage

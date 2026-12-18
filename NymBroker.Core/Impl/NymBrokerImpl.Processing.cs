@@ -318,7 +318,7 @@ internal sealed partial class NymBrokerImpl
 
         if (DecodeReassembled(split, reassembled, out var decoded) is { } rejected)
         {
-            _logger.LogError("Reassembled split message {CorrelationId} cannot be processed: {Reason} ({Description})",
+            _logger.LogError(rejected.Exception, "Reassembled split message {CorrelationId} cannot be processed: {Reason} ({Description})",
                 split.CorrelationId, rejected.Reason, rejected.Description);
             run.RecordFailure();
             return await DeadLetterAsync(raw, run, rejected, ct);
@@ -363,6 +363,13 @@ internal sealed partial class NymBrokerImpl
         catch (DecompressedTooLargeException)
         {
             return TooLarge();
+        }
+        catch (Exception ex)
+        {
+            // Corrupt or truncated data does not heal: a Retry would redeliver only this part and lose the group (#186).
+            // Any exception type, since a custom ICompressor throws its own; the caller logs it with the cause.
+            return new DeadLetterCause(DeadLetterReasons.DecompressionFailed,
+                $"Split message {split.CorrelationId} ({split.GroupSize} parts) could not be decompressed with '{split.Compression}': {ex.Message}", ex);
         }
         return decoded.Length > _maxSplitMessageBytes ? TooLarge() : null;
 
