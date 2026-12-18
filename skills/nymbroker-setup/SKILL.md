@@ -62,7 +62,7 @@ dotnet add package Microsoft.Extensions.Hosting          # only for a console ap
 | Azure Service Bus | `NymBroker.Endpoint.AzureServiceBus` | `AddAzureServiceBusEndPoint`, `WithAzureServiceBus()` (`NymBroker.Endpoint.AzureServiceBus`) |
 | Amazon SQS | `NymBroker.Endpoint.AwsSqs` | `AddAwsSqsEndPoint`, `WithAwsSqs()` (`NymBroker.Endpoint.AwsSqs`) |
 | HTTP (send) | `NymBroker.Endpoint.Http` | `AddHttpEndPoint`, `WithHttp()` (`NymBroker.Endpoint.Http`) |
-| Durable dedup, one host | `NymBroker.Idempotency.Sqlite` | `AddSqliteIdempotency` (`NymBroker.Idempotency.Sqlite`) |
+| Durable dedup, one host | `NymBroker.Idempotency.Sqlite` | `AddSqliteIdempotency` (`NymBroker.Idempotency.Sqlite`); the SQLite stores switch the file to WAL, so set `UseWal = false` when an endpoint on the same file uses another `JournalMode` |
 | Durable dedup, shared | `NymBroker.Idempotency.Postgres` / `.SqlServer` / `.MySql` | `AddPostgresIdempotency` / `AddSqlServerIdempotency` / `AddMySqlIdempotency` |
 | Transactional outbox | `NymBroker.Outbox.Sqlite` (one host) / `.Postgres` / `.SqlServer` / `.MySql` | `AddSqliteOutbox` / `AddPostgresOutbox` / `AddSqlServerOutbox` / `AddMySqlOutbox`; inject `IOutbox` (`NymBroker.Core.Outbox`) and call `PostAsync(endpoint, message, dbTransaction)` before the commit. Database = the one the app's transactions are on. Docs: `docs/transactional-outbox.md` |
 | Scheduled jobs once per cluster / catch up missed runs | `NymBroker.Scheduling.Sqlite` (one host) / `.Postgres` / `.SqlServer` / `.MySql` | `AddSqliteScheduleStore` / `AddPostgresScheduleStore` / `AddSqlServerScheduleStore` / `AddMySqlScheduleStore` + named `AddScheduledAction` (**nymbroker-scheduled-recovery** skill) |

@@ -1,1 +1,3 @@
 #nullable enable
+NymBroker.Idempotency.Sqlite.SqliteIdempotencySettings.UseWal.get -> bool
+NymBroker.Idempotency.Sqlite.SqliteIdempotencySettings.UseWal.set -> void
