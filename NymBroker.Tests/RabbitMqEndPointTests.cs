@@ -547,6 +547,33 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ClosedPublishChannel_IsDisposed_WhenItIsReplaced()
+    {
+        // #216: a closed publish channel was replaced and dropped without being disposed.
+        RequireRabbitMq();
+        var ep = CreateEndPoint();
+        await ep.PostAsync("{}"u8.ToArray(), TestContext.Current.CancellationToken);
+        var first = ep.PublishChannel!;
+
+        await first.CloseAsync(TestContext.Current.CancellationToken);
+        await ep.PostAsync("{}"u8.ToArray(), TestContext.Current.CancellationToken);
+
+        Assert.NotSame(first, ep.PublishChannel);
+        Assert.True(IsDisposed(first));
+    }
+
+    /// <summary>
+    /// The client has no public way to tell a disposed channel from a closed one, so this reads its private flag. If an
+    /// upgrade of RabbitMQ.Client renames it, this fails with the message below rather than passing silently.
+    /// </summary>
+    private static bool IsDisposed(IChannel channel)
+    {
+        var field = channel.GetType().GetField("_disposed", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Assert.True(field is not null, $"{channel.GetType()} has no _disposed field any more: find another way to observe disposal.");
+        return (bool)field.GetValue(channel)!;
+    }
+
+    [Fact]
     public async Task TwoEndpointsOnOneRegistry_PublishOnOneConnection_AndAreBothHealthy()
     {
         RequireRabbitMq();

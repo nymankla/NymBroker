@@ -10,6 +10,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ### Fixed
 
+- A RabbitMQ publish channel that the server or a lost connection had closed was replaced without being disposed (#216). It is now disposed first; a failure to dispose it is logged as a warning.
 - The Service Bus clients the builder's endpoints share could still be created after the container had disposed them, for example by an endpoint first used during shutdown; nothing disposed such a client, so its connection stayed open until the process exited (#217). Asking for one after disposal now throws `ObjectDisposedException`.
 - An Azure Service Bus endpoint with `ReadDeadLetterQueue = true` abandoned a message whose handling failed, so it was delivered again at once, forever, in a tight loop: Service Bus doesn't dead-letter a message that is already in the dead-letter queue (#213). It is now left locked and delivered again when its lock expires (`LockDuration`), and after 10 failed attempts by the endpoint it is removed and logged as an Error. The count is kept in memory, so a restart starts it again.
 - An Amazon SQS message whose body couldn't be decoded (marked `nymbroker-encoding=base64` but not valid Base64) stopped the endpoint's listener until the process restarted, and the other messages of its batch, already handled, were delivered again (#212). It is now logged as an Error and made visible again like any failing message, so the queue's redrive policy moves it to the SQS dead-letter queue; the rest of the batch is handled and settled normally.

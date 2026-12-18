@@ -368,6 +368,24 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         _deliveryLock.Dispose();
     }
 
+    /// <summary>
+    /// Disposes the publish channel the server or a lost connection has closed, before it is replaced (#216): dropping
+    /// the reference left it undisposed. Must be called while holding <see cref="_publishChannelLock"/>.
+    /// </summary>
+    private async Task DisposeClosedPublishChannelAsync()
+    {
+        if (_publishChannel is not { } closed) return;
+        _publishChannel = null;
+        try
+        {
+            await closed.DisposeAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "RabbitMQ [{Name}] could not dispose the closed publish channel", _name);
+        }
+    }
+
     private async Task<IChannel> EnsurePublishChannelAsync(CancellationToken ct)
     {
         if (_publishChannel?.IsOpen == true) return _publishChannel;
@@ -377,6 +395,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         {
             if (_publishChannel?.IsOpen == true) return _publishChannel;
 
+            await DisposeClosedPublishChannelAsync();
             var conn = _publishConnection = await _connections.GetAsync(_settings, RabbitMqConnectionRole.Publish, ct);
             _publishChannel = await conn.CreateChannelAsync(
                 new CreateChannelOptions(publisherConfirmationsEnabled: _settings.DurablePublish, publisherConfirmationTrackingEnabled: _settings.DurablePublish),
@@ -458,6 +477,8 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
 
     /// <summary>The connection the publish channel was opened on (tests).</summary>
     internal IConnection? PublishConnection => _publishConnection;
+
+    internal IChannel? PublishChannel => _publishChannel;
 
     /// <summary>
     /// Throws for settings the endpoint can't work with. An empty queue name would make RabbitMQ declare a new
