@@ -4,6 +4,8 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-18
+
 ### Security
 
 - A small crafted split message could make a receiving broker decompress it into gigabytes and run out of memory, because decompression had no size limit (GHSA-h662-fqjq-w6mw). A split message may now be at most 64 MiB once reassembled and decompressed. The built-in zstd and Brotli decoders stop at the limit, and the message is dead-lettered with the new reason `DeadLetterReasons.MessageTooLarge`. **Breaking** for receivers of split messages larger than 64 MiB: raise the limit with `NymBrokerBuilder.LimitSplitMessageSize(maxBytes)`. A custom `ICompressor` is checked only after it has decompressed, so it should cap its own output.

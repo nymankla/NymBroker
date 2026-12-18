@@ -1,3 +1,1 @@
 #nullable enable
-NymBroker.Endpoint.Http.HttpSettings.MaxRedirects.get -> int
-NymBroker.Endpoint.Http.HttpSettings.MaxRedirects.set -> void

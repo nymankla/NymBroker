@@ -1161,3 +1161,5 @@ NymBroker.Core.Factory.Configuration.EndPointConfiguration.GetSettings<T>(System
 NymBroker.Core.Endpoint.HealthCheck.BrokerHealthCheckOptions.NonCritical(params System.ReadOnlySpan<string!> endpointNames) -> NymBroker.Core.Endpoint.HealthCheck.BrokerHealthCheckOptions!
 NymBroker.Core.Protection.PayloadProtectionOptions.ForEndpoints(params System.ReadOnlySpan<string!> endpointNames) -> NymBroker.Core.Protection.PayloadProtectionOptions!
 NymBroker.Core.Protection.PayloadProtectionOptions.RequireOnReceive(params System.ReadOnlySpan<string!> endpointNames) -> NymBroker.Core.Protection.PayloadProtectionOptions!
+const NymBroker.Core.Endpoint.DeadLetterReasons.MessageTooLarge = "MessageTooLarge" -> string!
+NymBroker.Core.Factory.NymBrokerBuilder.LimitSplitMessageSize(int maxBytes) -> NymBroker.Core.Factory.NymBrokerBuilder!
