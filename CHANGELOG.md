@@ -4,6 +4,10 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Security
+
+- The `messageType` of a received envelope could name any type in the process: an unregistered, assembly-qualified name was loaded with `Type.GetType`, added to the type registry, and the payload was deserialized into it before the broker checked for a consumer (GHSA-766x-968x-vxgc). Received names now resolve only to types registered by a consumer, route or topic, and nothing is registered at run time from the wire. A payload is deserialized only when a consumer is registered for its type. The application's own configuration (a configured topic's `MessageType`) may still name a CLR type. Behaviour change: a topic for every message (`IAnyMessage`) no longer hands its subscribers objects of types the application never registered. Register those types with a consumer, route or topic.
+
 ### Added
 
 - HTTP endpoint: `HttpSettings.MaxRedirects` (default 0) follows up to that many 301, 302, 307 and 308 redirects per attempt. Each is sent again with the same method, body and broker headers, and with a new signature (#180). A redirect from `https` to `http`, a 303 and a redirect past the limit are failures with that status. Configured `Headers` are sent only to the scheme, host and port of `Url`. A 301 or 308 logs a Warning to update `Url`. The health-check probe follows redirects too. An `HttpClient` passed to the public `HttpEndPoint` constructor should have `AllowAutoRedirect = false`.
