@@ -169,6 +169,94 @@ public sealed class BuilderConfigurationTests
         Assert.Equal(PostgresEndPointType.Postgres, config.Endpoints[1].Type);
     }
 
+    // --- Values from IConfiguration are strings; the settings type decides their kind (#185) ---
+
+    private static EndPointConfiguration ConfiguredEndpoint(params (string Key, string Value)[] config)
+    {
+        var values = new Dictionary<string, string?> { ["NymBroker:Endpoints:0:Name"] = "Ep", ["NymBroker:Endpoints:0:Type"] = "RabbitMq" };
+        foreach (var (key, value) in config) values["NymBroker:Endpoints:0:Config:" + key] = value;
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        return Assert.Single(BrokerConfigurationReader.Read(configuration).Endpoints);
+    }
+
+    [Fact]
+    public void FromIConfiguration_NumericLookingStrings_BindToStringSettings_Unchanged()
+    {
+        var endpoint = ConfiguredEndpoint(("Password", "123456"), ("ReadQueueName", "00123"), ("WriteQueueName", "12345678901234567890"),
+            ("User", "true"), ("Port", "5673"), ("UseTls", "true"), ("PrefetchCount", "007"));
+
+        var settings = endpoint.GetSettings(RabbitMqJsonContext.Default.RabbitMqSettings);
+
+        Assert.Equal("123456", settings.Password);
+        Assert.Equal("00123", settings.ReadQueueName);
+        Assert.Equal("12345678901234567890", settings.WriteQueueName);
+        Assert.Equal("true", settings.User);
+        Assert.Equal(5673, settings.Port);
+        Assert.True(settings.UseTls);
+        Assert.Equal(7, settings.PrefetchCount);
+    }
+
+    [Fact]
+    public void FromIConfiguration_ReflectionOverload_ConvertsTheSameWay()
+    {
+        var settings = ConfiguredEndpoint(("Password", "123456"), ("Port", "5673"), ("DurablePublish", "false")).GetSettings<RabbitMqSettings>();
+
+        Assert.Equal("123456", settings.Password);
+        Assert.Equal(5673, settings.Port);
+        Assert.False(settings.DurablePublish);
+    }
+
+    [Fact]
+    public void FromIConfiguration_DictionaryValues_StayStrings()
+    {
+        var endpoint = ConfiguredEndpoint(("Url", "https://example.test/hook"), ("Headers:X-Api-Key", "0042"), ("MaxRetryAttempts", "5"));
+
+        var settings = endpoint.GetSettings(NymBroker.Endpoint.Http.HttpJsonContext.Default.HttpSettings);
+
+        Assert.Equal("0042", settings.Headers["X-Api-Key"]);
+        Assert.Equal(5, settings.MaxRetryAttempts);
+    }
+
+    [Fact]
+    public void FromJsonFile_ANumberForAStringSetting_BindsAsItsText()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, """{ "NymBroker": { "Endpoints": [ { "name": "Ep", "type": "RabbitMq", "config": { "password": 123456, "useTls": true } } ] } }""");
+            var settings = Assert.Single(BrokerConfigurationReader.Read(path).Endpoints).GetSettings(RabbitMqJsonContext.Default.RabbitMqSettings);
+
+            Assert.Equal("123456", settings.Password);
+            Assert.True(settings.UseTls);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData("WriteOnly")]
+    [InlineData("writeonly")]
+    [InlineData("2")]
+    public void FromIConfiguration_Mode_ByNameOrNumber(string mode)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["NymBroker:Endpoints:0:Name"] = "Ep", ["NymBroker:Endpoints:0:Type"] = "Memory", ["NymBroker:Endpoints:0:Mode"] = mode
+        }).Build();
+
+        Assert.Equal(EndpointMode.WriteOnly, Assert.Single(BrokerConfigurationReader.Read(configuration).Endpoints).Mode);
+    }
+
+    [Fact]
+    public void FromIConfiguration_ANonNumberForAnIntSetting_StillFails()
+    {
+        var endpoint = ConfiguredEndpoint(("Port", "not-a-port"));
+
+        Assert.Throws<System.Text.Json.JsonException>(() => endpoint.GetSettings(RabbitMqJsonContext.Default.RabbitMqSettings));
+    }
+
     [Fact]
     public void BrokerConfigurationReader_Read_FromIConfiguration_MissingSection_ReturnsEmpty()
     {

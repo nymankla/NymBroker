@@ -31,9 +31,7 @@ public sealed class EndPointConfiguration
     [RequiresUnreferencedCode("Use the overload that accepts JsonTypeInfo<T> in trimmed or Native AOT applications.")]
     [RequiresDynamicCode("Use the overload that accepts JsonTypeInfo<T> in Native AOT applications.")]
     public T GetSettings<T>() where T : class, new()
-        => Config.HasValue
-            ? JsonSerializer.Deserialize<T>(Config.Value.GetRawText(), Serialize.MessageSerializerJson.JsonOptions) ?? new()
-            : new();
+        => GetSettings(Serialize.MessageSerializerJson.JsonOptions.GetTypeInfo<T>());
 
     /// <summary>
     /// Deserializes <see cref="Config"/> into an endpoint's settings type with generated metadata, so it works in trimmed
@@ -43,6 +41,10 @@ public sealed class EndPointConfiguration
     public T GetSettings<T>(JsonTypeInfo<T> typeInfo) where T : class, new()
     {
         ArgumentNullException.ThrowIfNull(typeInfo);
-        return Config.HasValue ? Config.Value.Deserialize(typeInfo) ?? new() : new();
+        if (!Config.HasValue) return new();
+
+        // Each value is converted to its property's kind first: configuration from IConfiguration is all strings (#185).
+        var config = ConfigurationValues.Coerce(System.Text.Json.Nodes.JsonNode.Parse(Config.Value.GetRawText()), typeInfo);
+        return config.Deserialize(typeInfo) ?? new();
     }
 }
