@@ -4,6 +4,10 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Fixed
+
+- Stopping a listener no longer waits for a timed consumer that ignores cancellation until its timeout expires (#228). Its eventual outcome is logged, but it can still produce side effects after shutdown and the message may be redelivered.
+
 ## [0.34.0] - 2026-12-18
 
 ### Added

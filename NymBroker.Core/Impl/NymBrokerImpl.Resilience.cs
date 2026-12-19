@@ -95,8 +95,8 @@ internal sealed partial class NymBrokerImpl
     }
 
     /// <summary>
-    /// At the timeout the consumer's token is cancelled and the broker stops waiting at once, so a consumer that ignores
-    /// its token cannot hold the listener; its task is observed and what it does later is logged.
+    /// At the timeout or shutdown the consumer's token is cancelled and the broker stops waiting at once, so a consumer
+    /// that ignores its token cannot hold the listener; its task is observed and what it does later is logged.
     /// </summary>
     private async Task DispatchWithinTimeoutAsync(ConsumerResilience resilience, Type messageType, object message, IMessageContext context, CancellationToken ct)
     {
@@ -111,28 +111,33 @@ internal sealed partial class NymBrokerImpl
         var call = _consumerDispatcher.DispatchAsync(messageType, message, context, linked.Token);
         try
         {
-            await call.WaitAsync(timeoutCts.Token);
+            await call.WaitAsync(linked.Token);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            ObserveAbandonedCall(call, resilience.Consumer, messageType, "shutdown");
+            throw;
         }
         catch (OperationCanceledException ex) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
         {
-            if (!call.IsCompleted) ObserveAbandonedCall(call, resilience.Consumer, messageType);
+            ObserveAbandonedCall(call, resilience.Consumer, messageType, "timeout");
             ResilienceDiagnostics.ConsumerTimeouts.Add(1, new KeyValuePair<string, object?>("consumer", resilience.Consumer));
             throw new ConsumerTimeoutException($"Consumer '{resilience.Consumer}' did not finish within its timeout of {timeout}.", ex);
         }
     }
 
-    private void ObserveAbandonedCall(Task call, string consumer, Type messageType)
-        => _ = call.ContinueWith(t => LogAbandonedCallEnded(t, consumer, messageType),
+    private void ObserveAbandonedCall(Task call, string consumer, Type messageType, string reason)
+        => _ = call.ContinueWith(t => LogAbandonedCallEnded(t, consumer, messageType, reason),
             CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
-    private void LogAbandonedCallEnded(Task call, string consumer, Type messageType)
+    private void LogAbandonedCallEnded(Task call, string consumer, Type messageType, string reason)
     {
         if (call.IsFaulted)
             _logger.LogWarning(call.Exception.GetBaseException(),
-                "Consumer '{Consumer}' failed after its timeout had settled message type {MessageType}", consumer, messageType.Name);
+                "Consumer '{Consumer}' failed after {Reason} stopped the broker waiting for message type {MessageType}", consumer, reason, messageType.Name);
         else
-            _logger.LogDebug("Consumer '{Consumer}' ended {Outcome} after its timeout had settled message type {MessageType}",
-                consumer, call.IsCanceled ? "cancelled" : "successfully", messageType.Name);
+            _logger.LogDebug("Consumer '{Consumer}' ended {Outcome} after {Reason} stopped the broker waiting for message type {MessageType}",
+                consumer, call.IsCanceled ? "cancelled" : "successfully", reason, messageType.Name);
     }
 
     private void LogCircuitStateChanged(string consumer, CircuitState state, TimeSpan breakDuration)
