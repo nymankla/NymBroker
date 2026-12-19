@@ -125,68 +125,93 @@ Things to keep in mind when comparing:
 
 ### Example run on .NET 11
 
-One full run of the benchmark on .NET 11 (SDK 11.0.100), before the 0.25 release (November 2026): a laptop with an Intel Core Ultra 7 165H (22 logical cores, 64 GB RAM) on Windows 11, with every service in Docker Desktop 29 on the same machine. Use it to see the order of magnitude and the relations between rows, not as a target for your own hardware. Scenarios added since (the dashboard, wire tap variants, filter, TTL, tracing, payload protection, limits, outbox, inbox, and the SQL Server and MySQL deferred, 5 ms consumer and idempotency rows) are not in it.
+One full run of the benchmark at release 0.34.0 (December 2026), on mains power: a laptop with an Intel Core Ultra 7 165H (22 logical cores, 64 GB RAM) on Windows 11 Enterprise, .NET SDK 11.0.101, with every service in Docker Desktop (engine 29.4.3) on the same machine. Use it to see the order of magnitude and the relations between rows, not as a target for your own hardware. A single run of a transport scenario can differ from the next by tens of percent; the in-process rows, the median of five runs, vary less.
 
 ```
 Scenario                        Msg/sec     Elapsed   Gen0   Gen1   Gen2     Alloc/msg
 ──────────────────────────────────────────────────────────────────────────────────────
-Memory – direct                 285 714      175 ms     11      9      0    2,7 KB/msg
-Memory – 8 producers            204 918      244 ms     12     11      0    3,1 KB/msg
-Memory – batch/100              276 243      181 ms     10      9      0    2,7 KB/msg
-Memory – 64 KB                   10 000      500 ms     76     52     20  258,7 KB/msg
-Memory – routed                 208 333      240 ms     20     19      0    4,9 KB/msg
-Memory – 20 routes              158 227      316 ms     20     19      0    4,9 KB/msg
-Memory – wire tap               279 329      179 ms     11     10      0    2,7 KB/msg
-Input transformer               310 559      161 ms      7      1      0    1,9 KB/msg
-Output transformer              164 473      304 ms     16     15      0    4,0 KB/msg
-PubSub – 3 subs                 263 157      190 ms      8      0      0    2,0 KB/msg
-PubSub – endpoint               239 234      209 ms     16      1      0    4,0 KB/msg
-Idempotent – memory             160 771      311 ms     12      2      0    3,0 KB/msg
-Idempotent – SQLite               6 535      153 ms      0      0      0    6,0 KB/msg
-Consumer fails → DLQ             33 670      297 ms     10      0      0   12,9 KB/msg
-Deferred – in broker             16 570    1 207 ms      6      3      0    4,1 KB/msg
-Split+Compress – direct             706      283 ms     74     74     74    3,2 MB/msg
-Split – no compress                 518      386 ms     88     59     43    4,8 MB/msg
-Split+Compress – random             102    1 942 ms    107     80     71    6,6 MB/msg
-Split+Compress – zstd             1 273      157 ms     46     46     46    3,2 MB/msg
-Split+zstd – random                 138    1 447 ms    107     82     72    6,7 MB/msg
-File   – direct                     917      109 ms      0      0      0   15,8 KB/msg
-HTTP – no network               108 695       92 ms      2      0      0    2,5 KB/msg
-SQLite – direct                   6 578      152 ms      0      0      0    5,8 KB/msg
-SQLite – batch/100               29 411       34 ms      0      0      0    4,0 KB/msg
-SQLite – drain backlog           50 000      100 ms      1      0      0    2,9 KB/msg
-SQLite – deferred                 3 496      286 ms      0      0      0    4,2 KB/msg
-SQLite – 5 ms consumer               64    6 250 ms      0      0      0    4,5 KB/msg
-SQLite – 5 ms consumer ×8           478      836 ms      0      0      0    4,7 KB/msg
-Postgres – direct                   356    2 804 ms      1      0      0   13,8 KB/msg
-Postgres – batch/100              4 424      226 ms      0      0      0    4,6 KB/msg
-Postgres – drain backlog          9 328      536 ms      1      0      0    2,6 KB/msg
-Postgres – deferred                 277    3 609 ms      0      0      0    9,2 KB/msg
-Postgres – 5 ms consumer             62    6 408 ms      0      0      0    4,2 KB/msg
-Postgres – 5 ms consumer ×8         420      951 ms      0      0      0    4,6 KB/msg
-Idempotent – Postgres               127    7 856 ms      0      0      0    9,8 KB/msg
-SqlServer – direct                   98   10 146 ms      1      0      0   14,4 KB/msg
-SqlServer – batch/100             2 551      392 ms      0      0      0    5,5 KB/msg
-SqlServer – drain backlog         2 972    1 682 ms      1      0      0    3,5 KB/msg
-MySQL – direct                      100    9 917 ms      1      0      0   19,7 KB/msg
-MySQL – batch/100                 1 312      762 ms      0      0      0    4,7 KB/msg
-MySQL – drain backlog             1 840    2 717 ms      1      0      0    3,0 KB/msg
-ServiceBus – direct                  36    5 423 ms      0      0      0   22,4 KB/msg
-RabbitMQ – direct                   331    3 020 ms      0      0      0    5,3 KB/msg
-RabbitMQ – batch/100              6 289      159 ms      0      0      0    4,6 KB/msg
-RabbitMQ – not durable           10 000      100 ms      0      0      0    4,3 KB/msg
-RabbitMQ – drain backlog         21 929      228 ms      1      0      0    3,1 KB/msg
-SQS – direct                        321    3 106 ms      4      0      0   49,1 KB/msg
-SQS – batch/100                   1 342      745 ms      1      0      0   12,3 KB/msg
-SQS – drain backlog               1 234    4 050 ms      3      0      0    8,4 KB/msg
+Memory – direct                 400 000      125 ms     12     11      0    3,0 KB/msg
+Memory – + dashboard            396 825      126 ms     12     11      0    3,0 KB/msg
+Memory – 8 producers            287 356      174 ms     12      6      0    3,2 KB/msg
+Memory – batch/100              396 825      126 ms     11      6      0    2,8 KB/msg
+Memory – 64 KB                   14 534      344 ms     80     54     24  258,9 KB/msg
+Memory – routed                 267 379      187 ms     22     11      0    5,3 KB/msg
+Memory – 20 routes              236 966      211 ms     22     11      0    5,3 KB/msg
+Memory – wire tap               352 112      142 ms     12     11      0    3,0 KB/msg
+Memory – 2 wire taps            370 370      135 ms     12     11      0    3,1 KB/msg
+Memory – background tap         233 644      214 ms     12     11      0    3,0 KB/msg
+Input transformer               454 545      110 ms      8      1      0    2,1 KB/msg
+Output transformer              185 185      270 ms     17     16      0    4,3 KB/msg
+Memory – logging filter         362 318      138 ms     12     11      0    3,0 KB/msg
+Memory – TTL check              349 650      143 ms     12     11      0    2,9 KB/msg
+Memory – tracing                251 256      199 ms     20     18      0    4,9 KB/msg
+Memory – AES-GCM                263 157      190 ms     45      3      0   10,0 KB/msg
+Memory – send limit             349 650      143 ms     12     11      0    3,0 KB/msg
+Consumer – timeout+breaker      301 204      166 ms     13     12      0    3,3 KB/msg
+Consumer – rate+concurrency     260 416      192 ms     11     10      0    2,9 KB/msg
+PubSub – 3 subs                 378 787      132 ms      8      0      0    2,2 KB/msg
+PubSub – batch/100              373 134      134 ms      8      0      0    2,2 KB/msg
+PubSub – endpoint               304 878      164 ms     17      3      0    4,4 KB/msg
+Idempotent – memory             240 384      208 ms     13      2      0    3,2 KB/msg
+Idempotent – SQLite              25 641       39 ms      0      0      0    6,3 KB/msg
+Consumer fails → DLQ             46 296      216 ms     11      5      0   14,3 KB/msg
+Deferred – in broker             17 021    1 175 ms      7      4      1    4,3 KB/msg
+Outbox – SQLite                     607    1 645 ms      0      0      0    9,0 KB/msg
+Inbox – SQLite                      602    1 660 ms      0      0      0    8,9 KB/msg
+Split+Compress – direct           2 272       88 ms     82     82     82    3,2 MB/msg
+Split – no compress                 461      433 ms     94     64     48    4,8 MB/msg
+Split+Compress – random             228      874 ms    123     80     59    8,1 MB/msg
+Split+Compress – brotli           1 036      193 ms     35     35     35    3,2 MB/msg
+Split+brotli – random               183    1 091 ms    108     60     42    8,0 MB/msg
+File   – direct                   1 666       60 ms      0      0      0   15,1 KB/msg
+HTTP – no network               144 927       69 ms      2      0      0    3,3 KB/msg
+SQLite – direct                  62 500       16 ms      0      0      0    4,1 KB/msg
+SQLite – batch/100               83 333       12 ms      0      0      0    4,0 KB/msg
+SQLite – drain backlog          119 047       42 ms      1      0      0    3,1 KB/msg
+SQLite – deferred                43 478       23 ms      0      0      0    4,2 KB/msg
+SQLite – 5 ms consumer               64    6 239 ms      0      0      0    4,8 KB/msg
+SQLite – 5 ms consumer ×8           490      816 ms      0      0      0    5,1 KB/msg
+Postgres – direct                   666    1 501 ms      1      0      0   13,0 KB/msg
+Postgres – batch/100             13 513       74 ms      0      0      0    3,4 KB/msg
+Postgres – drain backlog         16 949      295 ms      1      0      0    2,8 KB/msg
+Postgres – deferred                 597    1 674 ms      0      0      0    7,4 KB/msg
+Postgres – 5 ms consumer             63    6 294 ms      0      0      0    4,6 KB/msg
+Postgres – 5 ms consumer ×8         419      953 ms      0      0      0    4,9 KB/msg
+Idempotent – Postgres               369    2 708 ms      0      0      0   10,8 KB/msg
+Outbox – Postgres                   475    2 104 ms      0      0      0   10,1 KB/msg
+SqlServer – direct                  284    3 512 ms      1      0      0   14,5 KB/msg
+SqlServer – batch/100             7 142      140 ms      0      0      0    4,7 KB/msg
+SqlServer – drain backlog         8 849      565 ms      1      0      0    3,7 KB/msg
+SqlServer – deferred                398    2 511 ms      0      0      0   10,5 KB/msg
+SqlServer – 5 ms consumer            63    6 331 ms      0      0      0    5,5 KB/msg
+SqlServer – 5 ms consumer ×8         404      989 ms      0      0      0    5,8 KB/msg
+Idempotent – SqlServer              202    4 944 ms      1      0      0   13,3 KB/msg
+Outbox – SqlServer                  235    4 242 ms      1      0      0   13,9 KB/msg
+MySQL – direct                      227    4 405 ms      1      0      0   20,0 KB/msg
+MySQL – batch/100                 3 144      318 ms      0      0      0    4,7 KB/msg
+MySQL – drain backlog             5 995      834 ms      1      0      0    3,2 KB/msg
+MySQL – deferred                    250    3 985 ms      1      0      0   13,3 KB/msg
+MySQL – 5 ms consumer                63    6 347 ms      0      0      0    5,1 KB/msg
+MySQL – 5 ms consumer ×8            433      923 ms      0      0      0    5,6 KB/msg
+Idempotent – MySQL                  140    3 567 ms      0      0      0   18,1 KB/msg
+Outbox – MySQL                      155    6 432 ms      1      0      0   20,0 KB/msg
+ServiceBus – direct                  60    3 292 ms      0      0      0   21,7 KB/msg
+RabbitMQ – direct                   744    1 344 ms      0      0      0    5,2 KB/msg
+RabbitMQ – batch/100             25 000       40 ms      0      0      0    4,6 KB/msg
+RabbitMQ – not durable           30 303       33 ms      0      0      0    4,1 KB/msg
+RabbitMQ – drain backlog         36 496      137 ms      1      0      0    3,3 KB/msg
+SQS – direct                        662    1 509 ms      4      0      0   49,5 KB/msg
+SQS – batch/100                   2 624      381 ms      1      0      0   12,4 KB/msg
+SQS – drain backlog               3 322    1 505 ms      3      0      0    8,6 KB/msg
 ```
 
 What it shows:
 
-- **The broker's own cost** is a few microseconds and about 2.7 KB per message (`Memory – direct`); a route adds a second endpoint hop and deserialization (4.9 KB).
-- **Zstandard** (`ZstandardCompressor`, built into .NET 11, the default since 0.26) handled split ~270 KB messages about 80 % faster than Brotli (1 273 against 706 msg/s; this run is from 0.25, when Brotli was the default and the rows were named the other way round), with fewer garbage collections at the same allocation. On random data the gain is smaller (138 against 102), and `compress: false` is still the better choice there. See [Large messages](sending-messages.md#large-messages-split-and-compress).
-- **`MaxConcurrentCalls = 8`** multiplied the throughput of a consumer that waits 5 ms per message by about 7 (SQLite 64 → 478, PostgreSQL 62 → 420 msg/s).
-- **Transports** are limited by the server, not by NymBroker: batching (`batch/100`) and reading a backlog (`drain backlog`) are 10–100 times faster than one durable post per message. The Service Bus emulator caps its row.
+- **The broker's own cost** is a few microseconds and about 3 KB per message (`Memory – direct`); a route adds a second endpoint hop and deserialization (5.3 KB).
+- **Zstandard** (`ZstandardCompressor`, the default since 0.26) handled split ~270 KB messages about twice as fast as Brotli (2 272 against 1 036 msg/s), at the same allocation but with more garbage collections. On random data the gain is smaller (228 against 183), and `compress: false` is still the better choice there. See [Large messages](sending-messages.md#large-messages-split-and-compress).
+- **`MaxConcurrentCalls = 8`** multiplied the throughput of a consumer that waits 5 ms per message by about 7 (SQLite 64 → 490, PostgreSQL 63 → 419 msg/s, and the same on SQL Server and MySQL).
+- **Transports** are limited by the server, not by NymBroker: batching (`batch/100`) is 14–34 times faster than one durable post per message on PostgreSQL, SQL Server, MySQL and RabbitMQ, and about 4 times on SQS, whose batch call takes at most 10 messages. Reading a backlog (`drain backlog`) is faster still. The Service Bus emulator caps its row.
+- **The outbox** costs a committed transaction per message, plus the dispatcher's claim, send and delete: on PostgreSQL, SQL Server and MySQL its row is about 70–85 % of that database's `direct` row (475 against 666 msg/s on PostgreSQL). On SQLite the commit to a file dominates, and the outbox and inbox rows (about 600 msg/s) are far below the in-memory `SQLite – direct`.
 
 ### Latency and failures (`--latency`)
 
