@@ -17,6 +17,12 @@ internal sealed partial class NymBrokerImpl
     // Message types whose consumer has a timeout, a circuit breaker or a limit. Read for every consumed message.
     private ImmutableDictionary<Type, ConsumerResilience> _consumerResilience = ImmutableDictionary<Type, ConsumerResilience>.Empty;
 
+    /// <summary>
+    /// How long a stop waits for a running consumer that has a timeout, after cancelling its token: long enough to finish
+    /// or clean up, so the message is settled instead of redelivered. Settable for the tests.
+    /// </summary>
+    internal TimeSpan ConsumerStopGrace { get; set; } = TimeSpan.FromSeconds(5);
+
     /// <summary>The consumer's timeout, breaker and limits for a message type, if it has any.</summary>
     internal ConsumerResilience? ResilienceFor(Type messageType) => _consumerResilience.GetValueOrDefault(messageType);
 
@@ -95,8 +101,9 @@ internal sealed partial class NymBrokerImpl
     }
 
     /// <summary>
-    /// At the timeout or shutdown the consumer's token is cancelled and the broker stops waiting at once, so a consumer
-    /// that ignores its token cannot hold the listener; its task is observed and what it does later is logged.
+    /// The consumer's token is cancelled at the timeout and at a stop. The broker stops waiting at once at the timeout and
+    /// after <see cref="ConsumerStopGrace"/> at a stop, so a consumer that ignores its token cannot hold the listener; its
+    /// task is observed and what it does later is logged.
     /// </summary>
     private async Task DispatchWithinTimeoutAsync(ConsumerResilience resilience, Type messageType, object message, IMessageContext context, CancellationToken ct)
     {
@@ -108,14 +115,17 @@ internal sealed partial class NymBrokerImpl
 
         using var timeoutCts = new CancellationTokenSource(timeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+        using var stopWaiting = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token);
+        using var graceOnStop = ct.Register(() => stopWaiting.CancelAfter(ConsumerStopGrace));
         var call = _consumerDispatcher.DispatchAsync(messageType, message, context, linked.Token);
         try
         {
-            await call.WaitAsync(linked.Token);
+            await call.WaitAsync(stopWaiting.Token);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            ObserveAbandonedCall(call, resilience.Consumer, messageType, "shutdown");
+            // Otherwise the consumer itself ended cancelled within the grace.
+            if (stopWaiting.IsCancellationRequested) ObserveAbandonedCall(call, resilience.Consumer, messageType, "shutdown");
             throw;
         }
         catch (OperationCanceledException ex) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)

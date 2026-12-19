@@ -23,6 +23,7 @@ public sealed class ConsumerResilienceTests
     private const string Plain = "Plain";
     private const string DeadLetters = "DLQ";
     private static readonly TimeSpan ShortTimeout = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan ShortGrace = TimeSpan.FromMilliseconds(50);
     private static readonly TimeSpan Break = TimeSpan.FromSeconds(30);
 
     [MessageName("tests.resilience.job")]
@@ -60,6 +61,17 @@ public sealed class ConsumerResilienceTests
         }
     }
 
+    /// <summary>Stops its work when cancelled, but needs until <c>Release</c> to clean up.</summary>
+    public sealed class CleaningUpConsumer(PendingCall pending) : IConsume<Job>
+    {
+        public async Task ConsumeAsync(Job message, IMessageContext context, CancellationToken ct = default)
+        {
+            pending.Started.TrySetResult(ct);
+            try { await Task.Delay(Timeout.Infinite, ct); }
+            finally { await pending.Release.Task; }
+        }
+    }
+
     public sealed class QuickConsumer : IConsume<Job>
     {
         public Task ConsumeAsync(Job message, IMessageContext context, CancellationToken ct = default) => Task.CompletedTask;
@@ -94,6 +106,7 @@ public sealed class ConsumerResilienceTests
         public Task StopListeningAsync() => Task.CompletedTask;
     }
 
+    /// <summary>Cancels the running handler and waits for it when stopped, like the queue listeners.</summary>
     private sealed class StoppingEndPoint : IEndPointEventDriven
     {
         private readonly CancellationTokenSource _stop = new();
@@ -155,6 +168,8 @@ public sealed class ConsumerResilienceTests
             (MemoryQueueEndPoint)sp.GetRequiredKeyedService<IEndPoint>(DeadLetters),
             sp.GetRequiredService<MessageSerializerJson>());
     }
+
+    private static void SetStopGrace(Harness h, TimeSpan grace) => ((NymBrokerImpl)h.Broker).ConsumerStopGrace = grace;
 
     // --- Timeout ---
 
@@ -231,6 +246,7 @@ public sealed class ConsumerResilienceTests
                 o.CircuitBreaker = new CircuitBreakerOptions { MinimumThroughput = 1, FailureRatio = 1 };
             });
         });
+        SetStopGrace(h, ShortGrace);
         using var stop = new CancellationTokenSource();
         var processing = h.ProcessAsync(Native, stop.Token);
         try
@@ -271,6 +287,7 @@ public sealed class ConsumerResilienceTests
             b.RegisterEndpoint("Stopping");
             b.AddConsumer<UncooperativeConsumer>(o => o.Timeout = TimeSpan.FromDays(1));
         });
+        SetStopGrace(h, ShortGrace);
         await h.Broker.StartAsync(TestContext.Current.CancellationToken);
         try
         {
@@ -278,6 +295,79 @@ public sealed class ConsumerResilienceTests
             await pending.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             await h.Broker.StopAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             Assert.False(pending.Release.Task.IsCompleted);
+        }
+        finally
+        {
+            pending.Release.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task Timeout_Stop_AConsumerThatFinishesWithinTheGrace_Completes()
+    {
+        var pending = new PendingCall();
+        var h = Build(b =>
+        {
+            b.Services.AddSingleton(pending);
+            b.AddConsumer<UncooperativeConsumer>(o => o.Timeout = TimeSpan.FromDays(1));
+        });
+        SetStopGrace(h, TimeSpan.FromMinutes(5));
+        using var stop = new CancellationTokenSource();
+        var processing = h.ProcessAsync(Native, stop.Token);
+        await pending.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        await stop.CancelAsync();
+        pending.Release.SetResult();
+
+        // Its work is done, so the message must not be redelivered.
+        Assert.Equal(ProcessResult.Completed.Instance, await processing.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Timeout_Stop_WaitsForTheCleanupOfAConsumerThatHonoursItsToken()
+    {
+        var pending = new PendingCall();
+        var logger = new CapturingLogger<NymBrokerImpl>();
+        var h = Build(b =>
+        {
+            b.Services.AddSingleton(pending);
+            b.Services.AddSingleton<ILogger<NymBrokerImpl>>(logger);
+            b.AddConsumer<CleaningUpConsumer>(o => o.Timeout = TimeSpan.FromDays(1));
+        });
+        SetStopGrace(h, TimeSpan.FromMinutes(5));
+        using var stop = new CancellationTokenSource();
+        var processing = h.ProcessAsync(Native, stop.Token);
+        await pending.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        await stop.CancelAsync();
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.False(processing.IsCompleted);
+
+        pending.Release.SetResult();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => processing.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("after shutdown", StringComparison.Ordinal));   // not abandoned
+    }
+
+    [Fact]
+    public async Task Timeout_Stop_TheGraceDoesNotOutlastTheConsumersTimeout()
+    {
+        var pending = new PendingCall();
+        var h = Build(b =>
+        {
+            b.Services.AddSingleton(pending);
+            b.AddConsumer<UncooperativeConsumer>(o => o.Timeout = TimeSpan.FromSeconds(1));
+        });
+        SetStopGrace(h, TimeSpan.FromMinutes(5));
+        using var stop = new CancellationTokenSource();
+        var processing = h.ProcessAsync(Native, stop.Token);
+        try
+        {
+            await pending.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await stop.CancelAsync();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => processing.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
         }
         finally
         {

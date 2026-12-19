@@ -140,7 +140,7 @@ Invalid values throw from `AddConsumer`. Registering the same consumer again wit
 
 - When the time is up, the consumer's `CancellationToken` is cancelled **and the broker stops waiting at once**. A consumer that ignores its token cannot hold the listener (or one of its `MaxConcurrentCalls` slots). It keeps running in the background, and what it does afterwards is logged (an exception at `Warning`).
 - The message is settled like any consumer failure ([Reliability](reliability.md#success-retry-dead-letter)): retried by the transport, or dead-lettered with reason **`ConsumerTimedOut`** when retry is off for the consumer or the source has no redelivery. `ProcessResult.Exception` is a `TimeoutException`.
-- The broker's own stop is a clean shutdown, not a timeout or breaker failure. Once the listener cancels its token, the broker stops waiting even if the timed consumer ignores cancellation; its eventual outcome is logged.
+- The broker's own stop is a clean shutdown, not a timeout or breaker failure. Once the listener cancels its token, a consumer with a timeout has 5 seconds (or what is left of its timeout, if that is shorter) to finish or clean up: if it finishes, the message is settled as usual. After that the broker stops waiting, and the consumer's eventual outcome is logged. Listeners stop one after another, so several such consumers add up; keep the host's `ShutdownTimeout` above the sum.
 - A consumer abandoned on timeout or shutdown may still produce side effects, and the message can be redelivered and handled twice. Make the consumer idempotent ([duplicate detection](reliability.md#duplicate-detection)).
 
 ### Circuit breaker
