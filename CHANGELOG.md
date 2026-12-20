@@ -4,6 +4,10 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- Topic subscribers work in Native AOT applications: `AddTopic<T>(…).SubscribeWith<TSubscriber>()` now calls the subscriber without reflection. Before, every delivery to a subscriber failed under Native AOT, without a build warning. Publishing by topic name threw, but `PublishAsync(message)` and a message received from an endpoint were only dead-lettered, or just logged when there was no dead-letter endpoint. No code change is needed apart from having the message type in the generated `JsonSerializerContext`.
+
 ## [0.34.1] - 2026-12-20
 
 ### Fixed

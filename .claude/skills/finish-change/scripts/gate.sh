@@ -42,7 +42,8 @@ rg "^\s+(total|failed|succeeded|skipped):" "$log"
 
 if $samples; then
   # Only the self-checking samples that need no server; the others are listed in the root CLAUDE.md.
-  for sample in "MediatRSample --demo" "WebhookSample --demo" ResilienceSample PayloadProtectionSample; do
+  # AotSample runs on the JIT here, but with dynamic code off as in Native AOT; CI publishes and runs the native build.
+  for sample in "MediatRSample --demo" "WebhookSample --demo" ResilienceSample PayloadProtectionSample AotSample; do
     step "sample: $sample"
     read -r name args <<< "$sample"
     # shellcheck disable=SC2086 # args is empty or one flag

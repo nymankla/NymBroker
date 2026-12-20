@@ -14,7 +14,7 @@ dotnet run --project samples/<SampleName>
 
 | Sample | Shows | Packages used | Needs |
 |---|---|---|---|
-| [NymBroker.AotSample](../samples/NymBroker.AotSample) | Native AOT publish-and-run check for generated message metadata and explicit consumer dispatch | `NymBroker` | Native AOT-capable .NET SDK and C++ toolchain |
+| [NymBroker.AotSample](../samples/NymBroker.AotSample) | Native AOT publish-and-run check for generated message metadata, explicit consumer dispatch and topic subscribers | `NymBroker` | Native AOT-capable .NET SDK and C++ toolchain |
 | [NymBroker.Sample](../samples/NymBroker.Sample) | Memory + File endpoints, a consumer for two message types, a content-based route, interval and cron scheduled actions | `NymBroker` | — |
 | [NymBroker.TracingSample](../samples/NymBroker.TracingSample/README.md) | W3C distributed trace context propagated from a producer to a consumer in separate processes through a SQLite queue | `NymBroker`, `NymBroker.Endpoint.Sqlite` | Local temporary SQLite file; no setup |
 | [NymBroker.ConfigSample](../samples/NymBroker.ConfigSample) | Endpoints loaded from `queuesettings.json` with `LoadConfiguration`; routes and consumers in code | `NymBroker` | — |

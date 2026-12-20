@@ -63,17 +63,18 @@ flowchart LR
 
 ## Native AOT
 
-Native AOT applications can opt in to source-generated JSON metadata and compile-time consumer dispatch. Register a generated `JsonSerializerContext` and use the explicit message-type overload; ordinary applications can continue using reflection-based registration:
+Native AOT applications can opt in to source-generated JSON metadata and compile-time consumer and topic subscriber dispatch. Register a generated `JsonSerializerContext` and use the explicit message-type overload; ordinary applications can continue using reflection-based registration:
 
 ```csharp
 services.AddNymBroker()
     .AddMemoryEndPoint("Orders")
     .AddJsonSerializerContext(AppJsonContext.Default)
     .AddConsumer<OrderConsumer, Order>()
+    .AddTopic<OrderShipped>("order-shipped").SubscribeWith<ShippingAudit>().Build()
     .Build();
 ```
 
-Generate metadata for every message type that the broker serializes or deserializes, and configure the context with camel-case naming and case-insensitive reads to match the default envelope conventions. The opt-in path covers envelope payloads, explicitly typed consumers, and endpoint settings read from a configuration file: every `With…()` extension reads them with generated metadata (#147). Reflection-discovered consumers (`AddConsumer<T>()`) and topic subscribers are not AOT-safe. Every NymBroker package is built with the trim and AOT analyzers on (`IsAotCompatible`), and APIs that need reflection are marked `[RequiresUnreferencedCode]` / `[RequiresDynamicCode]`, so the compiler warns where an AOT app uses them. The [AOT sample](samples.md) verifies Core configuration reading, message delivery, and dead-letter serialization; it does not establish AOT compatibility for third-party transport packages, which must be validated independently.
+Generate metadata for every message type that the broker serializes or deserializes, and configure the context with camel-case naming and case-insensitive reads to match the default envelope conventions. The opt-in path covers envelope payloads, explicitly typed consumers, topic subscribers registered with `SubscribeWith<TSubscriber>()` (after 0.34.1), and endpoint settings read from a configuration file: every `With…()` extension reads them with generated metadata (#147). Reflection-discovered consumers (`AddConsumer<T>()`) are not AOT-safe. Every NymBroker package is built with the trim and AOT analyzers on (`IsAotCompatible`), and APIs that need reflection are marked `[RequiresUnreferencedCode]` / `[RequiresDynamicCode]`, so the compiler warns where an AOT app uses them. The [AOT sample](samples.md) verifies Core configuration reading, message delivery, topic subscribers, and dead-letter serialization; it does not establish AOT compatibility for third-party transport packages, which must be validated independently.
 
 ## Minimal example
 

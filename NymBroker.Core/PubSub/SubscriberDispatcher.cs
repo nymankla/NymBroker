@@ -14,7 +14,16 @@ namespace NymBroker.Core.PubSub;
 public sealed class SubscriberDispatcher(IServiceScopeFactory scopeFactory, ILogger<SubscriberDispatcher> logger)
 {
     // Keyed by subscriber and message type: one class may implement ISubscribe<T> for several topics' types (#183).
+    // Static, because an entry depends on nothing but its key: every broker in the process would add the same one.
     private static readonly ConcurrentDictionary<(Type Subscriber, Type Message), Func<IMessageSubscriber, object, IMessageContext, CancellationToken, Task>> DispatchCache = new();
+
+    /// <summary>
+    /// Adds the compile-time call of <typeparamref name="TSubscriber"/>'s <c>ISubscribe&lt;T&gt;</c>, so a topic built with
+    /// <c>SubscribeWith</c> needs no reflection to reach its subscriber and works under Native AOT.
+    /// </summary>
+    internal static void Register<TSubscriber, T>() where TSubscriber : class, ISubscribe<T> where T : class
+        => DispatchCache.TryAdd((typeof(TSubscriber), typeof(T)),
+            static (subscriber, message, context, ct) => ((ISubscribe<T>)subscriber).ReceiveAsync((T)message, context, ct));
 
     /// <summary>
     /// Delivers <paramref name="message"/> to each subscriber through its <c>ISubscribe&lt;T&gt;</c> for the message's
@@ -61,9 +70,7 @@ public sealed class SubscriberDispatcher(IServiceScopeFactory scopeFactory, ILog
         try
         {
             var subscriber = services.GetRequiredKeyedService<IMessageSubscriber>(serviceKey);
-            if (!RuntimeFeature.IsDynamicCodeSupported)
-                throw new InvalidOperationException("Topic subscriber dispatch is not yet supported in Native AOT applications.");
-            var dispatch = DispatchCache.GetOrAdd((subscriberType, messageType), BuildDispatcher);
+            var dispatch = DispatchCache.GetOrAdd((subscriberType, messageType), ReflectionDispatcher);
             invoked = true;
             await dispatch(subscriber, message, context, ct);
             RecordConsumed(context, message, serviceKey, "success");
@@ -96,7 +103,14 @@ public sealed class SubscriberDispatcher(IServiceScopeFactory scopeFactory, ILog
         NymBrokerDiagnostics.MessagesConsumed.Add(1, tags);
     }
 
-    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "This reflection fallback is used only when dynamic code is supported; Native AOT subscriber dispatch is explicitly rejected.")]
+    /// <summary>The compiled call for a subscriber that no <c>SubscribeWith</c> registered for this message type (not under Native AOT).</summary>
+    private static Func<IMessageSubscriber, object, IMessageContext, CancellationToken, Task> ReflectionDispatcher((Type Subscriber, Type Message) key)
+        => RuntimeFeature.IsDynamicCodeSupported
+            ? BuildDispatcher(key)
+            : throw new InvalidOperationException(
+                $"Native AOT requires AddTopic<{key.Message.Name}>(...).SubscribeWith<{key.Subscriber.Name}>() for topic subscriber dispatch.");
+
+    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "This reflection fallback is used only when dynamic code is supported; Native AOT dispatch uses the delegates SubscribeWith registers.")]
     [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "The ISubscribe<T> interface found on the subscriber keeps ReceiveAsync: the subscriber implements it. Only reached when dynamic code is supported.")]
     private static Func<IMessageSubscriber, object, IMessageContext, CancellationToken, Task> BuildDispatcher((Type Subscriber, Type Message) key)
         => DispatchDelegate.Compile<IMessageSubscriber>(SubscribeInterface(key.Subscriber, key.Message), nameof(ISubscribe<object>.ReceiveAsync));
@@ -105,7 +119,7 @@ public sealed class SubscriberDispatcher(IServiceScopeFactory scopeFactory, ILog
     /// The subscriber's <c>ISubscribe&lt;messageType&gt;</c>; otherwise its only <c>ISubscribe&lt;T&gt;</c> whose
     /// <c>T</c> the message type is assignable to. None, or several, throws.
     /// </summary>
-    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Reads the subscriber's interfaces; only reached when dynamic code is supported (Native AOT subscriber dispatch is rejected).")]
+    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Reads the subscriber's interfaces; only reached when dynamic code is supported (Native AOT dispatch uses the delegates SubscribeWith registers).")]
     internal static Type SubscribeInterface(Type subscriberType, Type messageType)
     {
         var candidates = subscriberType.GetInterfaces()

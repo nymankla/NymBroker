@@ -166,6 +166,29 @@ public sealed class PubSubTests
         Assert.Equal(["order O1", "invoice I1", "order O2"], audit.Received);
     }
 
+    // SubscribeWith registers a compile-time delegate per topic. Under Native AOT it is the only way to the subscriber,
+    // which NymBroker.AotSample checks; here it must pick the same interface as the reflection fallback above.
+    [Fact]
+    public async Task OneSubscriberClass_SubscribedWithTheBuilderToTwoTopics_GetsEachMessageThroughItsOwnInterface()
+    {
+        var audit = new OrderAndInvoiceAudit();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNymBroker()
+            .AddTopic<OrderMessage>("audited-orders").SubscribeWith<OrderAndInvoiceAudit>().Build()
+            .AddTopic<InvoiceMessage>("audited-invoices").SubscribeWith<OrderAndInvoiceAudit>().Build()
+            .Build();
+        services.AddKeyedSingleton<IMessageSubscriber>(nameof(OrderAndInvoiceAudit), audit);   // the last registration wins
+        await using var sp = services.BuildServiceProvider();
+        var broker = sp.GetRequiredService<INymBroker>();
+
+        await broker.PublishAsync(new OrderMessage { OrderId = "O1" }, TestContext.Current.CancellationToken);
+        await broker.PublishBatchAsync("audited-invoices", [new InvoiceMessage { InvoiceId = "I1" }, new InvoiceMessage { InvoiceId = "I2" }],
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(["order O1", "invoice I1", "invoice I2"], audit.Received);
+    }
+
     private class BaseEvent;
     private sealed class DerivedEvent : BaseEvent;
     private sealed class BaseSubscriber : ISubscribe<BaseEvent>
