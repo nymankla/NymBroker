@@ -7,14 +7,14 @@ description: Make a NymBroker application trim- and Native AOT-compatible — a 
 
 Every NymBroker package is built with the trim and AOT analyzers (`IsAotCompatible`). APIs that need reflection are marked `[RequiresUnreferencedCode]` / `[RequiresDynamicCode]`, so the compiler shows where an AOT app must use the opt-in path instead. Ordinary (JIT) apps don't need any of this.
 
-Needs NymBroker 0.23.0 or later (configuration-file endpoints: 0.29.0; topic subscribers: newer than 0.34.1). Docs: https://github.com/nymankla/NymBroker/blob/master/docs/user-guide.md#native-aot · sample: https://github.com/nymankla/NymBroker/tree/master/samples/NymBroker.AotSample
+Needs NymBroker 0.23.0 or later (configuration-file endpoints: 0.29.0; topic subscribers: 0.35.0). Docs: https://github.com/nymankla/NymBroker/blob/master/docs/user-guide.md#native-aot · sample: https://github.com/nymankla/NymBroker/tree/master/samples/NymBroker.AotSample
 
 ## 1. Check the starting point
 
 - Which NymBroker packages and transports the app uses. The AOT sample verifies Core (Memory, configuration, dead-lettering, topic subscribers). **Third-party drivers** behind the transport packages (SQL clients, RabbitMQ, Azure, AWS SDK) have their own AOT status — the app must be validated with a real publish.
 - All message types the app sends or receives, including those only received, published to topics, or dead-lettered.
 - How consumers are registered (`AddConsumer<T>()` is reflection-based and not AOT-safe).
-- Topic subscribers (`ISubscribe<T>`) registered with `AddTopic<T>(…).SubscribeWith<TSubscriber>()` are AOT-safe in versions newer than 0.34.1. In 0.34.1 and older every delivery to a subscriber fails under AOT **without a build warning**, and `PublishAsync(message)` still returns normally (the failure is dead-lettered or only logged): upgrade, or use a typed consumer or a subscriber endpoint (`SubscribeTo`).
+- Topic subscribers (`ISubscribe<T>`) registered with `AddTopic<T>(…).SubscribeWith<TSubscriber>()` are AOT-safe from 0.35.0. In 0.34.1 and older every delivery to a subscriber fails under AOT **without a build warning**, and `PublishAsync(message)` still returns normally (the failure is dead-lettered or only logged): upgrade, or use a typed consumer or a subscriber endpoint (`SubscribeTo`).
 
 ## 2. Project settings
 
