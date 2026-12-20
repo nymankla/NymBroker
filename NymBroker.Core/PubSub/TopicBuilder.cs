@@ -34,6 +34,7 @@ internal sealed class TopicBuilder<T> : ITopicBuilder<T> where T : class
     {
         _subscriberDispatchers = _subscriberDispatchers.Add((typeof(TSub), typeof(TSub).Name));
         _parent.Services.AddKeyedTransient<IMessageSubscriber, TSub>(typeof(TSub).Name);
+        SubscriberDispatcher.Register<TSub, T>();
         return this;
     }
 
