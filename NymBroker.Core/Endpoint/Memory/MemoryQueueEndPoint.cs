@@ -10,8 +10,6 @@ namespace NymBroker.Core.Endpoint.Memory;
 /// <summary>In-process endpoint backed by a bounded Channel. Useful for testing and inter-component routing.</summary>
 public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoint
 {
-    // A handler that never returns must not keep the broker from stopping.
-    private static readonly TimeSpan DrainTimeout = TimeSpan.FromSeconds(30);
     // A channel write cancelled by the stop ends at once; this only bounds a surprise.
     private static readonly TimeSpan DeferredStopTimeout = TimeSpan.FromSeconds(10);
 
@@ -30,6 +28,9 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
     private Listener? _listener;
 
     public EndpointMode Mode { get; }
+
+    /// <summary>A handler that never returns must not keep the broker from stopping. Settable for the tests.</summary>
+    internal LoopStopTimeouts StopTimeouts { get; init; } = new(Drain: TimeSpan.FromSeconds(30), AfterCancel: TimeSpan.FromSeconds(10));
 
     public MemoryQueueEndPoint(string name, int capacity = 1000, ILogger<MemoryQueueEndPoint>? logger = null, EndpointMode mode = EndpointMode.ReadWrite)
     {
@@ -119,7 +120,7 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
     {
         try
         {
-            await foreach (var msg in reader.ReadAllAsync(token))
+            await foreach (var msg in reader.ReadUntilCancelledAsync(token))
             {
                 var result = await EndpointHandler.InvokeAsync(handler, msg, _logger, _name, token);
                 // In-memory messages cannot be redelivered, and the broker never asks this endpoint to
@@ -138,7 +139,9 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
 
     /// <summary>
     /// Refuses new messages, drops those still waiting for their time, then handles what is already queued and returns, so
-    /// no handler runs after this. After 30 seconds the running handler is cancelled and what is left stays queued.
+    /// no handler runs after this. After 30 seconds the running handler is cancelled and what is left stays queued. A
+    /// handler that ignores that is abandoned after 10 more seconds: it may still be running, also beside the handler of a
+    /// later start, but takes no further message.
     /// </summary>
     public async Task StopListeningAsync()
     {
@@ -151,17 +154,13 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
 
         try
         {
-            await listener.Loop.WaitAsync(DrainTimeout);
+            await StopTimeouts.StopAsync(listener.Loop, listener.Cancellation.CancelAsync, _logger, $"Memory endpoint '{_name}'");
         }
-        catch (TimeoutException)
+        finally
         {
-            _logger.LogWarning("Memory endpoint '{Name}' did not finish its queue within {Timeout}; cancelling the running handler", _name, DrainTimeout);
-            await listener.Cancellation.CancelAsync();
-            await listener.Loop;
+            _listener = null;
+            listener.Cancellation.DisposeAfter(listener.Loop);
         }
-
-        _listener = null;
-        listener.Cancellation.Dispose();
     }
 
     public async IAsyncEnumerable<string> ReadAsync([EnumeratorCancellation] CancellationToken ct = default)
