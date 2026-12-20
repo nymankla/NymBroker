@@ -76,6 +76,21 @@ services.AddNymBroker()
 
 Generate metadata for every message type that the broker serializes or deserializes, and configure the context with camel-case naming and case-insensitive reads to match the default envelope conventions. The opt-in path covers envelope payloads, explicitly typed consumers, topic subscribers registered with `SubscribeWith<TSubscriber>()` (after 0.34.1), and endpoint settings read from a configuration file: every `With…()` extension reads them with generated metadata (#147). Reflection-discovered consumers (`AddConsumer<T>()`) are not AOT-safe. Every NymBroker package is built with the trim and AOT analyzers on (`IsAotCompatible`), and APIs that need reflection are marked `[RequiresUnreferencedCode]` / `[RequiresDynamicCode]`, so the compiler warns where an AOT app uses them. The [AOT sample](samples.md) verifies Core configuration reading, message delivery, topic subscribers, and dead-letter serialization; it does not establish AOT compatibility for third-party transport packages, which must be validated independently.
 
+### Performance compared with the JIT
+
+Choose Native AOT for fast startup, low memory use and small deployments, not for throughput. The broker's in-memory work (serialization, filters, routing, dispatch) takes about 1.5 to 1.8 times as long per message as on the JIT. The JIT recompiles hot code for the types and branches it sees while the application runs, and the broker's many small interface, delegate and async calls gain a lot from that; Native AOT compiles once, in advance. With a database or a message broker as transport, waiting for the server dominates and the two are about equal.
+
+If the in-memory part limits your application, let the compiler favour speed over size in the application's project file:
+
+```xml
+<PropertyGroup>
+  <PublishAot>true</PublishAot>
+  <OptimizationPreference>Speed</OptimizationPreference>
+</PropertyGroup>
+```
+
+In a small test application this made publishing to topic subscribers and the Memory endpoint 8–16% faster, for a 6% larger executable. Compiling for the exact CPU (`IlcInstructionSet=native`) gave no clear gain. These figures come from one Windows x64 laptop, so measure your own application.
+
 ## Minimal example
 
 ```csharp
