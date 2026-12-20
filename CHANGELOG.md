@@ -4,6 +4,8 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-12-20
+
 ### Fixed
 
 - Stopping a listener no longer waits until the timeout expires for a consumer with a `Timeout` that ignores cancellation (#228). The consumer gets 5 seconds after its token is cancelled to finish or clean up; then the broker stops waiting and logs its eventual outcome. Such a consumer can still produce side effects after shutdown, and the message may be redelivered.
