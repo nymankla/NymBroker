@@ -71,7 +71,6 @@ internal sealed partial class NymBrokerImpl
         // The faulted gate stays until the next start replaces it, so a message that is just about to wait sees it too.
         _startGate.TrySetException(new BrokerStartFailedException(startFailure));
         _ = _startGate.Task.Exception;   // observed: nobody may be waiting
-        _startInitiated = false;
 
         foreach (var (name, endpoint) in listening)
         {
@@ -87,6 +86,9 @@ internal sealed partial class NymBrokerImpl
         }
 
         await StopBackgroundWireTapsAsync();
+
+        // Last: until the listeners have stopped, what they still deliver must meet the faulted gate (#231).
+        _startInitiated = false;
     }
 
     private void LogRegisteredEndpoints()
