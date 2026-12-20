@@ -50,7 +50,7 @@ builder.Services.AddNymBroker()
 
 The options apply to every message type of the consumer. Registering the same consumer twice with different options throws. Checks run in this order: circuit breaker → concurrency → rate → the call within its timeout.
 
-**Timeout.** The consumer's token is cancelled and the broker stops waiting; the message fails like any exception (retried, or dead-lettered with reason `ConsumerTimedOut`). The consumer keeps running in the background if it ignores the token, so **pass `ct` to every call** and make the consumer idempotent — it may finish after the retry started.
+**Timeout.** The consumer's token is cancelled and the broker stops waiting; the message fails like any exception (retried, or dead-lettered with reason `ConsumerTimedOut`). The consumer keeps running in the background if it ignores the token, so **pass `ct` to every call** and make the consumer idempotent — it may finish after the retry started. When the broker stops, a consumer with a timeout gets 5 seconds after its token is cancelled to finish or clean up, then is abandoned and its message may be redelivered (newer than 0.34.0; before, the stop waited for the timeout).
 
 **Circuit breaker.** When open, the broker **holds** the message (the listener waits) instead of failing it, so nothing is dead-lettered or counted against the transport's retries. After `BreakDuration` one trial message decides. Consequences to tell the user:
 

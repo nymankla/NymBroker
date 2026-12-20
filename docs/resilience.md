@@ -140,8 +140,8 @@ Invalid values throw from `AddConsumer`. Registering the same consumer again wit
 
 - When the time is up, the consumer's `CancellationToken` is cancelled **and the broker stops waiting at once**. A consumer that ignores its token cannot hold the listener (or one of its `MaxConcurrentCalls` slots). It keeps running in the background, and what it does afterwards is logged (an exception at `Warning`).
 - The message is settled like any consumer failure ([Reliability](reliability.md#success-retry-dead-letter)): retried by the transport, or dead-lettered with reason **`ConsumerTimedOut`** when retry is off for the consumer or the source has no redelivery. `ProcessResult.Exception` is a `TimeoutException`.
-- The broker's own stop is still a clean shutdown, not a timeout.
-- Because a timed-out consumer may still finish its work, the message can be handled twice. Make the consumer idempotent ([duplicate detection](reliability.md#duplicate-detection)).
+- The broker's own stop is a clean shutdown, not a timeout or breaker failure. Once the listener cancels its token, a consumer with a timeout has 5 seconds (or what is left of its timeout, if that is shorter) to finish or clean up: if it finishes, the message is settled as usual. After that the broker stops waiting, and the consumer's eventual outcome is logged. Listeners stop one after another, so several such consumers add up; keep the host's `ShutdownTimeout` above the sum.
+- A consumer abandoned on timeout or shutdown may still produce side effects, and the message can be redelivered and handled twice. Make the consumer idempotent ([duplicate detection](reliability.md#duplicate-detection)).
 
 ### Circuit breaker
 
@@ -223,7 +223,7 @@ Behaviour:
 
 - **Order of the checks for a consumer:** circuit breaker → concurrency limit → rate limit → the call within its timeout. While the circuit is open, no rate permits are used.
 - **The rate limit** is a token bucket: `PermitsPerPeriod` calls per `Period`, spread evenly, and up to `Burst` calls at once after a quiet time (default `Burst` = `PermitsPerPeriod`; use `Burst = 1` for an even pace). Waiting callers are served in the order they arrived. A batch send takes one permit per message, so `PostBatchAsync` of 100 messages at 10 per second waits about 10 s and then sends the batch at once.
-- **The concurrency limit** counts calls that run at the same time. For a consumer it is shared by all its message types and all endpoints that feed it, on top of the endpoints' own `MaxConcurrentCalls` / `PrefetchCount`. A batch send counts as one. A consumer call that passed its timeout and keeps running in the background no longer counts.
+- **The concurrency limit** counts calls that run at the same time. For a consumer it is shared by all its message types and all endpoints that feed it, on top of the endpoints' own `MaxConcurrentCalls` / `PrefetchCount`. A batch send counts as one. A consumer call abandoned on timeout or shutdown and still running in the background no longer counts.
 - **Per process.** A limit of 50 per second on 3 instances is 150 per second overall. Divide by the number of instances, or put the limit where it is shared (for example in the downstream API's gateway).
 - Invalid values throw from `AddConsumer` / `LimitSendsTo`. `LimitSendsTo` once per endpoint; `Build()` throws for an endpoint that is not registered. `Describe()` shows the limits (`ConsumerDescription.RateLimit` / `ConcurrencyLimit`, `EndpointDescription.SendRateLimit` / `SendConcurrencyLimit`), and so does the [dashboard](dashboard.md).
 

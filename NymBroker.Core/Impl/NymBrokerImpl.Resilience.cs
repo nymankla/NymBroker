@@ -17,6 +17,12 @@ internal sealed partial class NymBrokerImpl
     // Message types whose consumer has a timeout, a circuit breaker or a limit. Read for every consumed message.
     private ImmutableDictionary<Type, ConsumerResilience> _consumerResilience = ImmutableDictionary<Type, ConsumerResilience>.Empty;
 
+    /// <summary>
+    /// How long a stop waits for a running consumer that has a timeout, after cancelling its token: long enough to finish
+    /// or clean up, so the message is settled instead of redelivered. Settable for the tests.
+    /// </summary>
+    internal TimeSpan ConsumerStopGrace { get; set; } = TimeSpan.FromSeconds(5);
+
     /// <summary>The consumer's timeout, breaker and limits for a message type, if it has any.</summary>
     internal ConsumerResilience? ResilienceFor(Type messageType) => _consumerResilience.GetValueOrDefault(messageType);
 
@@ -95,8 +101,9 @@ internal sealed partial class NymBrokerImpl
     }
 
     /// <summary>
-    /// At the timeout the consumer's token is cancelled and the broker stops waiting at once, so a consumer that ignores
-    /// its token cannot hold the listener; its task is observed and what it does later is logged.
+    /// The consumer's token is cancelled at the timeout and at a stop. The broker stops waiting at once at the timeout and
+    /// after <see cref="ConsumerStopGrace"/> at a stop, so a consumer that ignores its token cannot hold the listener; its
+    /// task is observed and what it does later is logged.
     /// </summary>
     private async Task DispatchWithinTimeoutAsync(ConsumerResilience resilience, Type messageType, object message, IMessageContext context, CancellationToken ct)
     {
@@ -108,31 +115,39 @@ internal sealed partial class NymBrokerImpl
 
         using var timeoutCts = new CancellationTokenSource(timeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+        using var stopWaiting = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token);
+        using var graceOnStop = ct.Register(() => stopWaiting.CancelAfter(ConsumerStopGrace));
         var call = _consumerDispatcher.DispatchAsync(messageType, message, context, linked.Token);
         try
         {
-            await call.WaitAsync(timeoutCts.Token);
+            await call.WaitAsync(stopWaiting.Token);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Otherwise the consumer itself ended cancelled within the grace.
+            if (stopWaiting.IsCancellationRequested) ObserveAbandonedCall(call, resilience.Consumer, messageType, "shutdown");
+            throw;
         }
         catch (OperationCanceledException ex) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
         {
-            if (!call.IsCompleted) ObserveAbandonedCall(call, resilience.Consumer, messageType);
+            ObserveAbandonedCall(call, resilience.Consumer, messageType, "timeout");
             ResilienceDiagnostics.ConsumerTimeouts.Add(1, new KeyValuePair<string, object?>("consumer", resilience.Consumer));
             throw new ConsumerTimeoutException($"Consumer '{resilience.Consumer}' did not finish within its timeout of {timeout}.", ex);
         }
     }
 
-    private void ObserveAbandonedCall(Task call, string consumer, Type messageType)
-        => _ = call.ContinueWith(t => LogAbandonedCallEnded(t, consumer, messageType),
+    private void ObserveAbandonedCall(Task call, string consumer, Type messageType, string reason)
+        => _ = call.ContinueWith(t => LogAbandonedCallEnded(t, consumer, messageType, reason),
             CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
-    private void LogAbandonedCallEnded(Task call, string consumer, Type messageType)
+    private void LogAbandonedCallEnded(Task call, string consumer, Type messageType, string reason)
     {
         if (call.IsFaulted)
             _logger.LogWarning(call.Exception.GetBaseException(),
-                "Consumer '{Consumer}' failed after its timeout had settled message type {MessageType}", consumer, messageType.Name);
+                "Consumer '{Consumer}' failed after {Reason} stopped the broker waiting for message type {MessageType}", consumer, reason, messageType.Name);
         else
-            _logger.LogDebug("Consumer '{Consumer}' ended {Outcome} after its timeout had settled message type {MessageType}",
-                consumer, call.IsCanceled ? "cancelled" : "successfully", messageType.Name);
+            _logger.LogDebug("Consumer '{Consumer}' ended {Outcome} after {Reason} stopped the broker waiting for message type {MessageType}",
+                consumer, call.IsCanceled ? "cancelled" : "successfully", reason, messageType.Name);
     }
 
     private void LogCircuitStateChanged(string consumer, CircuitState state, TimeSpan breakDuration)
