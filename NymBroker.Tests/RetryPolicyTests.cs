@@ -130,17 +130,21 @@ public class RetryPolicyTests
     public void ComputeDelay_ConstantJitter_IsWithinPlusMinus25Percent(double random, double expectedMs)
         => Assert.Equal(TimeSpan.FromMilliseconds(expectedMs), Delay(RetryBackoffType.Constant, jitter: true, 0, random: () => random));
 
-    [Fact]
-    public void ComputeDelay_ExponentialJitter_IsPositiveAndGrows()
+    // Fixed random values: with real ones a late delay can be shorter than the first (about 1 run in 600).
+    [Theory]
+    [InlineData(0.01)]
+    [InlineData(0.5)]
+    [InlineData(0.99)]
+    public void ComputeDelay_ExponentialJitter_IsPositiveAndGrows(double random)
     {
         var prev = 0d;
         var delays = Enumerable.Range(0, 6)
             .Select(i => RetryPolicy.ComputeDelay(new RetryPolicy.DelayShape(RetryBackoffType.Exponential, true, TimeSpan.FromMilliseconds(25),
-                TimeSpan.FromDays(1)), i, ref prev, Random.Shared.NextDouble))
+                TimeSpan.FromDays(1)), i, ref prev, () => random))
             .ToList();
 
         Assert.All(delays, d => Assert.True(d > TimeSpan.Zero));
-        Assert.True(delays[^1] > delays[0]);
+        Assert.All(delays.Zip(delays.Skip(1)), pair => Assert.True(pair.Second > pair.First));
     }
 
     [Theory]
