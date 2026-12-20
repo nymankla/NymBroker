@@ -21,7 +21,7 @@ Memory and File do not redeliver after handing a message to the broker. Memory r
 | Amazon SQS | The messages of a receive batch are deleted after the whole batch has been handled; failed ones become visible again after `RetryDelay`. | If the visibility timeout expires before deletion (slow batch, crash), SQS delivers the message again. A crash after consumer side effects but before deletion can repeat them. |
 | Azure Service Bus | The peek-locked message is completed, abandoned, or dead-lettered after handling. | If settlement fails or the lock expires before settlement, Service Bus can deliver it again. A crash after consumer side effects but before completion can repeat them. |
 
-Graceful shutdown waits for in-flight processing where the endpoint supports it, but it cannot make a consumer's external side effects atomic with transport settlement. Abrupt termination follows the crash behavior above. For SQL queues, use a lease timeout appropriate to the maximum handler duration; a handler that outlives its lease can overlap a later delivery.
+Graceful shutdown waits for in-flight processing where the endpoint supports it, but it cannot make a consumer's external side effects atomic with transport settlement. A Memory or File handler that still runs 40 seconds after the stop began (30 to finish, 10 after its cancellation) is abandoned: it may complete later, also after the endpoint has been started again, and its message is not delivered again. Abrupt termination follows the crash behavior above. For SQL queues, use a lease timeout appropriate to the maximum handler duration; a handler that outlives its lease can overlap a later delivery.
 
 ### Ordering
 

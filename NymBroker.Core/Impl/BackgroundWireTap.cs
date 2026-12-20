@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using NymBroker.Core.Diagnostics;
+using NymBroker.Core.Endpoint;
 
 namespace NymBroker.Core.Impl;
 
@@ -10,8 +11,6 @@ namespace NymBroker.Core.Impl;
 /// </summary>
 internal sealed class BackgroundWireTap(string endpoint, int capacity, Func<byte[], CancellationToken, Task> send, ILogger logger)
 {
-    private static readonly TimeSpan DrainTimeout = TimeSpan.FromSeconds(10);
-
     private volatile Channel<byte[]>? _channel;
     private Task? _loop;
     private CancellationTokenSource? _stop;
@@ -20,6 +19,9 @@ internal sealed class BackgroundWireTap(string endpoint, int capacity, Func<byte
 
     public string Endpoint => endpoint;
 
+    /// <summary>Settable for the tests.</summary>
+    internal LoopStopTimeouts StopTimeouts { get; init; } = new(Drain: TimeSpan.FromSeconds(10), AfterCancel: TimeSpan.FromSeconds(5));
+
     public void Start()
     {
         var channel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(capacity)
@@ -27,8 +29,8 @@ internal sealed class BackgroundWireTap(string endpoint, int capacity, Func<byte
             SingleReader = true,
             FullMode = BoundedChannelFullMode.Wait   // TryWrite returns false when full, so the drop is ours to count
         });
-        _stop = new CancellationTokenSource();
-        _loop = Task.Run(() => RunAsync(channel.Reader, _stop.Token), CancellationToken.None);
+        var stop = _stop = new CancellationTokenSource();
+        _loop = Task.Run(() => RunAsync(channel.Reader, stop.Token), CancellationToken.None);
         _channel = channel;
     }
 
@@ -55,7 +57,10 @@ internal sealed class BackgroundWireTap(string endpoint, int capacity, Func<byte
         return true;
     }
 
-    /// <summary>Stops taking copies, sends those still queued for up to 10 seconds, then drops (and logs) the rest.</summary>
+    /// <summary>
+    /// Stops taking copies, sends those still queued for up to 10 seconds, then cancels the send and drops (and logs) the
+    /// rest. A send that ignores the cancellation is abandoned after 5 more seconds.
+    /// </summary>
     public async Task StopAsync()
     {
         var channel = _channel;
@@ -65,28 +70,25 @@ internal sealed class BackgroundWireTap(string endpoint, int capacity, Func<byte
 
         _channel = null;
         channel.Writer.TryComplete();
+        (_loop, _stop) = (null, null);
         try
         {
-            await loop.WaitAsync(DrainTimeout);
+            await StopTimeouts.StopAsync(loop, stop.CancelAsync, logger, $"Wire tap '{endpoint}'");
         }
-        catch (TimeoutException)
+        finally
         {
-            await stop.CancelAsync();
-            await loop;   // RunAsync never throws
+            stop.DisposeAfter(loop);
+            var notSent = channel.Reader.Count;
+            if (notSent > 0)
+                logger.LogWarning("Wire tap '{Endpoint}' stopped with {Count} copies not sent", endpoint, notSent);
         }
-
-        var notSent = channel.Reader.Count;
-        if (notSent > 0)
-            logger.LogWarning("Wire tap '{Endpoint}' stopped with {Count} copies not sent", endpoint, notSent);
-        stop.Dispose();
-        (_loop, _stop) = (null, null);
     }
 
     private async Task RunAsync(ChannelReader<byte[]> reader, CancellationToken stop)
     {
         try
         {
-            await foreach (var raw in reader.ReadAllAsync(stop))
+            await foreach (var raw in reader.ReadUntilCancelledAsync(stop))
             {
                 try
                 {

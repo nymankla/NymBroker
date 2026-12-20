@@ -15,8 +15,6 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
     private const string DeferredTimeFormat = "yyyyMMddHHmmssfffffff";   // whole ticks, so rounding can never make a file due early
     // Task.Delay rejects longer waits (about 49 days); the reader checks a file again after each step.
     private static readonly TimeSpan MaxDelayStep = TimeSpan.FromDays(1);
-    // A handler that never returns must not keep the broker from stopping.
-    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(30);
 
     private readonly FileSettings _settings;
     private readonly ILogger<FileEndPoint> _logger;
@@ -27,6 +25,9 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
     private Listener? _listener;
 
     public EndpointMode Mode { get; }
+
+    /// <summary>A handler that never returns must not keep the broker from stopping. Settable for the tests.</summary>
+    internal LoopStopTimeouts StopTimeouts { get; init; } = new(Drain: TimeSpan.FromSeconds(30), AfterCancel: TimeSpan.FromSeconds(10));
 
     public FileEndPoint(string name, FileSettings settings, ILogger<FileEndPoint> logger, EndpointMode mode = EndpointMode.ReadWrite)
     {
@@ -207,7 +208,8 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
 
     /// <summary>
     /// Waits for the file being handled, so no handler runs after this returns. Files not read yet stay in the folder for
-    /// the next start. After 30 seconds the running handler is cancelled.
+    /// the next start. After 30 seconds the running handler is cancelled. A handler that ignores that is abandoned after 10
+    /// more seconds: it may still be running, also beside the handler of a later start, but takes no further file.
     /// </summary>
     public async Task StopListeningAsync()
     {
@@ -215,24 +217,15 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
 
         listener.StopQueueing();
         await listener.StopReadingAsync();
-        await WaitForLoopAsync(listener);
         await listener.Poll;
-        _listener = null;
-        listener.Dispose();
-    }
-
-    /// <summary>Waits for the read loop; after <see cref="StopTimeout"/> cancels the running handler and waits on.</summary>
-    private async Task WaitForLoopAsync(Listener listener)
-    {
         try
         {
-            await listener.Loop.WaitAsync(StopTimeout);
+            await StopTimeouts.StopAsync(listener.Loop, listener.CancelHandlerAsync, _logger, $"File endpoint '{_name}'");
         }
-        catch (TimeoutException)
+        finally
         {
-            _logger.LogWarning("File endpoint '{Name}' was still handling a file after {Timeout}; cancelling its handler", _name, StopTimeout);
-            await listener.CancelHandlerAsync();
-            await listener.Loop;
+            _listener = null;
+            listener.DisposeAfter(listener.Loop);
         }
     }
 
@@ -255,7 +248,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         /// <summary>Ends the reading, polling and waiting at once.</summary>
         public CancellationToken Stopping { get; }
 
-        /// <summary>Ends only a handler that outlasts <see cref="StopTimeout"/>.</summary>
+        /// <summary>Ends only a handler that outlasts the drain timeout of <see cref="StopTimeouts"/>.</summary>
         public CancellationToken HandlerStopping { get; }
 
         /// <summary>
@@ -345,7 +338,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         var handlerToken = listener.HandlerStopping;
         try
         {
-            await foreach (var file in listener.Files.Reader.ReadAllAsync(stopping))
+            await foreach (var file in listener.Files.Reader.ReadUntilCancelledAsync(stopping))
             {
                 if (GetDeliverAt(file) is { } deliverAt && deliverAt > DateTimeOffset.UtcNow)
                 {
@@ -381,6 +374,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
                 // Throw so the retry policy retries; the file is NOT renamed and stays available for re-read.
                 if (content.Length == 0)
                     throw new IOException("File has no content yet.");
+                token.ThrowIfCancellationRequested();   // stopped (or given up on) while reading: leave the file for the next start
                 // Rename to .processed so it is not picked up again.
                 var processed = Path.ChangeExtension(file.FullName, ".processed");
                 System.IO.File.Move(file.FullName, processed, overwrite: true);
