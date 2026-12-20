@@ -31,6 +31,8 @@ public sealed class BrokerStartRollbackTests
 
     private sealed class PlannedEndPoint(StartPlan plan) : IEndPointEventDriven
     {
+        private Func<byte[], CancellationToken, Task<ProcessResult>>? _handler;
+
         public EndpointMode Mode => EndpointMode.ReadWrite;
         public bool Listening { get; private set; }
         public int StopCalls { get; private set; }
@@ -47,15 +49,20 @@ public sealed class BrokerStartRollbackTests
                 throw new IOException("transport unavailable");
 
             Listening = true;
+            _handler = handler;
             EarlyDelivery = handler("{}"u8.ToArray(), CancellationToken.None);
             return Task.CompletedTask;
         }
 
-        public Task StopListeningAsync()
+        /// <summary>The result of a message that arrives while the listener is being stopped.</summary>
+        public ProcessResult? DeliveryWhileStopping { get; private set; }
+
+        public async Task StopListeningAsync()
         {
             StopCalls++;
+            if (_handler is not null)
+                DeliveryWhileStopping = await _handler("{}"u8.ToArray(), CancellationToken.None);
             Listening = false;
-            return Task.CompletedTask;
         }
 
         /// <summary>Forgets the delivery of an earlier start, so only a later start's delivery is left.</summary>
@@ -104,6 +111,47 @@ public sealed class BrokerStartRollbackTests
         // The message it delivered during the start is handed back, not left waiting for a start that never comes.
         var result = await started.EarlyDelivery!.WaitAsync(Timeout, Ct);
         Assert.IsType<ProcessResult.Retry>(result.Value);
+    }
+
+    [Fact]
+    public async Task StartAsync_AListenerFailsToStart_AMessageArrivingDuringTheRollback_IsNotProcessed()
+    {
+        // #231: the gate was skipped as soon as the rollback began, so the message was processed and acknowledged.
+        var plan = new StartPlan { FailAt = 3 };
+        var endpoints = new[] { new PlannedEndPoint(plan), new PlannedEndPoint(plan), new PlannedEndPoint(plan) };
+        var broker = CreateBroker();
+        for (var i = 0; i < endpoints.Length; i++) broker.AddEndpoint($"E{i}", endpoints[i]);
+
+        await Assert.ThrowsAsync<IOException>(() => broker.StartAsync(Ct));
+
+        var stopped = endpoints.Where(e => e.StopCalls > 0).ToList();
+        Assert.Equal(2, stopped.Count);
+        Assert.All(stopped, e => Assert.IsType<ProcessResult.Retry>(e.DeliveryWhileStopping!.Value.Value));
+    }
+
+    [Fact]
+    public async Task StopAsync_AMessageArrivingWhileTheListenerStops_IsProcessed()
+    {
+        var endpoint = new PlannedEndPoint(new StartPlan { FailAt = -1 });
+        var broker = CreateBroker();
+        broker.AddEndpoint("A", endpoint);
+        await broker.StartAsync(Ct);
+
+        await broker.StopAsync(CancellationToken.None);
+
+        Assert.IsType<ProcessResult.Completed>(endpoint.DeliveryWhileStopping!.Value.Value);
+    }
+
+    [Fact]
+    public async Task AfterAFailedStart_PublishDoesNotWaitForAStart()
+    {
+        var plan = new StartPlan { FailAt = 1 };
+        var broker = CreateBroker();
+        broker.AddEndpoint("A", new PlannedEndPoint(plan));
+        await Assert.ThrowsAsync<IOException>(() => broker.StartAsync(Ct));
+
+        // Once the rollback is over: processed as on a broker that was never started.
+        await broker.PublishAsync(new Ping { Value = 1 }, Ct).WaitAsync(Timeout, Ct);
     }
 
     [Fact]
