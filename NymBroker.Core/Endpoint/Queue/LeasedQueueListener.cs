@@ -207,14 +207,14 @@ public abstract class LeasedQueueListener
             ? HandleConcurrentlyAsync(handler, batch, outcomes, token)
             : HandleInOrderAsync(handler, batch, outcomes, token);
 
-    /// <summary>One message after the other. A stop that reaches a handler ends the batch: the rest is left to lease expiry.</summary>
+    /// <summary>One message after the other. A stop ends the batch, also when the running handler ignores it: the rest is left to lease expiry.</summary>
     private async Task HandleInOrderAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler,
         IReadOnlyList<QueueMessage> batch, List<QueueMessageOutcome> outcomes, CancellationToken token)
     {
         foreach (var message in batch)
         {
-            var result = await EndpointHandler.InvokeAsync(handler, message.Payload, Logger, EndpointName, token);
-            outcomes.Add(ToOutcome(message, result));
+            if (await TryHandleAsync(handler, message, token) is not { } outcome) return;
+            outcomes.Add(outcome);
         }
     }
 

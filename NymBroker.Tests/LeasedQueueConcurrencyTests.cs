@@ -183,6 +183,33 @@ public sealed class LeasedQueueConcurrencyTests
         Assert.Equal((0L, QueueMessageStatus.Completed), (written.Message.QueueId, written.Status));
     }
 
+    // #229: one at a time, a handler that returned normally after the stop let the rest of the batch run.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Stop_AHandlerThatIgnoresIt_IsRecorded_AndNoFurtherMessageStarts(int maxConcurrentCalls)
+    {
+        var listener = new OneBatchListener(new Settings { MaxConcurrentCalls = maxConcurrentCalls }, new CapturingLogger<OneBatchListener>(), count: 6);
+        var started = new ConcurrentQueue<byte>();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        listener.Start(async (raw, _) =>
+        {
+            started.Enqueue(raw[0]);
+            await release.Task;
+            return ProcessResult.Completed.Instance;
+        }, Ct);
+        await WaitUntilAsync(() => started.Count == maxConcurrentCalls);
+        var stopping = listener.StopAsync();   // has cancelled the token when it returns
+        release.SetResult();
+        await stopping.WaitAsync(Timeout, Ct);
+
+        var handled = Enumerable.Range(0, maxConcurrentCalls).ToList();
+        Assert.Equal(handled.Select(i => (byte)i), started.Order());
+        Assert.Equal(handled.Select(i => (long)i), listener.Written.Select(o => o.Message.QueueId).Order());
+        Assert.All(listener.Written, o => Assert.Equal(QueueMessageStatus.Completed, o.Status));
+    }
+
     [Fact]
     public void LessThanOne_FailsWhenTheEndpointIsCreated()
     {
