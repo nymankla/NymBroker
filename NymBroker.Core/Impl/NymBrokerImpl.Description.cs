@@ -30,7 +30,7 @@ internal sealed partial class NymBrokerImpl
         Name = name,
         Kind = EndpointKind(endpoint.GetType()),
         Mode = endpoint.Mode,
-        Listens = endpoint is IEndPointEventDriven && endpoint.Mode != EndpointMode.WriteOnly,
+        Listens = IsListenedOn(endpoint),
         UsesNativeDeadLetter = endpoint is IEndPointEventDriven { UsesNativeDeadLetter: true },
         CanDefer = endpoint is IDeferredEndPoint,
         Inspectable = endpoint is Endpoint.Queue.IQueueInspector,

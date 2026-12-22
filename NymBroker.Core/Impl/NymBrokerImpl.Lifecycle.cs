@@ -1,5 +1,6 @@
 using System.Runtime.ExceptionServices;
 using NymBroker.Core.Endpoint;
+using NymBroker.Core.Route;
 using Microsoft.Extensions.Logging;
 
 namespace NymBroker.Core.Impl;
@@ -119,13 +120,40 @@ internal sealed partial class NymBrokerImpl
             ValidateTarget(outName, "Output transformer endpoint");
             ValidateOutputTransformerNotReadBack(outName);
         }
+
+        WarnAboutRoutingLoops();
     }
+
+    /// <summary>The broker starts a listener on the endpoint.</summary>
+    private static bool IsListenedOn(IEndPoint endpoint) => endpoint is IEndPointEventDriven && endpoint.Mode != EndpointMode.WriteOnly;
+
+    /// <summary>
+    /// Warns about a route or topic that sends to an endpoint the broker listens on without excluding messages received
+    /// there: if the endpoint reads back what is sent to it, every copy is routed again, without end (#242). A warning,
+    /// not an error: the broker can't see whether an endpoint reads back (a File endpoint reads another folder by
+    /// default), nor whether a custom condition or <see cref="RouteContext"/> subclass checks the source.
+    /// </summary>
+    private void WarnAboutRoutingLoops()
+    {
+        foreach (var route in _routes.Where(r => ReadsBack(r.DestinationEndpoint) && !r.ExcludesSource(r.DestinationEndpoint)))
+            WarnAboutRoutingLoop("The route", route.DestinationEndpoint);
+
+        foreach (var topic in _topics)
+            foreach (var name in topic.SubscriberEndpoints.Where(n => ReadsBack(n) && !RouteConditions.ExcludesSource(topic.Condition, n)))
+                WarnAboutRoutingLoop($"Topic '{topic.TopicName}'", name);
+
+        bool ReadsBack(string endpoint) => IsListenedOn(_endpoints[endpoint]);
+    }
+
+    private void WarnAboutRoutingLoop(string sender, string endpoint)
+        => _logger.LogWarning(
+            "{Sender} sends to '{Endpoint}', which the broker also listens on, and doesn't exclude messages received there: if the endpoint reads back what is sent to it, each copy is routed again without end. Add WhenFrom with the source endpoint or WhenNotFrom(\"{Endpoint}\"), or make '{Endpoint}' WriteOnly if the broker doesn't need to read it",
+            sender, endpoint, endpoint, endpoint);
 
     // The broker would read back the transformed bytes and could not decode them.
     private void ValidateOutputTransformerNotReadBack(string outName)
     {
-        var outEndpoint = _endpoints[outName];
-        if (outEndpoint is IEndPointEventDriven && outEndpoint.Mode != EndpointMode.WriteOnly
+        if (IsListenedOn(_endpoints[outName])
             && _globalInputTransformer == null && !_endpointTransformers.ContainsKey(outName))
             throw new InvalidOperationException(
                 $"Endpoint '{outName}' has an output transformer and the broker also listens on it. Make it WriteOnly, or add an input transformer that reads the transformed format.");

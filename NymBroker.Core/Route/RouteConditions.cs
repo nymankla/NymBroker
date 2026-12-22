@@ -12,6 +12,8 @@ public sealed class JsonRouteCondition(Func<JsonElement, bool> predicate) : IRou
 
 public sealed class FromRouteCondition(string sourceEndpoint) : IRouteCondition, IDescribedRouteCondition
 {
+    internal string SourceEndpoint => sourceEndpoint;
+
     public bool Evaluate(IMessageContext context, JsonElement messageElement)
         => RouteConditions.IsSource(context.Address?.From, sourceEndpoint);
 
@@ -20,6 +22,8 @@ public sealed class FromRouteCondition(string sourceEndpoint) : IRouteCondition,
 
 public sealed class NotFromRouteCondition(string sourceEndpoint) : IRouteCondition, IDescribedRouteCondition
 {
+    internal string SourceEndpoint => sourceEndpoint;
+
     public bool Evaluate(IMessageContext context, JsonElement messageElement)
         => !RouteConditions.IsSource(context.Address?.From, sourceEndpoint);
 
@@ -37,6 +41,9 @@ public sealed class MessageAgeRouteCondition(TimeSpan age) : IRouteCondition, ID
 
 public sealed class AndRouteCondition(IRouteCondition lhs, IRouteCondition rhs) : IRouteCondition, IDescribedRouteCondition
 {
+    internal IRouteCondition Left => lhs;
+    internal IRouteCondition Right => rhs;
+
     public bool Evaluate(IMessageContext context, JsonElement messageElement)
         => lhs.Evaluate(context, messageElement) && rhs.Evaluate(context, messageElement);
 
@@ -45,6 +52,9 @@ public sealed class AndRouteCondition(IRouteCondition lhs, IRouteCondition rhs) 
 
 public sealed class OrRouteCondition(IRouteCondition lhs, IRouteCondition rhs) : IRouteCondition, IDescribedRouteCondition
 {
+    internal IRouteCondition Left => lhs;
+    internal IRouteCondition Right => rhs;
+
     public bool Evaluate(IMessageContext context, JsonElement messageElement)
         => lhs.Evaluate(context, messageElement) || rhs.Evaluate(context, messageElement);
 
@@ -66,6 +76,22 @@ internal static class RouteConditions
     /// </summary>
     internal static bool IsSource(string? from, string endpoint)
         => string.Equals(from, endpoint, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True when <paramref name="condition"/> rejects every message received on <paramref name="endpoint"/>, whatever its
+    /// payload. Predicates and age checks don't: a copy has the same payload and <c>created</c> time. A custom condition
+    /// counts as excluding it, since the broker can't see whether it checks the source.
+    /// </summary>
+    internal static bool ExcludesSource(IRouteCondition? condition, string endpoint) => condition switch
+    {
+        null => false,
+        NotFromRouteCondition notFrom => IsSource(endpoint, notFrom.SourceEndpoint),
+        FromRouteCondition from => !IsSource(endpoint, from.SourceEndpoint),
+        AndRouteCondition and => ExcludesSource(and.Left, endpoint) || ExcludesSource(and.Right, endpoint),
+        OrRouteCondition or => ExcludesSource(or.Left, endpoint) && ExcludesSource(or.Right, endpoint),
+        IDescribedRouteCondition => false,
+        _ => true
+    };
 
     /// <summary>AND-s two optional conditions; null means "no condition".</summary>
     internal static IRouteCondition? Combine(IRouteCondition? existing, IRouteCondition? added)

@@ -16,6 +16,7 @@ var host = Host.CreateDefaultBuilder(args)
             // Route high-priority orders to FileOut in addition to consuming them.
             .AddRoute<OrderMessage>(r => r
                 .To("FileOut")
+                .WhenFrom("MemQueue")   // only orders received on MemQueue, never copies read back from FileOut
                 .When(msg => msg.TryGetProperty("priority", out var p) && p.GetString() == "high"))
 
             // --- Interval action: post a stock price every 10 seconds ---

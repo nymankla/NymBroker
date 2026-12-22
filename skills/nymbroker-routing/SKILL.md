@@ -86,6 +86,7 @@ Any destination this broker listens on processes the copy again — and the copy
 - Destination only written to → register it with `EndpointMode.WriteOnly`. Preferred.
 - Destination also consumed by this app → add `.WhenFrom("<source>")` (route only fires for messages from the original source) or `.WhenNotFrom("<destination>")`. For a topic: `.WhenNotFrom("<destination>")` too (NymBroker 0.36+; AND-ed with its other conditions, so several calls exclude several endpoints), or `.When(new NotFromRouteCondition("<destination>"))` on older versions.
 - `StartAsync` throws if a route, topic, dead-letter or wire-tap destination is not a registered endpoint or is `ReadOnly`.
+- Since 0.36, `StartAsync` also logs a warning ("… is routed again without end") for each route or topic endpoint the broker listens on without such a guard. Fix it with one of the guards above. Don't ignore it, even when the endpoint doesn't read back what it is sent (a File endpoint reads another folder): the guard documents that.
 
 ## 5. Finish
 

@@ -100,6 +100,8 @@ Every endpoint that can receive is listened to by the broker. A route whose dest
 .AddRoute<OrderCreated>(r => r.To("Copies").WhenNotFrom("Copies"))
 ```
 
+`StartAsync` logs a warning for each route or topic endpoint that the broker listens on and that doesn't exclude messages received there. The broker can't tell whether an endpoint reads back what is sent to it; a File endpoint, for example, reads another folder by default. So the warning also appears when there is no loop. A route with `WhenFrom("Inbox")` (or `WhenNotFrom` the destination), or a destination made `WriteOnly`, gives no warning. The same goes for an `And` with such a guard on one side, and an `Or` with a guard on both sides. A custom `IRouteCondition` or `RouteContext` subclass is trusted to guard itself.
+
 ## Topics and subscribers
 
 A topic delivers a copy of a message to several places — the [Publish-Subscribe Channel](https://www.enterpriseintegrationpatterns.com/patterns/messaging/PublishSubscribeChannel.html) pattern. Topics are configured on the builder:

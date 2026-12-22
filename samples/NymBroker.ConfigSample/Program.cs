@@ -16,6 +16,7 @@ var host = Host.CreateDefaultBuilder(args)
             // High-priority orders are written to FileOut instead of being dispatched to consumers.
             .AddRoute<OrderMessage>(r => r
                 .To("FileOut")
+                .WhenFrom("MemQueue")   // only orders received on MemQueue, never copies read back from FileOut
                 .When(msg => msg.TryGetProperty("priority", out var p) && p.GetString() == "high"))
             .Build();
     })

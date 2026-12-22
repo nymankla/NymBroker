@@ -7,6 +7,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 ### Added
 
 - `WhenFrom(endpoint)` and `WhenNotFrom(endpoint)` on topics (`ITopicBuilder<T>`), so a topic that delivers to an endpoint the broker listens on can guard against a loop the way a route does (#244). They are AND-ed with the topic's other conditions, like `When`, and are the same as `.When(new FromRouteCondition(…))` / `.When(new NotFromRouteCondition(…))`. They are default interface members, so a class that implements `ITopicBuilder<T>` still compiles.
+- `StartAsync` logs a warning for a route or topic that sends to an endpoint the broker listens on without excluding messages received there (#242). If the endpoint reads back what is sent to it, each copy is routed again without end. A route with `WhenFrom` or `WhenNotFrom`, a topic with `WhenNotFrom`, or a `WriteOnly` destination gives no warning, nor does a custom `IRouteCondition` or `RouteContext` subclass, which the broker can't look into. It is a warning, not an error, because the broker can't see whether an endpoint reads back: a File endpoint, for example, reads another folder by default.
 
 ### Changed
 
