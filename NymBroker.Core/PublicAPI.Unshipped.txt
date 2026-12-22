@@ -1,8 +1,1 @@
 #nullable enable
-*REMOVED*NymBroker.Core.Route.IRouteBuilder
-*REMOVED*NymBroker.Core.Route.IRouteBuilder.Build() -> NymBroker.Core.Route.RouteContext!
-*REMOVED*NymBroker.Core.Route.IRouteBuilder<T>.Build() -> NymBroker.Core.Route.RouteContext!
-const NymBroker.Core.Endpoint.DeadLetterReasons.RouteConditionFailed = "RouteConditionFailed" -> string!
-const NymBroker.Core.Endpoint.DeadLetterReasons.RouteDeliveryFailed = "RouteDeliveryFailed" -> string!
-NymBroker.Core.PubSub.ITopicBuilder<T>.WhenFrom(string! sourceEndpoint) -> NymBroker.Core.PubSub.ITopicBuilder<T!>!
-NymBroker.Core.PubSub.ITopicBuilder<T>.WhenNotFrom(string! sourceEndpoint) -> NymBroker.Core.PubSub.ITopicBuilder<T!>!

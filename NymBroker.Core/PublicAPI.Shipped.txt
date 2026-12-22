@@ -338,11 +338,8 @@ NymBroker.Core.Route.AndRouteCondition.Evaluate(NymBroker.Core.Message.IMessageC
 NymBroker.Core.Route.FromRouteCondition
 NymBroker.Core.Route.FromRouteCondition.Evaluate(NymBroker.Core.Message.IMessageContext! context, System.Text.Json.JsonElement messageElement) -> bool
 NymBroker.Core.Route.FromRouteCondition.FromRouteCondition(string! sourceEndpoint) -> void
-NymBroker.Core.Route.IRouteBuilder
-NymBroker.Core.Route.IRouteBuilder.Build() -> NymBroker.Core.Route.RouteContext!
 NymBroker.Core.Route.IRouteBuilder<T>
 NymBroker.Core.Route.IRouteBuilder<T>.And(NymBroker.Core.Route.IRouteCondition! lhs, NymBroker.Core.Route.IRouteCondition! rhs) -> NymBroker.Core.Route.IRouteBuilder<T!>!
-NymBroker.Core.Route.IRouteBuilder<T>.Build() -> NymBroker.Core.Route.RouteContext!
 NymBroker.Core.Route.IRouteBuilder<T>.Or(NymBroker.Core.Route.IRouteCondition! lhs, NymBroker.Core.Route.IRouteCondition! rhs) -> NymBroker.Core.Route.IRouteBuilder<T!>!
 NymBroker.Core.Route.IRouteBuilder<T>.To(string! endpointName) -> NymBroker.Core.Route.IRouteBuilder<T!>!
 NymBroker.Core.Route.IRouteBuilder<T>.When(System.Func<System.Text.Json.JsonElement, bool>! condition) -> NymBroker.Core.Route.IRouteBuilder<T!>!
@@ -1164,3 +1161,7 @@ NymBroker.Core.Protection.PayloadProtectionOptions.RequireOnReceive(params Syste
 const NymBroker.Core.Endpoint.DeadLetterReasons.MessageTooLarge = "MessageTooLarge" -> string!
 NymBroker.Core.Factory.NymBrokerBuilder.LimitSplitMessageSize(int maxBytes) -> NymBroker.Core.Factory.NymBrokerBuilder!
 const NymBroker.Core.Endpoint.DeadLetterReasons.DecompressionFailed = "DecompressionFailed" -> string!
+const NymBroker.Core.Endpoint.DeadLetterReasons.RouteConditionFailed = "RouteConditionFailed" -> string!
+const NymBroker.Core.Endpoint.DeadLetterReasons.RouteDeliveryFailed = "RouteDeliveryFailed" -> string!
+NymBroker.Core.PubSub.ITopicBuilder<T>.WhenFrom(string! sourceEndpoint) -> NymBroker.Core.PubSub.ITopicBuilder<T!>!
+NymBroker.Core.PubSub.ITopicBuilder<T>.WhenNotFrom(string! sourceEndpoint) -> NymBroker.Core.PubSub.ITopicBuilder<T!>!

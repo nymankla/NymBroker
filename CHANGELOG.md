@@ -4,6 +4,8 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-22
+
 ### Added
 
 - `WhenFrom(endpoint)` and `WhenNotFrom(endpoint)` on topics (`ITopicBuilder<T>`), so a topic that delivers to an endpoint the broker listens on can guard against a loop the way a route does (#244). They are AND-ed with the topic's other conditions, like `When`, and are the same as `.When(new FromRouteCondition(…))` / `.When(new NotFromRouteCondition(…))`. They are default interface members, so a class that implements `ITopicBuilder<T>` still compiles.
