@@ -161,10 +161,13 @@ internal sealed partial class NymBrokerImpl
         if (CheckExpired(decoded, run.Source) is { } expired)
             return await DeadLetterAsync(raw, run, new DeadLetterCause(DeadLetterReasons.Expired, expired, null), ct);
 
-        var context = ApplyFilters(decoded);
-        return context is null
-            ? ProcessResult.Completed.Instance
-            : await ProcessFilteredAsync(raw, context, run, ct);
+        if (ApplyFilters(decoded) is not { } context)
+            return ProcessResult.Completed.Instance;
+
+        // A filter may have replaced or cleared the address; the source the WhenFrom / WhenNotFrom guards read is
+        // always the endpoint the message was received on (#243).
+        StampSource(context, run.Source);
+        return await ProcessFilteredAsync(raw, context, run, ct);
     }
 
     /// <summary>After the filters: reassembles a split part, or routes and dispatches (under an idempotency claim when configured).</summary>
@@ -258,10 +261,15 @@ internal sealed partial class NymBrokerImpl
         return DeadLetterAsync(raw, run, DeadLetterCause.Of(DeadLetterReasons.DeserializationFailed, error), ct);
     }
 
-    private static void StampReceived(IMessageContext context, ProcessingRun run)
+    private static void StampSource(IMessageContext context, string? source)
     {
         context.Address ??= new EndpointAddress();
-        context.Address.From = run.Source;
+        context.Address.From = source;
+    }
+
+    private static void StampReceived(IMessageContext context, ProcessingRun run)
+    {
+        StampSource(context, run.Source);
         run.Activity?.SetTag("messaging.message.id", context.Id);
         run.Activity?.SetTag("messaging.conversation_id", context.CorrelationId);
         run.Activity?.SetTag("messaging.message.type", context.MessageType);

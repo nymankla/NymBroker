@@ -6,7 +6,7 @@ Three ways to plug your own logic into the broker: **filters** see every message
 
 ## Filters
 
-A filter runs for every received message after deserialization and the expiry check, and before routes, topics and consumers. Return the context to continue (change its properties in place to modify it), or `null` to drop the message (it is then completed — not retried, not dead-lettered). Returning a context of another type, such as a new `MessageContext<T>`, is treated like a filter that throws: it is logged at `Error` and the message is retried. A replacement `RawMessageContext` is accepted.
+A filter runs for every received message after deserialization and the expiry check, and before routes, topics and consumers. Return the context to continue (change its properties in place to modify it), or `null` to drop the message (it is then completed — not retried, not dead-lettered). Returning a context of another type, such as a new `MessageContext<T>`, is treated like a filter that throws: it is logged at `Error` and the message is retried. A replacement `RawMessageContext` is accepted. A filter can't change where the message came from: after the filters, the broker sets `Address.From` back to the endpoint it was received on, so `WhenFrom` and `WhenNotFrom` always check the real source.
 
 ```csharp
 public sealed class BlockTestTraffic : IMessageFilter

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Endpoint.HealthCheck;
 using NymBroker.Core.Endpoint.Memory;
+using NymBroker.Core.Filter;
 using NymBroker.Core.Impl;
 using NymBroker.Core.Message;
 using NymBroker.Core.PubSub;
@@ -16,7 +17,7 @@ namespace NymBroker.Tests;
 
 /// <summary>
 /// What the broker does when a route or topic can't do its job: a condition that throws (#240), a destination that
-/// fails (#241), a route changed after it was registered (#248).
+/// fails (#241), a route changed after it was registered (#248), a filter that changes the source (#243).
 /// </summary>
 public sealed class RoutingFailureTests : IAsyncDisposable
 {
@@ -266,5 +267,41 @@ public sealed class RoutingFailureTests : IAsyncDisposable
         Assert.Empty(await DrainAsync(readOnly));
         Assert.Empty(await DrainAsync(_deadLetter));
         Assert.Contains(_logger.Entries, e => e.Level == LogLevel.Warning && e.Message == "Route cannot deliver to read-only endpoint 'ReadOnly'");
+    }
+
+    // --- #243: a filter that changes the source ---
+
+    private sealed class AddressFilter(Action<IMessageContext> change) : IMessageFilter
+    {
+        public IMessageContext? Filter(IMessageContext context)
+        {
+            change(context);
+            return context;
+        }
+    }
+
+    [Fact]
+    public async Task AFilterThatClearsTheAddress_DoesNotOpenAWhenNotFromLoopGuard()
+    {
+        var copies = AddMemory("Copies");
+        _broker.AddFilter(new AddressFilter(c => c.Address = null));
+        _broker.AddRoute<Order>(r => r.To("Copies").WhenNotFrom("Copies"));
+
+        await _broker.ProcessAsync(Serialize(new Order("1")), "Copies", Ct);
+
+        Assert.Empty(await DrainAsync(copies));
+    }
+
+    [Fact]
+    public async Task AFilterThatRewritesTheSource_DoesNotChangeWhichRoutesAndTopicsMatch()
+    {
+        var fromIn = AddMemory("FromIn");
+        _broker.AddFilter(new AddressFilter(c => c.Address!.From = "Elsewhere"));
+        _broker.AddRoute<Order>(r => r.To("FromIn").WhenFrom("In"));
+        AddTopic("in-only", "FromIn", new FromRouteCondition("In"));
+
+        await _broker.ProcessAsync(Serialize(new Order("1")), "In", Ct);
+
+        Assert.Equal(2, (await DrainAsync(fromIn)).Count);
     }
 }
