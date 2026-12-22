@@ -33,6 +33,6 @@ public class RouteContext
 
     /// <summary>The source filter: <see cref="SourceEndpoint"/> must match, <see cref="ExcludedSourceEndpoint"/> must not.</summary>
     private bool MatchesSource(string? from)
-        => (SourceEndpoint == null || string.Equals(SourceEndpoint, from, StringComparison.OrdinalIgnoreCase))
-           && (ExcludedSourceEndpoint == null || !string.Equals(ExcludedSourceEndpoint, from, StringComparison.OrdinalIgnoreCase));
+        => (SourceEndpoint == null || RouteConditions.IsSource(from, SourceEndpoint))
+           && (ExcludedSourceEndpoint == null || !RouteConditions.IsSource(from, ExcludedSourceEndpoint));
 }

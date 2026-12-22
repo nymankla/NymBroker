@@ -34,11 +34,9 @@ var host = Host.CreateDefaultBuilder(args)
 
             // --- Pub/Sub topic: fires on PublishAsync<OrderMessage> ---
             .AddTopic<OrderMessage>("order.events")
-                .When(new AndRouteCondition(
-                    new AndRouteCondition(
-                        new NotFromRouteCondition("Inbox"),
-                        new NotFromRouteCondition("VIP")),
-                    new NotFromRouteCondition("Standard")))
+                .WhenNotFrom("Inbox")
+                .WhenNotFrom("VIP")
+                .WhenNotFrom("Standard")
                 .SubscribeWith<AuditSubscriber>()
                 .SubscribeWith<FraudCheckSubscriber>()
                 .SubscribeTo("AuditLog")

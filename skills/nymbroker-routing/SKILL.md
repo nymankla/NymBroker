@@ -70,7 +70,7 @@ builder.Services.AddNymBroker()
         .SubscribeWith<SendConfirmationEmail>()     // ISubscribe<OrderCreated>, in-process
         .SubscribeWith<UpdateSalesStatistics>()
         .SubscribeTo("Audit")                       // a copy to an endpoint
-        .When(m => m.GetProperty("amount").GetDecimal() > 0)   // optional, AND-ed
+        .When(m => m.GetProperty("amount").GetDecimal() > 0)   // optional, AND-ed; also WhenFrom / WhenNotFrom
         .Build()                                    // back to the broker builder
     .Build();
 ```
@@ -84,7 +84,7 @@ builder.Services.AddNymBroker()
 Any destination this broker listens on processes the copy again — and the copy matches the same route or topic again, forever. For **each** route and topic destination:
 
 - Destination only written to → register it with `EndpointMode.WriteOnly`. Preferred.
-- Destination also consumed by this app → add `.WhenFrom("<source>")` (route only fires for messages from the original source) or `.WhenNotFrom("<destination>")`. For a topic: `.When(new NotFromRouteCondition("<destination>"))`.
+- Destination also consumed by this app → add `.WhenFrom("<source>")` (route only fires for messages from the original source) or `.WhenNotFrom("<destination>")`. For a topic: `.WhenNotFrom("<destination>")` too (NymBroker 0.36+; AND-ed with its other conditions, so several calls exclude several endpoints), or `.When(new NotFromRouteCondition("<destination>"))` on older versions.
 - `StartAsync` throws if a route, topic, dead-letter or wire-tap destination is not a registered endpoint or is `ReadOnly`.
 
 ## 5. Finish

@@ -4,6 +4,10 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- `WhenFrom(endpoint)` and `WhenNotFrom(endpoint)` on topics (`ITopicBuilder<T>`), so a topic that delivers to an endpoint the broker listens on can guard against a loop the way a route does (#244). They are AND-ed with the topic's other conditions, like `When`, and are the same as `.When(new FromRouteCondition(…))` / `.When(new NotFromRouteCondition(…))`. They are default interface members, so a class that implements `ITopicBuilder<T>` still compiles.
+
 ### Changed
 
 - A failed route destination is now settled like a failed topic or consumer (#241). Before, every source got `Retry`, so a Memory or File source lost the message, and the remaining routes, the topics and the consumer were skipped. Now the broker sends to every matching route and topic first; a destination that fails doesn't stop the others. Then the message is settled once, by the first failure:

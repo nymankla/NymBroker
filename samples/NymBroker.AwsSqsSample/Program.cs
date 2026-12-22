@@ -42,7 +42,7 @@ using (var host = BuildHost(services => services.AddNymBroker()
            .AddConsumer<OrderConsumer>()
            // Orders read back from the failed queue go to OrderFailed. A matched topic skips OrderConsumer.
            .AddTopic<OrderMessage>("orders.failed")
-               .When(new FromRouteCondition("Failed"))
+               .WhenFrom("Failed")
                .SubscribeWith<OrderFailed>()
                .Build()
            .Build()))

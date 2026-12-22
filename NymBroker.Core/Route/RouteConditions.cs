@@ -13,7 +13,7 @@ public sealed class JsonRouteCondition(Func<JsonElement, bool> predicate) : IRou
 public sealed class FromRouteCondition(string sourceEndpoint) : IRouteCondition, IDescribedRouteCondition
 {
     public bool Evaluate(IMessageContext context, JsonElement messageElement)
-        => string.Equals(context.Address?.From, sourceEndpoint, StringComparison.OrdinalIgnoreCase);
+        => RouteConditions.IsSource(context.Address?.From, sourceEndpoint);
 
     string IDescribedRouteCondition.Describe() => $"from {sourceEndpoint}";
 }
@@ -21,7 +21,7 @@ public sealed class FromRouteCondition(string sourceEndpoint) : IRouteCondition,
 public sealed class NotFromRouteCondition(string sourceEndpoint) : IRouteCondition, IDescribedRouteCondition
 {
     public bool Evaluate(IMessageContext context, JsonElement messageElement)
-        => !string.Equals(context.Address?.From, sourceEndpoint, StringComparison.OrdinalIgnoreCase);
+        => !RouteConditions.IsSource(context.Address?.From, sourceEndpoint);
 
     string IDescribedRouteCondition.Describe() => $"not from {sourceEndpoint}";
 }
@@ -60,6 +60,13 @@ internal interface IDescribedRouteCondition
 /// <summary>Helpers for building condition chains in the fluent route and topic builders.</summary>
 internal static class RouteConditions
 {
+    /// <summary>
+    /// The one source comparison for routes and topics: <paramref name="from"/> (the endpoint the broker received the
+    /// message on, null for a publish) is <paramref name="endpoint"/>, ignoring case as endpoint names do.
+    /// </summary>
+    internal static bool IsSource(string? from, string endpoint)
+        => string.Equals(from, endpoint, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>AND-s two optional conditions; null means "no condition".</summary>
     internal static IRouteCondition? Combine(IRouteCondition? existing, IRouteCondition? added)
         => existing is null ? added
