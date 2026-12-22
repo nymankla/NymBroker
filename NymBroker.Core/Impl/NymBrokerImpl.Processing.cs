@@ -381,13 +381,16 @@ internal sealed partial class NymBrokerImpl
 
     /// <summary>Routes, fans out to topics and dispatches to the consumer — the part of processing an idempotency claim covers.</summary>
     private async Task<ProcessResult> RouteAndDispatchAsync(byte[] raw, RawMessageContext context, Type? messageType, ProcessingRun run, CancellationToken ct)
+        => Plan(context, messageType) switch   // no discard arm: a new RoutingPlan case is a compile error here
+        {
+            RoutingPlan.Matched matched => await DeliverAsync(raw, matched, run, ct),
+            RoutingPlan.ConditionFailed failed => await DeadLetterConditionFailedAsync(raw, failed, run, ct),
+            RoutingPlan.Unmatched => await DispatchUnroutedAsync(raw, context, messageType, run, ct)
+        };
+
+    /// <summary>No route or topic matched: the message type's consumer gets it.</summary>
+    private async Task<ProcessResult> DispatchUnroutedAsync(byte[] raw, RawMessageContext context, Type? messageType, ProcessingRun run, CancellationToken ct)
     {
-        var wasRouted = await RouteToDestinationsAsync(context, messageType, run.Source, ct);
-        var (wasFannedOut, topicFailure) = await FanOutToTopicsAsync(raw, context, messageType, run, ct);
-
-        if (wasRouted || wasFannedOut)
-            return topicFailure ?? ProcessResult.Completed.Instance;
-
         if (messageType == null)
         {
             _logger.LogWarning("No consumer or route for unresolved message type '{MessageType}' from {Source}", context.MessageType, run.Source);

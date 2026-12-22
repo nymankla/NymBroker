@@ -97,6 +97,12 @@ public static class DeadLetterReasons
     public const string TopicDeliveryFailed = "TopicDeliveryFailed";
 
     /// <summary>
+    /// A route's or topic's condition threw, so the message was sent nowhere. Retrying can't help: the condition throws
+    /// again for the same message. The description names the route or topic.
+    /// </summary>
+    public const string RouteConditionFailed = "RouteConditionFailed";
+
+    /// <summary>
     /// The payload is protected but could not be decrypted: unknown key id, wrong key, tampered data, another algorithm,
     /// or no protector configured (<c>ProtectPayloads</c>).
     /// </summary>

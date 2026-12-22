@@ -12,20 +12,17 @@ When a message arrives at an endpoint, the broker decides where it goes. Three m
 
 ```mermaid
 flowchart TD
-    IN["Message received on an endpoint"] --> R{"Any route<br/>matches?"}
-    R -- yes --> RF["Forward a copy to each<br/>matching route's endpoint"]
-    R -- no --> T
-    RF --> T{"Any topic<br/>matches?"}
-    T -- yes --> TF["Deliver to each matching topic:<br/>subscriber endpoints + ISubscribe#lt;T#gt;"]
-    T -- no --> X{"Was it routed?"}
-    TF --> DONE["Done — consumers are NOT called"]
-    X -- yes --> DONE
-    X -- no --> C{"Consumer registered<br/>for its type?"}
+    IN["Message received on an endpoint"] --> P["Check every route and topic:<br/>type, source and conditions"]
+    P -- "a condition threw" --> DL["Dead-lettered (RouteConditionFailed),<br/>sent nowhere"]
+    P -- "routes or topics matched" --> RF["Forward a copy to each matching route's endpoint,<br/>then deliver to each matching topic:<br/>subscriber endpoints + ISubscribe#lt;T#gt;"]
+    RF --> DONE["Done — consumers are NOT called"]
+    P -- "nothing matched" --> C{"Consumer registered<br/>for its type?"}
     C -- yes --> CON["IConsume#lt;T#gt;.ConsumeAsync"]
     C -- no --> W["Warning logged, message completed"]
 ```
 
 - **All** matching routes and **all** matching topics get the message.
+- Every condition is checked **before** the first copy is sent. A condition that throws, for example `GetProperty` on a property the message doesn't have, sends the message nowhere: it is dead-lettered with reason `RouteConditionFailed`, by the transport on a source with its own dead-letter queue, otherwise to the broker's [dead-letter endpoint](reliability.md#the-brokers-dead-letter-endpoint). It is not retried, because the condition throws again for the same message. Use `TryGetProperty` for a property that may be missing.
 - A message that was routed or matched a topic is **not** given to a consumer. If you want both, add an `ISubscribe<T>` subscriber to the topic, or route the copy to an endpoint that has the consumer.
 - Before this, [filters](pipeline-extensions.md#filters), [duplicate detection](reliability.md#duplicate-detection) and [message expiry](reliability.md#message-expiry-ttl) may already have dropped the message.
 
@@ -46,7 +43,7 @@ services.AddNymBroker()
     .AddRoute<OrderCreated>(r => r
         .To("Priority")
         .WhenFrom("WebOrders")
-        .When(msg => msg.GetProperty("priority").GetString() == "high"))
+        .When(msg => msg.TryGetProperty("priority", out var p) && p.GetString() == "high"))
 
     // Any message type older than 5 minutes.
     .AddRoute(r => r
@@ -74,7 +71,7 @@ Conditions in a chain must **all** match: each `When`, `WhenMessageIsOlderThan`,
 .AddRoute<OrderCreated>(r => r
     .To("Review")
     .When(m => m.GetProperty("amount").GetDecimal() > 10_000m)
-    .When(m => m.GetProperty("priority").GetString() == "high")
+    .When(m => m.TryGetProperty("priority", out var p) && p.GetString() == "high")
     .WhenMessageIsOlderThan(TimeSpan.FromMinutes(1)))
 ```
 
@@ -88,7 +85,7 @@ using NymBroker.Core.Route;
     .To("Review")
     .WhenFrom("WebOrders")
     .Or(new JsonRouteCondition(m => m.GetProperty("amount").GetDecimal() > 10_000m),
-        new JsonRouteCondition(m => m.GetProperty("priority").GetString() == "high")))
+        new JsonRouteCondition(m => m.TryGetProperty("priority", out var p) && p.GetString() == "high")))
 ```
 
 > Before 0.3.3 each condition **replaced** the previous one, so `.When(a).When(b)` only checked `b` ([#47](https://github.com/nymankla/NymBroker/issues/47)). If you relied on that, keep only the last condition.

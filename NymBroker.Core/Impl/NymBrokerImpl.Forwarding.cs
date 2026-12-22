@@ -5,23 +5,115 @@ using NymBroker.Core.Diagnostics;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Message;
 using NymBroker.Core.PubSub;
+using NymBroker.Core.Route;
 using NymBroker.Core.Serialize;
 
 namespace NymBroker.Core.Impl;
 
 internal sealed partial class NymBrokerImpl
 {
-    /// <summary>Sends the envelope to every matching route's destination; a failed send throws (the caller returns Retry).</summary>
-    private async ValueTask<bool> RouteToDestinationsAsync(RawMessageContext context, Type? messageType, string? source, CancellationToken ct)
+    /// <summary>
+    /// Where a message goes, decided before anything is sent (#240): exactly one of the cases, so a <c>switch</c> over it
+    /// is checked for completeness. <c>default</c> holds no case and is never produced.
+    /// </summary>
+    private union RoutingPlan(RoutingPlan.Unmatched, RoutingPlan.Matched, RoutingPlan.ConditionFailed)
     {
-        var msgElement = context.RawMessage;
-        var messageTypeName = context.MessageType ?? messageType?.FullName ?? typeof(IAnyMessage).FullName!;
+        /// <summary>No route or topic matched: the consumer gets the message.</summary>
+        public sealed record Unmatched
+        {
+            public static readonly Unmatched Instance = new();
+        }
 
-        var wasRouted = false;
+        /// <summary>
+        /// The message, and the routes and topics it matched in the order they were added; a list is null where none of
+        /// its kind matched, never both.
+        /// </summary>
+        public sealed record Matched(RawMessageContext Context, Type? MessageType, List<RouteContext>? Routes, List<TopicContext>? Topics);
+
+        /// <summary>A route's or topic's condition threw: nothing is sent, and the message is dead-lettered.</summary>
+        public sealed record ConditionFailed(string Rule, Exception Exception);
+    }
+
+    /// <summary>
+    /// Checks every route and topic against the message without sending anything, so a condition that throws sends
+    /// nothing, and no destination or subscriber runs before the last condition is checked. Never throws.
+    /// </summary>
+    private RoutingPlan Plan(RawMessageContext context, Type? messageType)
+    {
+        var type = messageType ?? typeof(IAnyMessage);
+        if (MatchRoutes(type, context, out var routes) is { } routeFailed) return routeFailed;
+        if (MatchTopics(type, context, out var topics) is { } topicFailed) return topicFailed;
+
+        return routes is null && topics is null
+            ? RoutingPlan.Unmatched.Instance
+            : new RoutingPlan.Matched(context, messageType, routes, topics);
+    }
+
+    /// <summary>The routes the message matches (null if none), or the condition that threw.</summary>
+    private RoutingPlan.ConditionFailed? MatchRoutes(Type type, RawMessageContext context, out List<RouteContext>? matched)
+    {
+        matched = null;
         foreach (var route in _routes)
         {
-            if (!route.Evaluate(messageType ?? typeof(IAnyMessage), context, msgElement)) continue;
+            try
+            {
+                if (route.Evaluate(type, context, context.RawMessage)) (matched ??= []).Add(route);
+            }
+            catch (Exception ex)
+            {
+                return new RoutingPlan.ConditionFailed($"the route to '{route.DestinationEndpoint}'", ex);
+            }
+        }
+        return null;
+    }
 
+    /// <summary>The topics the message matches (null if none), or the condition that threw.</summary>
+    private RoutingPlan.ConditionFailed? MatchTopics(Type type, RawMessageContext context, out List<TopicContext>? matched)
+    {
+        matched = null;
+        foreach (var topic in _topics)
+        {
+            try
+            {
+                if (topic.Evaluate(type, context, context.RawMessage)) (matched ??= []).Add(topic);
+            }
+            catch (Exception ex)
+            {
+                return new RoutingPlan.ConditionFailed($"topic '{topic.TopicName}'", ex);
+            }
+        }
+        return null;
+    }
+
+    /// <summary>A condition threw: it throws again on a redelivery, so the message is dead-lettered instead of retried.</summary>
+    private Task<ProcessResult> DeadLetterConditionFailedAsync(byte[] raw, RoutingPlan.ConditionFailed failed, ProcessingRun run, CancellationToken ct)
+    {
+        run.RecordFailure(failed.Exception);
+        _logger.LogError(failed.Exception, "The condition of {Rule} threw for a message from {Source}, so it is sent nowhere and dead-lettered",
+            failed.Rule, run.Source);
+        var cause = new DeadLetterCause(DeadLetterReasons.RouteConditionFailed,
+            $"The condition of {failed.Rule} threw: {failed.Exception.Message}", failed.Exception);
+        return DeadLetterAsync(raw, run, cause, ct);
+    }
+
+    /// <summary>Delivers to every matched route and topic.</summary>
+    private async Task<ProcessResult> DeliverAsync(byte[] raw, RoutingPlan.Matched plan, ProcessingRun run, CancellationToken ct)
+    {
+        if (plan.Routes is { } routes)
+            await RouteToDestinationsAsync(routes, plan, run.Source, ct);
+
+        return plan.Topics is { } topics
+            ? await FanOutToTopicsAsync(raw, topics, plan, run, ct) ?? ProcessResult.Completed.Instance
+            : ProcessResult.Completed.Instance;
+    }
+
+    /// <summary>Sends the envelope to every matched route's destination; a failed send throws (the caller returns Retry).</summary>
+    private async ValueTask RouteToDestinationsAsync(List<RouteContext> routes, RoutingPlan.Matched plan, string? source, CancellationToken ct)
+    {
+        var context = plan.Context;
+        var messageTypeName = context.MessageType ?? plan.MessageType?.FullName ?? typeof(IAnyMessage).FullName!;
+        foreach (var route in routes)
+        {
             if (!_endpoints.TryGetValue(route.DestinationEndpoint, out var destEndpoint))
             {
                 _logger.LogWarning("Route references unknown endpoint '{Dest}'", route.DestinationEndpoint);
@@ -32,34 +124,26 @@ internal sealed partial class NymBrokerImpl
             var target = new ForwardTarget(route.DestinationEndpoint, destEndpoint, RoutedTags(source, route.DestinationEndpoint, messageTypeName, "route"));
             await ForwardAsync(target, [SerializeForwarded(context, route.DestinationEndpoint, source)], activity, ct);
             LogRouted(messageTypeName, source, route.DestinationEndpoint);
-            wasRouted = true;
         }
-
-        return wasRouted;
     }
 
     /// <summary>
-    /// Pub/sub: delivers to every matching topic. A failed topic is settled and the remaining topics are still
-    /// delivered to; <c>Failure</c> is the first failure's result (null if all succeeded or were dead-lettered).
+    /// Pub/sub: delivers to every matched topic. A failed topic is settled and the remaining topics are still
+    /// delivered to; returns the first failure's result (null if all succeeded or were dead-lettered).
     /// </summary>
-    private async ValueTask<(bool FannedOut, ProcessResult? Failure)> FanOutToTopicsAsync(
-        byte[] raw, RawMessageContext context, Type? messageType, ProcessingRun run, CancellationToken ct)
+    private async ValueTask<ProcessResult?> FanOutToTopicsAsync(
+        byte[] raw, List<TopicContext> topics, RoutingPlan.Matched plan, ProcessingRun run, CancellationToken ct)
     {
-        var msgElement = context.RawMessage;
-        var fannedOut = false;
         ProcessResult? failure = null;
         object? deserializedMessage = null;
-        foreach (var topic in _topics)
+        foreach (var topic in topics)
         {
-            if (!topic.Evaluate(messageType ?? typeof(IAnyMessage), context, msgElement)) continue;
-            fannedOut = true;
-
-            if (topic.SubscriberDispatchers.Count > 0 && messageType != null && deserializedMessage == null)
-                deserializedMessage = _serializer.DeserializeMessageObjectRegistered(context, messageType);
+            if (topic.SubscriberDispatchers.Count > 0 && plan.MessageType != null && deserializedMessage == null)
+                deserializedMessage = _serializer.DeserializeMessageObjectRegistered(plan.Context, plan.MessageType);
 
             try
             {
-                await FanOutTopicAsync(topic, deserializedMessage, context, run.Source, ct);
+                await FanOutTopicAsync(topic, deserializedMessage, plan.Context, run.Source, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -69,7 +153,7 @@ internal sealed partial class NymBrokerImpl
             }
         }
 
-        return (fannedOut, failure);
+        return failure;
     }
 
     /// <summary>A topic failed to deliver: log it and settle it; the caller keeps delivering to the remaining topics.</summary>
