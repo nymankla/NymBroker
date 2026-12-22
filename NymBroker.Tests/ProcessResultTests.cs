@@ -467,12 +467,12 @@ public sealed class ProcessResultTests
         Assert.Equal(expectedOnDeadLetterEndpoint, (await h.DrainDeadLettersAsync()).Count);
     }
 
-    // --- Posting to a route's destination throws: Retry for every source ---
+    // --- Posting to a route's destination throws: settled like a topic failure (#241) ---
 
     [Theory]
-    [InlineData(Native)]
-    [InlineData(Plain)]
-    public async Task RouteDestinationFailure_ReturnsRetry(string source)
+    [InlineData(Native, typeof(ProcessResult.Retry), 0)]
+    [InlineData(Plain, typeof(ProcessResult.Completed), 1)]
+    public async Task RouteDestinationFailure_IsRetriedNatively_OrDeadLettered(string source, Type expected, int expectedOnDeadLetterEndpoint)
     {
         var h = Build(b =>
         {
@@ -483,9 +483,8 @@ public sealed class ProcessResultTests
 
         var result = await h.Broker.ProcessAsync(Envelope(h.Serializer, new ResultOrder { Id = 5 }), source, TestContext.Current.CancellationToken);
 
-        Assert.IsType<ProcessResult.Retry>(result.Value);
-        Assert.IsType<IOException>(result.Exception);
-        Assert.Empty(await h.DrainDeadLettersAsync());
+        Assert.IsType(expected, result.Value);
+        Assert.Equal(expectedOnDeadLetterEndpoint, (await h.DrainDeadLettersAsync()).Count);
     }
 
     // --- Split messages: the part that completes the group carries the reassembled result ---
@@ -521,7 +520,7 @@ public sealed class ProcessResultTests
     }
 
     [Fact]
-    public async Task PublishAsync_RouteFailure_Throws()
+    public async Task PublishAsync_RouteFailure_IsDeadLettered()
     {
         var h = Build(b =>
         {
@@ -530,7 +529,23 @@ public sealed class ProcessResultTests
             b.AddRoute<ResultOrder>(r => r.To("Failing"));
         });
 
-        await Assert.ThrowsAsync<IOException>(() => h.Broker.PublishAsync(new ResultOrder { Id = 8 }, TestContext.Current.CancellationToken));
+        await h.Broker.PublishAsync(new ResultOrder { Id = 8 }, TestContext.Current.CancellationToken);
+
+        Assert.Single(await h.DrainDeadLettersAsync());
+    }
+
+    [Fact]
+    public async Task PublishAsync_DeadLetterEndpointFailure_Throws()
+    {
+        var h = Build(b =>
+        {
+            b.Services.AddKeyedSingleton<IEndPoint>("Failing", new FakeEndPoint(usesNativeDeadLetter: false, failPosts: true));
+            b.RegisterEndpoint("Failing");
+            b.AddRoute<ResultOrder>(r => r.To("Failing"));
+            b.WithDeadLetterEndpoint("Failing");
+        });
+
+        await Assert.ThrowsAsync<IOException>(() => h.Broker.PublishAsync(new ResultOrder { Id = 9 }, TestContext.Current.CancellationToken));
     }
 
     // --- Defaults and helpers ---

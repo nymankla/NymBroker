@@ -96,6 +96,9 @@ public static class DeadLetterReasons
     /// <summary>Topic fan-out failed. Only used on the broker dead-letter endpoint path; native endpoints get <see cref="ProcessResult.Retry"/>.</summary>
     public const string TopicDeliveryFailed = "TopicDeliveryFailed";
 
+    /// <summary>Sending to a route's destination failed. Only used on the broker dead-letter endpoint path; native endpoints get <see cref="ProcessResult.Retry"/>.</summary>
+    public const string RouteDeliveryFailed = "RouteDeliveryFailed";
+
     /// <summary>
     /// A route's or topic's condition threw, so the message was sent nowhere. Retrying can't help: the condition throws
     /// again for the same message. The description names the route or topic.

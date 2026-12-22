@@ -115,14 +115,19 @@ public sealed class OutputTransformerTests
     }
 
     [Fact]
-    public async Task Route_TransformerThrows_ReturnsRetry()
+    public async Task Route_TransformerThrows_IsSettledLikeAFailedSend()
     {
         var (broker, _) = BuildBroker(new ThrowingTransformer());
+        var deadLetter = new MemoryQueueEndPoint("Dlq", mode: EndpointMode.WriteOnly);
+        broker.AddEndpoint("Dlq", deadLetter);
+        broker.SetDeadLetterEndpoint("Dlq");
         broker.AddRoute<Order>(r => r.To("Legacy").WhenFrom("In"));
 
         var result = await broker.ProcessAsync(Envelope("R-1"), "In", TestContext.Current.CancellationToken);
 
-        Assert.IsType<ProcessResult.Retry>(result.Value);
+        // A Memory source can't redeliver, so the failed route is dead-lettered (#241), like a failed topic.
+        Assert.IsType<ProcessResult.Completed>(result.Value);
+        Assert.Contains(DeadLetterReasons.RouteDeliveryFailed, Assert.Single(await DrainAsync(deadLetter)));
     }
 
     [Fact]

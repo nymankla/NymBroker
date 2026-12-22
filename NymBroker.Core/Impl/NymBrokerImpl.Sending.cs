@@ -79,8 +79,8 @@ internal sealed partial class NymBrokerImpl
         // In process: the envelope carries the caller's context, so the process activity is its child.
         var result = await ProcessAsync(SerializeOutgoing(context), null, ct);
 
-        // An in-process publish has no transport to redeliver it, so a Retry (e.g. a route's destination
-        // failed) surfaces to the caller, as it did before ProcessAsync returned results.
+        // An in-process publish has no transport to redeliver it, so a Retry (e.g. a filter threw, or the
+        // dead-letter endpoint failed) surfaces to the caller, as it did before ProcessAsync returned results.
         if (result is ProcessResult.Retry retry)
         {
             if (retry.Exception != null)

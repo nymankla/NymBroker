@@ -48,8 +48,8 @@ internal sealed partial class NymBrokerImpl
     }
 
     /// <summary>
-    /// An unexpected failure (e.g. posting to a route's destination threw): the source endpoint decides what Retry
-    /// means for its transport (redeliver, or log and drop).
+    /// An unexpected failure (e.g. a filter or input transformer threw): the source endpoint decides what Retry means
+    /// for its transport (redeliver, or log and drop).
     /// </summary>
     private ProcessResult FailedUnexpectedly(Exception ex, ProcessingRun run)
     {

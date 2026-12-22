@@ -31,6 +31,13 @@ public sealed class RoutingFailureTests : IAsyncDisposable
         public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
+    /// <summary>A destination whose sends fail, as one does during a downstream outage.</summary>
+    private sealed class FailingEndPoint : IEndPoint
+    {
+        public Task PostAsync(byte[] message, CancellationToken ct = default) => throw new IOException("destination down");
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
+    }
+
     private readonly ServiceProvider _services = new ServiceCollection().BuildServiceProvider();
     private readonly NymBrokerImpl _broker;
     private readonly MemoryQueueEndPoint _deadLetter;
@@ -141,5 +148,74 @@ public sealed class RoutingFailureTests : IAsyncDisposable
 
         Assert.Empty(await DrainAsync(first));
         Assert.Equal([DeadLetterReasons.RouteConditionFailed], await DeadLetterReasonsAsync());
+    }
+
+    // --- #241: a destination that fails ---
+
+    [Fact]
+    public async Task FailedRouteDestination_OnAMemorySource_IsDeadLettered()
+    {
+        _broker.AddEndpoint("Failing", new FailingEndPoint());
+        _broker.AddRoute<Order>(r => r.To("Failing"));
+
+        var result = await _broker.ProcessAsync(Serialize(new Order("1")), "In", Ct);
+
+        Assert.IsType<ProcessResult.Completed>(result.Value);
+        Assert.Equal([DeadLetterReasons.RouteDeliveryFailed], await DeadLetterReasonsAsync());
+    }
+
+    [Fact]
+    public async Task FailedRouteDestination_DoesNotSkipTheOtherRoutesOrTheTopics()
+    {
+        _broker.AddEndpoint("Failing", new FailingEndPoint());
+        var second = AddMemory("Second");
+        var subscriber = AddMemory("Subscriber");
+        _broker.AddRoute<Order>(r => r.To("Failing"));
+        _broker.AddRoute<Order>(r => r.To("Second"));
+        AddTopic("orders", "Subscriber");
+
+        await _broker.ProcessAsync(Serialize(new Order("1")), "In", Ct);
+
+        Assert.Single(await DrainAsync(second));
+        Assert.Single(await DrainAsync(subscriber));
+        Assert.Equal([DeadLetterReasons.RouteDeliveryFailed], await DeadLetterReasonsAsync());
+    }
+
+    [Fact]
+    public async Task FailedRouteDestination_OnANativeSource_IsRetriedAfterTheOtherDestinations()
+    {
+        _broker.AddEndpoint("Failing", new FailingEndPoint());
+        var second = AddMemory("Second");
+        _broker.AddRoute<Order>(r => r.To("Failing"));
+        _broker.AddRoute<Order>(r => r.To("Second"));
+
+        var result = await _broker.ProcessAsync(Serialize(new Order("1")), "Native", Ct);
+
+        Assert.IsType<IOException>(Assert.IsType<ProcessResult.Retry>(result.Value).Exception);
+        Assert.Single(await DrainAsync(second));
+        Assert.Empty(await DrainAsync(_deadLetter));
+    }
+
+    [Fact]
+    public async Task TwoFailedTopics_GiveOneDeadLetterCopy()
+    {
+        _broker.AddEndpoint("Failing", new FailingEndPoint());
+        AddTopic("orders", "Failing");
+        AddTopic("audit", "Failing");
+
+        await _broker.ProcessAsync(Serialize(new Order("1")), "In", Ct);
+
+        Assert.Equal([DeadLetterReasons.TopicDeliveryFailed], await DeadLetterReasonsAsync());
+    }
+
+    [Fact]
+    public async Task FailedRouteDestination_OnAPublish_IsDeadLetteredAndPublishReturns()
+    {
+        _broker.AddEndpoint("Failing", new FailingEndPoint());
+        _broker.AddRoute<Order>(r => r.To("Failing"));
+
+        await _broker.PublishAsync(new Order("1"), Ct);
+
+        Assert.Equal([DeadLetterReasons.RouteDeliveryFailed], await DeadLetterReasonsAsync());
     }
 }

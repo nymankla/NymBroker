@@ -27,7 +27,7 @@ After processing, the broker gives the source endpoint one of three results, and
 | Result | When | What the transport does |
 |---|---|---|
 | **Completed** | handled successfully, or intentionally dropped (filtered, duplicate, no consumer) | ack / complete / mark the row Completed |
-| **Retry** | for example, a consumer or topic failure on a native-dead-letter source, or a failed route destination | redeliver if the transport supports it; apply its retry limit |
+| **Retry** | for example, a consumer, route destination or topic failure on a native-dead-letter source, or a failed post to the dead-letter endpoint | redeliver if the transport supports it; apply its retry limit |
 | **DeadLetter** | for example, undecodable or expired bytes on a native-dead-letter source, or a consumer registered with `RetryOnFailure = false` throwing there | dead-letter immediately, with the reason |
 
 ```mermaid
@@ -47,10 +47,10 @@ flowchart TD
 | SQLite, PostgreSQL, SQL Server, MySQL | row back to `Pending` | row `Failed`, reason in the error column | `MaxRetryCount` (default 5) |
 | RabbitMQ | nack with requeue | nack without requeue → the queue's dead-letter exchange, if configured | one redelivery (`RejectRedeliveredFailures`) |
 | Azure Service Bus | abandon | the queue's / subscription's dead-letter queue, with reason and description | the entity's `MaxDeliveryCount` |
-| Amazon SQS | visible again after `RetryDelay` (for a failed route destination; consumer failures go to the dead-letter endpoint) | broker dead-letter endpoint; messages redelivered too often go to the queue's redrive dead-letter queue | the redrive policy's `maxReceiveCount` ([SQS notes](endpoints-and-configuration.md#amazon-sqs-notes)) |
+| Amazon SQS | visible again after `RetryDelay` (when the broker returns Retry, for example because the dead-letter post failed; consumer, route and topic failures go to the dead-letter endpoint) | broker dead-letter endpoint; messages redelivered too often go to the queue's redrive dead-letter queue | the redrive policy's `maxReceiveCount` ([SQS notes](endpoints-and-configuration.md#amazon-sqs-notes)) |
 | Memory, File | — (cannot redeliver) | broker dead-letter endpoint | none: failures go straight to the dead-letter endpoint |
 
-Set `UseNativeDeadLetter = false` on a RabbitMQ, Service Bus or SQL endpoint to send consumer and topic failures to the broker's dead-letter endpoint instead of retrying them through the transport. This does not disable every retry: a failed route destination or dead-letter post, for example, still returns `Retry` to the source transport.
+Set `UseNativeDeadLetter = false` on a RabbitMQ, Service Bus or SQL endpoint to send consumer, route and topic failures to the broker's dead-letter endpoint instead of retrying them through the transport. This does not disable every retry: a failed dead-letter post or a filter that throws, for example, still returns `Retry` to the source transport.
 
 If the post to the dead-letter endpoint itself fails, the broker returns **Retry** instead of completing the message, so a transport that can redeliver keeps it. Memory and File cannot redeliver, so they log the loss. A type-based `PublishAsync` throws to the caller.
 
@@ -58,10 +58,12 @@ If the post to the dead-letter endpoint itself fails, the broker returns **Retry
 
 Every route's and topic's condition is checked before the first copy is sent. If one throws, nothing is sent and the message is dead-lettered with reason `RouteConditionFailed`: **DeadLetter** on a native-dead-letter source, otherwise a copy to the dead-letter endpoint. A retry would only throw again.
 
-Routes and topics settle a failed destination differently:
+Then the matching routes are sent one after the other, in the order they were added, and the matching topics after them. A destination that fails doesn't stop the others: every route and topic gets its copy. Once all were tried, the message is settled once, by the first failure, as a consumer failure is:
 
-- **Routes** are sent one after the other, in the order they were added. The first destination that fails stops the message: the remaining routes, the topics and the consumer are skipped, and the source gets **Retry**. The redelivery runs every matching route again, so a destination that already received the message receives it again.
-- **Topics** are delivered one after the other too, but a failed topic does not stop the others. Each failed topic is settled on its own (Retry on a native-dead-letter source, otherwise a copy to the dead-letter endpoint), and the source gets the first failed topic's result. On a redelivery, every topic receives the message again.
+- On a native-dead-letter source the result is **Retry**. The redelivery sends to every matching route and topic again, so a destination that already received the message receives it again.
+- On any other source, one copy goes to the dead-letter endpoint, with reason `RouteDeliveryFailed` or `TopicDeliveryFailed`, however many destinations failed.
+
+Before 0.36 the first failed route stopped the message: the remaining routes, the topics and the consumer were skipped, and every source got **Retry**, which Memory and File can't redeliver. Each failed topic also posted its own dead-letter copy.
 
 Either way delivery is at least once, so destinations that can receive a message more than once should deduplicate on the message id, for example with an [idempotent receiver](#duplicate-detection).
 
@@ -78,8 +80,8 @@ services.AddNymBroker()
 
 - From an endpoint with its own dead-letter queue the broker returns **DeadLetter** instead of **Retry**: a `Failed` row, the dead-letter exchange, the Service Bus dead-letter queue.
 - From Memory, File, Amazon SQS or an endpoint with `UseNativeDeadLetter = false` nothing changes: those failures already go straight to the broker's dead-letter endpoint.
-- The option applies to every message type the consumer handles, and only to the consumer. A failed route destination still gives **Retry**; a topic failure follows the source endpoint's normal settlement policy.
-- Unlike `UseNativeDeadLetter = false`, which changes settlement for consumer and topic failures from that endpoint, this is per consumer, and the message stays in the transport's own dead-letter queue.
+- The option applies to every message type the consumer handles, and only to the consumer. Route and topic failures follow the source endpoint's normal settlement policy.
+- Unlike `UseNativeDeadLetter = false`, which changes settlement for consumer, route and topic failures from that endpoint, this is per consumer, and the message stays in the transport's own dead-letter queue.
 
 ### Timeout and circuit breaker for one consumer
 
@@ -120,7 +122,7 @@ A message posted to the broker's dead-letter endpoint carries the reason inside 
 }
 ```
 
-Read it from a consumer as `context.DeadLetter` (`DeadLetterInfo`). Reasons are the constants in `DeadLetterReasons`: `ConsumerFailed`, `ConsumerTimedOut` (the consumer passed its [timeout](resilience.md#timeout)), `TopicDeliveryFailed`, `RouteConditionFailed` (a route's or topic's condition threw, so the message was sent nowhere; the description names the route or topic), `DeserializationFailed`, `Expired`, `UnknownCompression`, `MessageTooLarge` (a split message over `LimitSplitMessageSize` after decompression), `DecompressionFailed` (a split message whose reassembled bytes are corrupt; the description names its correlation id and number of parts), `PayloadUnprotectFailed` and `PayloadNotProtected` ([payload protection](security.md#payload-protection)) — plus transport reasons such as Service Bus's `MaxDeliveryCountExceeded`.
+Read it from a consumer as `context.DeadLetter` (`DeadLetterInfo`). Reasons are the constants in `DeadLetterReasons`: `ConsumerFailed`, `ConsumerTimedOut` (the consumer passed its [timeout](resilience.md#timeout)), `TopicDeliveryFailed`, `RouteDeliveryFailed` (a route's destination failed), `RouteConditionFailed` (a route's or topic's condition threw, so the message was sent nowhere; the description names the route or topic), `DeserializationFailed`, `Expired`, `UnknownCompression`, `MessageTooLarge` (a split message over `LimitSplitMessageSize` after decompression), `DecompressionFailed` (a split message whose reassembled bytes are corrupt; the description names its correlation id and number of parts), `PayloadUnprotectFailed` and `PayloadNotProtected` ([payload protection](security.md#payload-protection)) — plus transport reasons such as Service Bus's `MaxDeliveryCountExceeded`.
 
 Bytes that were not even JSON are wrapped in an envelope of type `nymbroker.undecodable` (`UndecodableMessage`, with `PayloadBase64` and, for valid UTF-8, `PayloadText`), so they can be inspected with `IConsume<UndecodableMessage>`.
 
@@ -167,7 +169,7 @@ What a replay does:
 - **Each row moves back to pending, with its attempt count reset to 0**, so the message gets all of `MaxRetryCount` again. The row is updated in place: the envelope keeps its id and payload (so [duplicate detection](#duplicate-detection) still recognises it), and it keeps its place in the queue. Because the queue is handled oldest first, replayed messages are picked up **before newer pending messages**. `last_error` stays visible on the pending row until a listener claims it.
 - **A message is replayed only if it is still failed with the listed `FailedAt`.** Otherwise it is reported in `Skipped`: another operator replayed it already, it failed again since, or retention deleted it. The failure time works as a version number, so replaying a stale list never replays a message twice. SQLite stores failure times in whole seconds, so on SQLite a message that failed again within the same second still matches.
 - **One call is atomic**: if it throws (database unreachable, timeout), nothing was replayed, and calling again with the same list is safe.
-- **It runs side effects again.** A replayed message is handled like a new delivery: whatever the consumer did before it failed (a row written, an e-mail sent, an API called) happens again unless the consumer is idempotent. Replay only failures whose cause is fixed — usually `ConsumerFailed`, `ConsumerTimedOut` or `TopicDeliveryFailed`; `PayloadUnprotectFailed` once the missing key is in the key ring; `RouteConditionFailed` once a release with the fixed condition is running. `DeserializationFailed`, `Expired` and `PayloadNotProtected` fail again.
+- **It runs side effects again.** A replayed message is handled like a new delivery: whatever the consumer did before it failed (a row written, an e-mail sent, an API called) happens again unless the consumer is idempotent. Replay only failures whose cause is fixed — usually `ConsumerFailed`, `ConsumerTimedOut`, `RouteDeliveryFailed` or `TopicDeliveryFailed`; `PayloadUnprotectFailed` once the missing key is in the key ring; `RouteConditionFailed` once a release with the fixed condition is running. `DeserializationFailed`, `Expired` and `PayloadNotProtected` fail again.
 - **It is audited.** Each call is logged at `Warning` with the endpoint and the replayed and skipped ids, and counted in `nymbroker.messages.replayed`. Who may call it is up to the application: put it behind the same authorization as other operator actions ([security](security.md#replaying-and-removing-failed-messages)). Add the operator's name with a logging scope if the log should show who replayed.
 
 The replayer is also available on the endpoint itself (`SqliteEndPoint`, `PostgresEndPoint`, `SqlServerEndPoint` and `MySqlEndPoint` implement `IQueueReplayer`), but only the one from `GetQueueReplayer` logs and counts. For a one-off fix the SQL still works; it has none of these guards:

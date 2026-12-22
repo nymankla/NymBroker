@@ -83,7 +83,7 @@ The handler returns a `ProcessResult` that says what to do with the message you 
 | Case | Meaning | Transport with redelivery (RabbitMQ, SQL lease tables, cloud queues) | No redelivery (UDP, in-memory, webhooks) |
 |---|---|---|---|
 | `ProcessResult.Completed` | Done | ack / complete / mark completed | nothing to do |
-| `ProcessResult.Retry` | Failed, may succeed later (a consumer threw, a route's destination failed) | nack / abandon / release the lease so it is **redelivered**; stop after a max delivery count | log at `Error`: the message is lost |
+| `ProcessResult.Retry` | Failed, may succeed later (a consumer threw, a route's destination failed, the dead-letter endpoint couldn't be reached) | nack / abandon / release the lease so it is **redelivered**; stop after a max delivery count | log at `Error`: the message is lost |
 | `ProcessResult.DeadLetter` | Can never succeed (`Reason` is one of `DeadLetterReasons`: undecodable, expired, …) | move it to the transport's **dead-letter queue** now, recording `Reason` / `Description` | never returned (see below) |
 
 - **`ProcessAsync` doesn't throw** (except on cancellation), but still wrap the handler call in a try/catch and treat an exception as `Retry`.
@@ -97,9 +97,9 @@ If your transport has its own dead-letter queue (a dead-letter exchange, a DLQ s
 | Situation | `UsesNativeDeadLetter = true` | `false` (the default for the interface; also `PublishAsync`) |
 |---|---|---|
 | Handled, filtered, or no consumer | `Completed` | `Completed` |
-| Consumer or topic delivery throws | `Retry`: your transport redelivers and dead-letters at its delivery limit; `DeadLetter(ConsumerFailed)` (or `ConsumerTimedOut` when it passed its `Timeout`) for a consumer added with `RetryOnFailure = false` | the broker posts the bytes to its dead-letter endpoint (`WithDeadLetterEndpoint`) and returns `Completed` (`Retry` if that post fails) |
-| Undecodable, expired, unknown compression | `DeadLetter(reason)`: dead-letter it now | the broker posts to its dead-letter endpoint and returns `Completed` (`Retry` if that post fails) |
-| A route's destination throws, or anything unexpected | `Retry` | `Retry` |
+| Consumer, route destination or topic delivery throws | `Retry`: your transport redelivers and dead-letters at its delivery limit; `DeadLetter(ConsumerFailed)` (or `ConsumerTimedOut` when it passed its `Timeout`) for a consumer added with `RetryOnFailure = false` | the broker posts the bytes to its dead-letter endpoint (`WithDeadLetterEndpoint`) and returns `Completed` (`Retry` if that post fails) |
+| Undecodable, expired, unknown compression, a route or topic condition throws | `DeadLetter(reason)`: dead-letter it now | the broker posts to its dead-letter endpoint and returns `Completed` (`Retry` if that post fails) |
+| A filter or input transformer throws, or anything unexpected | `Retry` | `Retry` |
 
 When your endpoint *reads* a native dead-letter queue, call `DeadLetterEnvelope.Annotate(body, new DeadLetterInfo(reason, description, null, sourceEndpoint, deadLetteredAt, deliveryCount))` on each received body before handing it to the broker. The block (`context.DeadLetter`) is then the same whether the message came from the broker's dead-letter endpoint or the transport's own queue.
 

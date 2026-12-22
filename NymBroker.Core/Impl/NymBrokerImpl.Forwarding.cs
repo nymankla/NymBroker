@@ -96,73 +96,82 @@ internal sealed partial class NymBrokerImpl
         return DeadLetterAsync(raw, run, cause, ct);
     }
 
-    /// <summary>Delivers to every matched route and topic.</summary>
+    /// <summary>
+    /// Delivers to every matched route, then every matched topic. A failed destination doesn't stop the others; once all
+    /// were tried, the first failure is settled through <see cref="SettlementFor"/>, as a failed consumer is (#241), so
+    /// one message gives at most one dead-letter copy.
+    /// </summary>
     private async Task<ProcessResult> DeliverAsync(byte[] raw, RoutingPlan.Matched plan, ProcessingRun run, CancellationToken ct)
     {
-        if (plan.Routes is { } routes)
-            await RouteToDestinationsAsync(routes, plan, run.Source, ct);
+        var routeFailure = await RouteToDestinationsAsync(plan, run, ct);
+        var topicFailure = await FanOutToTopicsAsync(plan, run, ct);
+        if ((routeFailure ?? topicFailure) is not { } failure) return ProcessResult.Completed.Instance;
 
-        return plan.Topics is { } topics
-            ? await FanOutToTopicsAsync(raw, topics, plan, run, ct) ?? ProcessResult.Completed.Instance
-            : ProcessResult.Completed.Instance;
+        run.RecordFailure(failure.Exception);
+        return await SettleFailureAsync(SettlementFor(run, retryOff: false), raw, run, failure, ct) ?? ProcessResult.Completed.Instance;
     }
 
-    /// <summary>Sends the envelope to every matched route's destination; a failed send throws (the caller returns Retry).</summary>
-    private async ValueTask RouteToDestinationsAsync(List<RouteContext> routes, RoutingPlan.Matched plan, string? source, CancellationToken ct)
+    /// <summary>Sends a copy to every matched route's destination; returns the first failure (null if none), each one logged.</summary>
+    private async ValueTask<DeadLetterCause?> RouteToDestinationsAsync(RoutingPlan.Matched plan, ProcessingRun run, CancellationToken ct)
     {
-        var context = plan.Context;
-        var messageTypeName = context.MessageType ?? plan.MessageType?.FullName ?? typeof(IAnyMessage).FullName!;
+        if (plan.Routes is not { } routes) return null;
+
+        var messageTypeName = plan.Context.MessageType ?? plan.MessageType?.FullName ?? typeof(IAnyMessage).FullName!;
+        DeadLetterCause? failure = null;
         foreach (var route in routes)
         {
-            if (!_endpoints.TryGetValue(route.DestinationEndpoint, out var destEndpoint))
+            try
             {
-                _logger.LogWarning("Route references unknown endpoint '{Dest}'", route.DestinationEndpoint);
-                continue;
+                await RouteToAsync(route.DestinationEndpoint, plan.Context, messageTypeName, run.Source, ct);
             }
-
-            using var activity = StartSendActivity(route.DestinationEndpoint, context);
-            var target = new ForwardTarget(route.DestinationEndpoint, destEndpoint, RoutedTags(source, route.DestinationEndpoint, messageTypeName, "route"));
-            await ForwardAsync(target, [SerializeForwarded(context, route.DestinationEndpoint, source)], activity, ct);
-            LogRouted(messageTypeName, source, route.DestinationEndpoint);
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogError(ex, "Route to '{Destination}' failed to deliver message — {NextStep}",
+                    route.DestinationEndpoint, NextStep(SettlementFor(run, retryOff: false)));
+                failure ??= DeadLetterCause.Of(DeadLetterReasons.RouteDeliveryFailed, ex);
+            }
         }
+        return failure;
     }
 
-    /// <summary>
-    /// Pub/sub: delivers to every matched topic. A failed topic is settled and the remaining topics are still
-    /// delivered to; returns the first failure's result (null if all succeeded or were dead-lettered).
-    /// </summary>
-    private async ValueTask<ProcessResult?> FanOutToTopicsAsync(
-        byte[] raw, List<TopicContext> topics, RoutingPlan.Matched plan, ProcessingRun run, CancellationToken ct)
+    /// <param name="source">The endpoint the message was received on; null for a publish.</param>
+    private async Task RouteToAsync(string destination, RawMessageContext context, string messageTypeName, string? source, CancellationToken ct)
     {
-        ProcessResult? failure = null;
+        if (!_endpoints.TryGetValue(destination, out var endpoint))
+        {
+            _logger.LogWarning("Route references unknown endpoint '{Dest}'", destination);
+            return;
+        }
+
+        using var activity = StartSendActivity(destination, context);
+        var target = new ForwardTarget(destination, endpoint, RoutedTags(source, destination, messageTypeName, "route"));
+        await ForwardAsync(target, [SerializeForwarded(context, destination, source)], activity, ct);
+        LogRouted(messageTypeName, source, destination);
+    }
+
+    /// <summary>Delivers to every matched topic; returns the first failure (null if none), each one logged.</summary>
+    private async ValueTask<DeadLetterCause?> FanOutToTopicsAsync(RoutingPlan.Matched plan, ProcessingRun run, CancellationToken ct)
+    {
+        if (plan.Topics is not { } topics) return null;
+
+        DeadLetterCause? failure = null;
         object? deserializedMessage = null;
         foreach (var topic in topics)
         {
-            if (topic.SubscriberDispatchers.Count > 0 && plan.MessageType != null && deserializedMessage == null)
-                deserializedMessage = _serializer.DeserializeMessageObjectRegistered(plan.Context, plan.MessageType);
-
             try
             {
+                if (topic.SubscriberDispatchers.Count > 0 && plan.MessageType != null)
+                    deserializedMessage ??= _serializer.DeserializeMessageObjectRegistered(plan.Context, plan.MessageType);
                 await FanOutTopicAsync(topic, deserializedMessage, plan.Context, run.Source, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                // Settled for every failed topic (each posts its own dead letter); only the first result is kept.
-                var result = await SettleTopicFailureAsync(topic, raw, run, ex, ct);
-                failure ??= result;
+                _logger.LogError(ex, "Topic '{Topic}' failed to deliver message — {NextStep}",
+                    topic.TopicName, NextStep(SettlementFor(run, retryOff: false)));
+                failure ??= DeadLetterCause.Of(DeadLetterReasons.TopicDeliveryFailed, ex);
             }
         }
-
         return failure;
-    }
-
-    /// <summary>A topic failed to deliver: log it and settle it; the caller keeps delivering to the remaining topics.</summary>
-    private async Task<ProcessResult?> SettleTopicFailureAsync(TopicContext topic, byte[] raw, ProcessingRun run, Exception ex, CancellationToken ct)
-    {
-        run.RecordFailure(ex);
-        var settlement = SettlementFor(run, retryOff: false);
-        _logger.LogError(ex, "Topic '{Topic}' failed to deliver message — {NextStep}", topic.TopicName, NextStep(settlement));
-        return await SettleFailureAsync(settlement, raw, run, DeadLetterCause.Of(DeadLetterReasons.TopicDeliveryFailed, ex), ct);
     }
 
     private static void RecordRouted(TagList tags, int count, string outcome)

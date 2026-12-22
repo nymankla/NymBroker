@@ -58,9 +58,10 @@ flowchart LR
     SP -- yes --> AG[ProcessSplitPartAsync<br/>reassemble, then start over]
     SP -- no --> ID[ProcessIdempotentlyAsync<br/>when a store is set]
     ID --> RD[RouteAndDispatchAsync]
-    RD --> RT[RouteToDestinationsAsync]
-    RD --> TP[FanOutToTopicsAsync]
-    RD --> CN[DispatchToConsumerAsync<br/>only if not routed or published]
+    RD --> PL[Plan<br/>every route and topic checked,<br/>nothing sent yet]
+    PL -- matched --> DV[DeliverAsync<br/>routes, then topics;<br/>settled once]
+    PL -- condition threw --> CF[DeadLetterConditionFailedAsync]
+    PL -- nothing matched --> CN[DispatchToConsumerAsync]
     CN --> IC[InvokeConsumerAsync<br/>circuit breaker · limits · timeout]
 ```
 
@@ -68,7 +69,7 @@ flowchart LR
 
 `InvokeConsumerAsync` (`NymBrokerImpl.Resilience.cs`) applies a consumer's optional timeout and circuit breaker ([Resilience](resilience.md#consumer-timeout-and-circuit-breaker)). A consumer without either is called directly. With a breaker, an open circuit **holds** the message on its listener until the break is over, instead of returning `Retry`: a `Retry` is redelivered at once and counts toward the transport's delivery limit. With a timeout, the broker stops waiting when it passes and settles the message as a consumer failure (`ConsumerTimedOut`), even if the consumer ignores its token. Between the breaker and the timeout come the consumer's concurrency and rate limits, which also make the message wait. Neither affects the health check. Every write to an endpoint goes through `WriteAsync` / `WriteBatchAsync` / `WriteDeferredAsync` (`NymBrokerImpl.Throttling.cs`), which apply the endpoint's `LimitSendsTo` limits; `ThrottlingTests.OnlyTheThrottlingHelpers_WriteToEndpoints` fails when other code writes to an endpoint directly. Endpoint sends have no timeout or breaker yet.
 
-Which result each situation gets depends on whether the source endpoint dead-letters natively (the SQL tables, RabbitMQ and Service Bus do; Memory, File and SQS don't). The full table is in [Writing an endpoint](writing-an-endpoint.md#native-dead-lettering-usesnativedeadletter). For consumer and topic failures it is one rule in code: `SettlementFor` picks a `FailureSettlement` and `SettleFailureAsync` applies it. Every send — post, route, topic, wire tap, dead letter — goes through `SendAsync` / `SendBatchAsync`, so output transformers and [payload protection](security.md#payload-protection) are never bypassed, and every write through the throttling helpers, so send limits are never bypassed.
+Which result each situation gets depends on whether the source endpoint dead-letters natively (the SQL tables, RabbitMQ and Service Bus do; Memory, File and SQS don't). The full table is in [Writing an endpoint](writing-an-endpoint.md#native-dead-lettering-usesnativedeadletter). For consumer, route and topic failures it is one rule in code: `SettlementFor` picks a `FailureSettlement` and `SettleFailureAsync` applies it. Routing decides before it acts: `Plan` checks every route and topic without sending anything and returns a `RoutingPlan` union (`Unmatched`, `Matched` or `ConditionFailed`), so a condition that throws sends nothing, and `DeliverAsync` sends to every matched destination before it settles the first failure. Every send — post, route, topic, wire tap, dead letter — goes through `SendAsync` / `SendBatchAsync`, so output transformers and [payload protection](security.md#payload-protection) are never bypassed, and every write through the throttling helpers, so send limits are never bypassed.
 
 ## Endpoint building blocks
 
