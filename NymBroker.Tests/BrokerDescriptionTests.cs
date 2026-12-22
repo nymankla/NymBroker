@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using NymBroker.Core;
 using NymBroker.Core.Consume;
@@ -7,6 +8,7 @@ using NymBroker.Core.Endpoint.Memory;
 using NymBroker.Core.Impl;
 using NymBroker.Core.Message;
 using NymBroker.Core.PubSub;
+using NymBroker.Core.Route;
 using NymBroker.Core.Scheduling;
 using NymBroker.Core.Splitter;
 using NymBroker.Endpoint.Sqlite;
@@ -108,6 +110,30 @@ public sealed class BrokerDescriptionTests
 
         Assert.Contains(description.Consumers, c => c is { MessageType: "describe.order", Consumer: nameof(OrderConsumer), RetryOnFailure: true });
         Assert.Contains(description.Consumers, c => c.Consumer == nameof(InvoiceConsumer) && !c.RetryOnFailure);
+    }
+
+    private sealed class BusinessHoursRoute : RouteContext
+    {
+        public override bool Evaluate(Type messageType, IMessageContext context, JsonElement messageElement)
+            => base.Evaluate(messageType, context, messageElement) && DateTime.UtcNow.Hour >= 0;
+    }
+
+    [Fact]
+    public async Task Describe_ShowsARouteContextSubclass_ByItsTypeName()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNymBroker()
+            .AddMemoryEndPoint("Out", mode: EndpointMode.WriteOnly)
+            .AddRoute(() => new BusinessHoursRoute(), r => r.To("Out"))
+            .AddRoute(() => new BusinessHoursRoute(), r => r.To("Out").When(_ => true))
+            .AddRoute(r => r.To("Out"))
+            .Build();
+        await using var sp = services.BuildServiceProvider();
+
+        var conditions = sp.GetRequiredService<INymBroker>().Describe().Routes.Select(r => r.Condition);
+
+        Assert.Equal([nameof(BusinessHoursRoute), $"{nameof(BusinessHoursRoute)} and predicate", null], conditions);
     }
 
     [Fact]

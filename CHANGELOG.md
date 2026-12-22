@@ -4,6 +4,10 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Fixed
+
+- `Describe()` and the dashboard showed a route built from a `RouteContext` subclass as a route without a condition (#249). Its condition text now starts with the subclass's type name, AND-ed with any other condition, for example `BusinessHoursRouteContext and predicate`.
+
 ### Removed
 
 - **Breaking:** the `IRouteBuilder` interface and `IRouteBuilder<T>.Build()` (#247). They were left over from before 0.14: no public method accepts an `IRouteBuilder`, and the `RouteContext` that `Build()` returned inside `AddRoute(r => …)` was never registered. Migration: delete the `.Build()` call, because `AddRoute` builds and registers the route itself.
