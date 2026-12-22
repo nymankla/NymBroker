@@ -106,7 +106,7 @@ public sealed class OutputTransformerTests
     public async Task Route_ToTransformedEndpoint_SendsTheTransformedBytes()
     {
         var (broker, legacy) = BuildBroker();
-        broker.Route<Order>().To("Legacy").WhenFrom("In").Build();
+        broker.AddRoute<Order>(r => r.To("Legacy").WhenFrom("In"));
 
         var result = await broker.ProcessAsync(Envelope("R-1"), "In", TestContext.Current.CancellationToken);
 
@@ -118,7 +118,7 @@ public sealed class OutputTransformerTests
     public async Task Route_TransformerThrows_ReturnsRetry()
     {
         var (broker, _) = BuildBroker(new ThrowingTransformer());
-        broker.Route<Order>().To("Legacy").WhenFrom("In").Build();
+        broker.AddRoute<Order>(r => r.To("Legacy").WhenFrom("In"));
 
         var result = await broker.ProcessAsync(Envelope("R-1"), "In", TestContext.Current.CancellationToken);
 

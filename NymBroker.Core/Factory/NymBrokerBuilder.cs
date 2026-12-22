@@ -246,17 +246,17 @@ public sealed partial class NymBrokerBuilder
     /// The route is checked here (it needs <c>To</c>); <c>StartAsync</c> checks that the endpoints exist.
     /// </summary>
     public NymBrokerBuilder AddRoute<T>(Action<IRouteBuilder<T>> configure) where T : class
-        => AddRoute(new RouteBuilder<T>(static _ => { }), configure);
+        => AddRoute(new RouteBuilder<T>(), configure);
 
     /// <summary>Route messages of any type: <c>.AddRoute(r =&gt; r.To("Audit"))</c>.</summary>
     public NymBrokerBuilder AddRoute(Action<IRouteBuilder<IAnyMessage>> configure)
-        => AddRoute(new RouteBuilder<IAnyMessage>(static _ => { }), configure);
+        => AddRoute(new RouteBuilder<IAnyMessage>(), configure);
 
     /// <summary>Route with a custom <see cref="RouteContext"/> (a subclass overriding <c>Evaluate</c>), refined by <paramref name="configure"/>.</summary>
     public NymBrokerBuilder AddRoute(Func<RouteContext> routeContextFactory, Action<IRouteBuilder<IAnyMessage>> configure)
     {
         ArgumentNullException.ThrowIfNull(routeContextFactory);
-        return AddRoute(new RouteBuilder<IAnyMessage>(static _ => { }, routeContextFactory), configure);
+        return AddRoute(new RouteBuilder<IAnyMessage>(routeContextFactory), configure);
     }
 
     private NymBrokerBuilder AddRoute<T>(RouteBuilder<T> route, Action<IRouteBuilder<T>> configure) where T : class

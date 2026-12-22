@@ -2,20 +2,13 @@ using System.Text.Json;
 
 namespace NymBroker.Core.Route;
 
-internal sealed class RouteBuilder<T> : IRouteBuilder<T> where T : class
+/// <summary>Collects one route's settings; <c>NymBrokerBuilder.AddRoute</c> builds it and registers the result.</summary>
+internal sealed class RouteBuilder<T>(Func<RouteContext>? factory = null) : IRouteBuilder<T> where T : class
 {
     private string? _destination;
     private string? _source;
     private string? _excludedSource;
     private IRouteCondition? _condition;
-    private readonly Action<RouteContext> _register;
-    private readonly Func<RouteContext>? _factory;
-
-    public RouteBuilder(Action<RouteContext> register, Func<RouteContext>? factory = null)
-    {
-        _register = register;
-        _factory = factory;
-    }
 
     public IRouteBuilder<T> To(string endpointName) { _destination = endpointName; return this; }
     // Content conditions accumulate: every When / WhenMessageIsOlderThan / And / Or is AND-ed with the ones before it,
@@ -32,15 +25,13 @@ internal sealed class RouteBuilder<T> : IRouteBuilder<T> where T : class
         if (string.IsNullOrEmpty(_destination))
             throw new InvalidOperationException("Route must have a destination — call .To(endpointName) before .Build().");
 
-        var routeContext = _factory?.Invoke() ?? new RouteContext { MessageType = typeof(T) };
+        var routeContext = factory?.Invoke() ?? new RouteContext { MessageType = typeof(T) };
 
         routeContext.DestinationEndpoint = _destination;
         routeContext.SourceEndpoint = _source ?? routeContext.SourceEndpoint;
         routeContext.ExcludedSourceEndpoint = _excludedSource ?? routeContext.ExcludedSourceEndpoint;
         // A condition already on a factory-created context is kept and AND-ed with the builder's conditions.
         routeContext.Condition = RouteConditions.Combine(routeContext.Condition, _condition);
-
-        _register(routeContext);
         return routeContext;
     }
 

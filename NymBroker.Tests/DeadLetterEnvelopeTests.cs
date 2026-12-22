@@ -310,7 +310,7 @@ public sealed class DeadLetterEnvelopeTests
         var router = BuildBroker(new RecordingConsumer(), out _, typeof(Order));
         var target = new MemoryQueueEndPoint("Target");
         router.AddEndpoint("Target", target);
-        router.Route<Order>().To("Target").WhenFrom("DLQ").Build();
+        router.AddRoute<Order>(r => r.To("Target").WhenFrom("DLQ"));
         await router.ProcessAsync(item, "DLQ", TestContext.Current.CancellationToken);
 
         var routed = Assert.Single(await DrainAsync(target));

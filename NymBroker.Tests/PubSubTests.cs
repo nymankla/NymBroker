@@ -493,7 +493,7 @@ public sealed class PubSubTests
         broker.AddEndpoint("TopicEp", topicEp);
 
         // Route
-        broker.Route<OrderMessage>().To("RouteEp").Build();
+        broker.AddRoute<OrderMessage>(r => r.To("RouteEp"));
 
         // Topic
         broker.AddTopic(new TopicContext

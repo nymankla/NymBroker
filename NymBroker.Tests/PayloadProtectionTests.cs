@@ -55,7 +55,7 @@ public sealed class PayloadProtectionTests
         }
         broker.AddEndpoint("In", new MemoryQueueEndPoint("In"));
         broker.SetDeadLetterEndpoint("Dlq");
-        broker.Route<Order>().To(routeTo).WhenFrom("In").Build();
+        broker.AddRoute<Order>(r => r.To(routeTo).WhenFrom("In"));
         if (protector is not null)
             broker.SetPayloadProtection(protector, protect ?? ["Out"], require ?? []);
         return new Node { Broker = broker, Endpoints = endpoints };

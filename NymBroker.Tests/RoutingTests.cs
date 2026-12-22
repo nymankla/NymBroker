@@ -75,17 +75,6 @@ public sealed class RoutingTests
         }
     }
 
-    private sealed class CustomRouteBuilder : IRouteBuilder
-    {
-        public RouteContext Build()
-            => new()
-            {
-                MessageType = typeof(PriceMessage),
-                DestinationEndpoint = "Dest",
-                SourceEndpoint = "CustomSource"
-            };
-    }
-
     private sealed class BusinessHoursRouteContext : RouteContext
     {
         public override bool Evaluate(Type messageType, IMessageContext context, JsonElement messageElement)
@@ -202,10 +191,9 @@ public sealed class RoutingTests
     public async Task Route_WithCondition_OnlyMatchingMessageRouted()
     {
         var (broker, dest, _) = BuildBroker();
-        broker.Route<PriceMessage>()
+        broker.AddRoute<PriceMessage>(r => r
             .To("Dest")
-            .When(el => el.TryGetProperty("price", out var p) && p.GetDecimal() > 100)
-            .Build();
+            .When(el => el.TryGetProperty("price", out var p) && p.GetDecimal() > 100));
 
         var serializer = new MessageSerializerJson();
 
@@ -244,8 +232,8 @@ public sealed class RoutingTests
         var (broker, dest, _) = BuildBroker();
         var archive = new MemoryQueueEndPoint("Archive");
         broker.AddEndpoint("Archive", archive);
-        broker.Route<PriceMessage>().To("Dest").Build();
-        broker.Route<PriceMessage>().To("Archive").Build();
+        broker.AddRoute<PriceMessage>(r => r.To("Dest"));
+        broker.AddRoute<PriceMessage>(r => r.To("Archive"));
 
         // The sender's address is replaced: "from" can't be spoofed, "to" names the queue the copy is in.
         var ctx = new MessageContext<PriceMessage>
@@ -283,9 +271,8 @@ public sealed class RoutingTests
     public async Task Routed_Message_IsNotConsumed()
     {
         var (broker, _, consumer) = BuildBroker();
-        broker.Route<PriceMessage>()
-            .To("Dest")
-            .Build();
+        broker.AddRoute<PriceMessage>(r => r
+            .To("Dest"));
 
         var serializer = new MessageSerializerJson();
         var ctx = new MessageContext<PriceMessage> { Message = new PriceMessage { Price = 42m } };
@@ -433,10 +420,9 @@ public sealed class RoutingTests
     public async Task Route_WithoutGenericType_MatchesAnyMessage()
     {
         var (broker, dest, _) = BuildBroker();
-        broker.Route()
+        broker.AddRoute(r => r
             .WhenFrom("AnySource")
-            .To("Dest")
-            .Build();
+            .To("Dest"));
 
         var serializer = new MessageSerializerJson();
         var context = new MessageContext<CostMessage> { Message = new CostMessage { Cost = 15m } };
@@ -455,10 +441,9 @@ public sealed class RoutingTests
     {
         var (broker, _, _) = BuildBroker();
 
-        var route = broker.Route(() => new BusinessHoursRouteContext { MessageType = typeof(PriceMessage) })
+        var route = broker.AddRoute(() => new BusinessHoursRouteContext { MessageType = typeof(PriceMessage) }, r => r
             .WhenFrom("FactorySource")
-            .To("Dest")
-            .Build();
+            .To("Dest"));
 
         Assert.IsType<BusinessHoursRouteContext>(route);
     }
@@ -467,10 +452,9 @@ public sealed class RoutingTests
     public async Task Route_WhenNotFrom_ExcludesMatchingSource()
     {
         var (broker, dest, _) = BuildBroker();
-        broker.Route<PriceMessage>()
+        broker.AddRoute<PriceMessage>(r => r
             .WhenNotFrom("Blocked")
-            .To("Dest")
-            .Build();
+            .To("Dest"));
 
         var serializer = new MessageSerializerJson();
 
@@ -494,10 +478,9 @@ public sealed class RoutingTests
     public async Task Route_WhenMessageIsOlderThan_MatchesOldMessages()
     {
         var (broker, dest, _) = BuildBroker();
-        broker.Route<PriceMessage>()
+        broker.AddRoute<PriceMessage>(r => r
             .WhenMessageIsOlderThan(TimeSpan.FromMinutes(5))
-            .To("Dest")
-            .Build();
+            .To("Dest"));
 
         var serializer = new MessageSerializerJson();
         var context = new MessageContext<PriceMessage>
@@ -519,19 +502,17 @@ public sealed class RoutingTests
     public async Task Route_And_Or_Conditions_AreSupported()
     {
         var (broker, dest, _) = BuildBroker();
-        broker.Route<PriceMessage>()
+        broker.AddRoute<PriceMessage>(r => r
             .And(
                 new FromRouteCondition("Alpha"),
                 new JsonRouteCondition(el => el.TryGetProperty("price", out var p) && p.GetDecimal() > 100m))
-            .To("Dest")
-            .Build();
+            .To("Dest"));
 
-        broker.Route<PriceMessage>()
+        broker.AddRoute<PriceMessage>(r => r
             .Or(
                 new FromRouteCondition("Beta"),
                 new JsonRouteCondition(el => el.TryGetProperty("price", out var p) && p.GetDecimal() > 200m))
-            .To("Dest")
-            .Build();
+            .To("Dest"));
 
         var serializer = new MessageSerializerJson();
 
@@ -552,25 +533,12 @@ public sealed class RoutingTests
     }
 
     [Fact]
-    public void Route_CustomBuilder_IsSupported()
-    {
-        var (broker, _, _) = BuildBroker();
-
-        var route = broker.Route(new CustomRouteBuilder());
-
-        Assert.Equal(typeof(PriceMessage), route.MessageType);
-        Assert.Equal("Dest", route.DestinationEndpoint);
-        Assert.Equal("CustomSource", route.SourceEndpoint);
-    }
-
-    [Fact]
     public async Task Route_CustomRouteContextFactory_IsSupported()
     {
         var (broker, dest, _) = BuildBroker();
-        broker.Route(() => new BusinessHoursRouteContext { MessageType = typeof(PriceMessage) })
+        broker.AddRoute(() => new BusinessHoursRouteContext { MessageType = typeof(PriceMessage) }, r => r
             .WhenFrom("FactorySource")
-            .To("Dest")
-            .Build();
+            .To("Dest"));
 
         var serializer = new MessageSerializerJson();
         var context = new MessageContext<PriceMessage> { Message = new PriceMessage { Price = 99m } };

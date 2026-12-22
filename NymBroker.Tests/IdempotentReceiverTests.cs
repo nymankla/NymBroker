@@ -239,7 +239,7 @@ public sealed class IdempotentReceiverTests
         var s = BuildBroker();
         var failing = new FlakyEndPoint(failures: 1);
         s.Broker.AddEndpoint("Out", failing);
-        s.Broker.Route<Ping>().To("Out").Build();
+        s.Broker.AddRoute<Ping>(r => r.To("Out"));
         var json = Serialize(s.Serializer, new Ping { Id = 9 });
 
         Assert.IsType<ProcessResult.Retry>((await s.Broker.ProcessAsync(json, "Native", Ct)).Value);

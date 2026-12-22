@@ -636,7 +636,7 @@ public sealed class HttpEndPointTests
             .Build();
         await using var sp = services.BuildServiceProvider();
         var broker = sp.GetRequiredService<NymBrokerImpl>();
-        broker.Route<HttpOrder>().To("Hook").Build();
+        broker.AddRoute<HttpOrder>(r => r.To("Hook"));
 
         // A route destination that throws (here: 400) makes ProcessAsync return Retry — the source redelivers.
         var first = await broker.ProcessAsync(Envelope(Guid.NewGuid(), Guid.NewGuid(), """{"orderId":"R-1"}""", "tests.http.order"), "In", Ct);
