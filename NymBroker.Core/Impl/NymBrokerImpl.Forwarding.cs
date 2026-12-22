@@ -137,11 +137,7 @@ internal sealed partial class NymBrokerImpl
     /// <param name="source">The endpoint the message was received on; null for a publish.</param>
     private async Task RouteToAsync(string destination, RawMessageContext context, string messageTypeName, string? source, CancellationToken ct)
     {
-        if (!_endpoints.TryGetValue(destination, out var endpoint))
-        {
-            _logger.LogWarning("Route references unknown endpoint '{Dest}'", destination);
-            return;
-        }
+        if (!TryGetForwardTarget(destination, topic: null, out var endpoint)) return;
 
         using var activity = StartSendActivity(destination, context);
         var target = new ForwardTarget(destination, endpoint, RoutedTags(source, destination, messageTypeName, "route"));
@@ -204,7 +200,7 @@ internal sealed partial class NymBrokerImpl
     {
         foreach (var endpointName in topic.SubscriberEndpoints)
         {
-            if (!TryGetTopicEndpoint(topic, endpointName, out var endpoint)) continue;
+            if (!TryGetForwardTarget(endpointName, topic, out var endpoint)) continue;
 
             using var activity = StartSendActivity(endpointName, contexts.Count == 1 ? contexts[0] : null, contexts.Count);
             var wire = new List<byte[]>(contexts.Count);
@@ -218,20 +214,26 @@ internal sealed partial class NymBrokerImpl
         }
     }
 
-    /// <summary>A subscriber endpoint the topic can deliver to; logs a warning for an unknown or read-only one.</summary>
-    private bool TryGetTopicEndpoint(TopicContext topic, string endpointName, [NotNullWhen(true)] out IEndPoint? endpoint)
+    /// <summary>
+    /// A route's destination or a topic's subscriber endpoint that can be sent to; logs a warning for an unknown or
+    /// read-only one. <c>StartAsync</c> rejects both, so this only happens to a route or topic changed after it.
+    /// </summary>
+    /// <param name="topic">The topic that delivers, or null for a route.</param>
+    private bool TryGetForwardTarget(string endpointName, TopicContext? topic, [NotNullWhen(true)] out IEndPoint? endpoint)
     {
         if (!_endpoints.TryGetValue(endpointName, out endpoint))
         {
-            _logger.LogWarning("Topic '{Topic}' references unknown endpoint '{Endpoint}'", topic.TopicName, endpointName);
+            _logger.LogWarning("{Sender} references unknown endpoint '{Endpoint}'", SenderName(topic), endpointName);
             return false;
         }
         if (endpoint.Mode != EndpointMode.ReadOnly) return true;
 
-        _logger.LogWarning("Topic '{Topic}' cannot deliver to read-only endpoint '{Endpoint}'", topic.TopicName, endpointName);
+        _logger.LogWarning("{Sender} cannot deliver to read-only endpoint '{Endpoint}'", SenderName(topic), endpointName);
         endpoint = null;
         return false;
     }
+
+    private static string SenderName(TopicContext? topic) => topic is null ? "Route" : $"Topic '{topic.TopicName}'";
 
     /// <summary>A forwarding destination (a route's or a topic's endpoint) and the routed-counter tags for it.</summary>
     private readonly record struct ForwardTarget(string Name, IEndPoint Endpoint, TagList Tags);

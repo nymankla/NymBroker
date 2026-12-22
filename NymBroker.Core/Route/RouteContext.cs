@@ -3,6 +3,11 @@ using NymBroker.Core.Message;
 
 namespace NymBroker.Core.Route;
 
+/// <summary>
+/// One route: the message type, destination, source filter and condition it matches on. Subclass it and override
+/// <see cref="Evaluate"/> for custom logic. The broker copies a plain <see cref="RouteContext"/> when the route is
+/// registered, but uses a subclass as it is, so don't change a subclass instance after <c>AddRoute</c>.
+/// </summary>
 public class RouteContext
 {
     /// <summary>Message type this route applies to. Use <see cref="IAnyMessage"/> to match all types.</summary>

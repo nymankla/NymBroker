@@ -90,7 +90,7 @@ using NymBroker.Core.Route;
 
 > Before 0.3.3 each condition **replaced** the previous one, so `.When(a).When(b)` only checked `b` ([#47](https://github.com/nymankla/NymBroker/issues/47)). If you relied on that, keep only the last condition.
 
-The condition classes (`JsonRouteCondition`, `FromRouteCondition`, `NotFromRouteCondition`, `MessageAgeRouteCondition`, `AndRouteCondition`, `OrRouteCondition`) implement `IRouteCondition`; implement it yourself for custom logic. For full control, subclass `RouteContext`, override `Evaluate(messageType, context, payload)`, and register it with `.AddRoute(() => new MyRouteContext(), r => r.To("Destination"))`. A `Condition` set on such a context is AND-ed with any conditions added in the chain.
+The condition classes (`JsonRouteCondition`, `FromRouteCondition`, `NotFromRouteCondition`, `MessageAgeRouteCondition`, `AndRouteCondition`, `OrRouteCondition`) implement `IRouteCondition`; implement it yourself for custom logic. For full control, subclass `RouteContext`, override `Evaluate(messageType, context, payload)`, and register it with `.AddRoute(() => new MyRouteContext(), r => r.To("Destination"))`. A `Condition` set on such a context is AND-ed with any conditions added in the chain. The broker uses your instance for every message, so don't change it after `AddRoute`. A plain `RouteContext` from a factory is copied when it is registered, so changing it afterwards has no effect.
 
 ### Avoid routing loops
 

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Endpoint.HealthCheck;
 using NymBroker.Core.Endpoint.Memory;
@@ -13,7 +14,10 @@ using NymBroker.Core.Serialize;
 
 namespace NymBroker.Tests;
 
-/// <summary>What the broker does when a route or topic fails: a condition that throws (#240).</summary>
+/// <summary>
+/// What the broker does when a route or topic can't do its job: a condition that throws (#240), a destination that
+/// fails (#241), a route changed after it was registered (#248).
+/// </summary>
 public sealed class RoutingFailureTests : IAsyncDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -38,13 +42,21 @@ public sealed class RoutingFailureTests : IAsyncDisposable
         public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
+    /// <summary>A custom route: the broker keeps the instance, since its Evaluate may read its own state.</summary>
+    private sealed class CustomRoute : RouteContext
+    {
+        public override bool Evaluate(Type messageType, IMessageContext context, JsonElement messageElement)
+            => base.Evaluate(messageType, context, messageElement);
+    }
+
     private readonly ServiceProvider _services = new ServiceCollection().BuildServiceProvider();
+    private readonly CapturingLogger<NymBrokerImpl> _logger = new();
     private readonly NymBrokerImpl _broker;
     private readonly MemoryQueueEndPoint _deadLetter;
 
     public RoutingFailureTests()
     {
-        _broker = TestBroker.Create(_services);
+        _broker = TestBroker.Create(_services, _logger);
         _broker.AddEndpoint("In", new MemoryQueueEndPoint("In"));
         _broker.AddEndpoint("Native", new NativeSource());
         _deadLetter = AddMemory("Dlq");
@@ -217,5 +229,42 @@ public sealed class RoutingFailureTests : IAsyncDisposable
         await _broker.PublishAsync(new Order("1"), Ct);
 
         Assert.Equal([DeadLetterReasons.RouteDeliveryFailed], await DeadLetterReasonsAsync());
+    }
+
+    // --- #248: a route changed after it was registered ---
+
+    [Fact]
+    public async Task APlainFactoryRoute_ChangedAfterRegistration_StillSendsWhereItWasConfigured()
+    {
+        var first = AddMemory("First");
+        var second = AddMemory("Second");
+        var route = new RouteContext { MessageType = typeof(Order) };
+        _broker.AddRoute(() => route, r => r.To("First"));
+
+        route.DestinationEndpoint = "Second";
+        route.ExcludedSourceEndpoint = "In";
+
+        await _broker.ProcessAsync(Serialize(new Order("1")), "In", Ct);
+
+        Assert.Single(await DrainAsync(first));
+        Assert.Empty(await DrainAsync(second));
+    }
+
+    [Fact]
+    public async Task ARouteToAReadOnlyEndpoint_SendsNothing_AndLogsAWarning()
+    {
+        var readOnly = new MemoryQueueEndPoint("ReadOnly", mode: EndpointMode.ReadOnly);
+        _broker.AddEndpoint("ReadOnly", readOnly);
+        AddMemory("First");
+        var route = new CustomRoute { MessageType = typeof(Order) };
+        _broker.AddRoute(() => route, r => r.To("First"));
+        route.DestinationEndpoint = "ReadOnly";   // a subclass is kept as it is, so this change is seen
+
+        var result = await _broker.ProcessAsync(Serialize(new Order("1")), "In", Ct);
+
+        Assert.IsType<ProcessResult.Completed>(result.Value);
+        Assert.Empty(await DrainAsync(readOnly));
+        Assert.Empty(await DrainAsync(_deadLetter));
+        Assert.Contains(_logger.Entries, e => e.Level == LogLevel.Warning && e.Message == "Route cannot deliver to read-only endpoint 'ReadOnly'");
     }
 }
