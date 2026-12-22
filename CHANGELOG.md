@@ -4,6 +4,30 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- `WhenFrom(endpoint)` and `WhenNotFrom(endpoint)` on topics (`ITopicBuilder<T>`), so a topic that delivers to an endpoint the broker listens on can guard against a loop the way a route does (#244). They are AND-ed with the topic's other conditions, like `When`, and are the same as `.When(new FromRouteCondition(…))` / `.When(new NotFromRouteCondition(…))`. They are default interface members, so a class that implements `ITopicBuilder<T>` still compiles.
+- `StartAsync` logs a warning for a route or topic that sends to an endpoint the broker listens on without excluding messages received there (#242). If the endpoint reads back what is sent to it, each copy is routed again without end. A route with `WhenFrom` or `WhenNotFrom`, a topic with `WhenNotFrom`, or a `WriteOnly` destination gives no warning, nor does a custom `IRouteCondition` or `RouteContext` subclass, which the broker can't look into. It is a warning, not an error, because the broker can't see whether an endpoint reads back: a File endpoint, for example, reads another folder by default.
+
+### Changed
+
+- A failed route destination is now settled like a failed topic or consumer (#241). Before, every source got `Retry`, so a Memory or File source lost the message, and the remaining routes, the topics and the consumer were skipped. Now the broker sends to every matching route and topic first; a destination that fails doesn't stop the others. Then the message is settled once, by the first failure:
+  - On a SQL, RabbitMQ or Service Bus source, the result is still `Retry`, unchanged.
+  - On a Memory, File or Amazon SQS source, the message goes to the broker's dead-letter endpoint with the new reason `DeadLetterReasons.RouteDeliveryFailed`. On SQS this replaces the redelivery after `RetryDelay`, as for a failed consumer or topic there.
+  - `PublishAsync(message)` no longer throws when a route's destination fails; the message is dead-lettered, and `PublishAsync` throws only if that post fails too.
+  - Several failed topics or routes now give one dead-letter copy instead of one per topic, so replaying it doesn't deliver the message twice to the destinations that succeeded.
+
+### Fixed
+
+- A route or topic condition that throws no longer sends the message to some destinations and then retries it (#240). The broker now checks every route and topic before it sends the first copy. When a condition throws, for example `GetProperty` on a property the message doesn't have, the message is sent nowhere and is dead-lettered with the new reason `DeadLetterReasons.RouteConditionFailed`: by the transport on a SQL, RabbitMQ or Service Bus source, otherwise to the broker's dead-letter endpoint. Before, the routes checked earlier had already sent it, and the source got `Retry`. A SQL source then sent one more copy on every attempt, and a Memory or File source lost the message. `PublishAsync(message)` no longer throws in this case; the message is dead-lettered, as it already is when a consumer fails.
+- A plain `RouteContext` returned by an `AddRoute(() => …, r => …)` factory could still be changed by the app after `StartAsync` had checked it (#248). The broker now keeps its own copy. A `RouteContext` subclass is still used as it is, since its `Evaluate` may read its own state. A route whose destination is read-only when a message is sent now logs a warning and sends nothing, as a topic already did.
+- A message filter could change which routes and topics matched by changing the message's address (#243). A filter that set `Address` to null or rewrote `Address.From` made `WhenNotFrom("X")` match a message received on `X`, so the loop guard let it go back to `X`. The broker now sets `Address.From` back to the endpoint the message was received on after the filters have run, so `WhenFrom` and `WhenNotFrom` on routes and topics always check the real source. Filters still see that source too.
+- `Describe()` and the dashboard showed a route built from a `RouteContext` subclass as a route without a condition (#249). Its condition text now starts with the subclass's type name, AND-ed with any other condition, for example `BusinessHoursRouteContext and predicate`.
+
+### Removed
+
+- **Breaking:** the `IRouteBuilder` interface and `IRouteBuilder<T>.Build()` (#247). They were left over from before 0.14: no public method accepts an `IRouteBuilder`, and the `RouteContext` that `Build()` returned inside `AddRoute(r => …)` was never registered. Migration: delete the `.Build()` call, because `AddRoute` builds and registers the route itself.
+
 ## [0.35.0] - 2026-12-21
 
 ### Added

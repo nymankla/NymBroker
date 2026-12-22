@@ -114,7 +114,7 @@ public sealed class ObservabilityTests
         using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
         var broker = TestBroker.Create(services, serializer: serializer);
         broker.AddEndpoint("Destination", new MemoryQueueEndPoint("Destination"));
-        broker.Route<ObservedMessage>().To("Destination").Build();
+        broker.AddRoute<ObservedMessage>(r => r.To("Destination"));
 
         Activity? captured = null;
         using var listener = new ActivityListener
@@ -275,8 +275,8 @@ public sealed class ObservabilityTests
         var broker = CreateBroker(services);
         broker.AddEndpoint("Destination1", new MemoryQueueEndPoint("Destination1"));
         broker.AddEndpoint("Destination2", new MemoryQueueEndPoint("Destination2"));
-        broker.Route<ObservedMessage>().To("Destination1").Build();
-        broker.Route<ObservedMessage>().To("Destination2").Build();
+        broker.AddRoute<ObservedMessage>(r => r.To("Destination1"));
+        broker.AddRoute<ObservedMessage>(r => r.To("Destination2"));
 
         await broker.ProcessAsync(await SerializeAsync(new ObservedMessage()), source, TestContext.Current.CancellationToken);
 
@@ -301,7 +301,7 @@ public sealed class ObservabilityTests
         using var services = CreateServices();
         var broker = CreateBroker(services);
         broker.AddEndpoint("FailingDestination", new FailingEndPoint());
-        broker.Route<ObservedMessage>().To("FailingDestination").Build();
+        broker.AddRoute<ObservedMessage>(r => r.To("FailingDestination"));
 
         await broker.ProcessAsync(await SerializeAsync(new ObservedMessage()), source, TestContext.Current.CancellationToken);
 

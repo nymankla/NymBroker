@@ -42,7 +42,7 @@ On the wire every message is a JSON envelope:
 |---|---|
 | `id` | Unique per message. Used by the idempotent receiver to drop duplicates. |
 | `correlationId` | Groups related messages. New per message by default; `PostBatchAsync` can set one for a whole batch. |
-| `address.to` / `address.from` | The endpoint the envelope was sent to / the endpoint the broker received it on before forwarding it. A route or topic that forwards a message writes a new address for each destination, so an envelope in a queue always names that queue and the hop it came from (`from` is empty for a message published with `PublishAsync`). Whatever a sender writes in `from` is replaced on arrival. |
+| `address.to` / `address.from` | The endpoint the envelope was sent to / the endpoint the broker received it on before forwarding it. A route or topic that forwards a message writes a new address for each destination, so an envelope in a queue always names that queue and the hop it came from (`from` is empty for a message published with `PublishAsync`). Whatever a sender writes in `from` is replaced on arrival, and again after the [filters](pipeline-extensions.md#filters) have run, so routes and topics always see the real source. |
 | `messageType` | The type name described above. |
 | `created` | UTC creation time; used for message expiry (TTL) and age-based routes. |
 | `message` | Your message. |

@@ -12,6 +12,7 @@ using Microsoft.Extensions.Logging;
 using NymBroker.Core.DI;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Endpoint.HealthCheck;
+using NymBroker.Core.Endpoint.Memory;
 using NymBroker.Core.Impl;
 using NymBroker.Core.Message;
 using NymBroker.Endpoint.Http;
@@ -624,27 +625,33 @@ public sealed class HttpEndPointTests
     public sealed class HttpOrder { public string OrderId { get; set; } = ""; }
 
     [Fact]
-    public async Task ThroughBroker_ARouteToTheHttpEndpoint_DeliversTheEnvelope_AndAFailureIsRetriedBySource()
+    public async Task ThroughBroker_ARouteToTheHttpEndpoint_DeliversTheEnvelope_AndAFailureIsDeadLettered()
     {
         var handler = new StubHandler { Responses = [HttpStatusCode.BadRequest, HttpStatusCode.OK] };
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddNymBroker()
             .AddMemoryEndPoint("In")
+            .AddMemoryEndPoint("Dlq", mode: EndpointMode.WriteOnly)
+            .WithDeadLetterEndpoint("Dlq")
             .AddHttpEndPoint("Hook", new HttpSettings { Url = Url, RetryDelay = TimeSpan.Zero },
                 client => client.ConfigurePrimaryHttpMessageHandler(() => handler))
             .Build();
         await using var sp = services.BuildServiceProvider();
         var broker = sp.GetRequiredService<NymBrokerImpl>();
-        broker.Route<HttpOrder>().To("Hook").Build();
+        broker.AddRoute<HttpOrder>(r => r.To("Hook"));
 
-        // A route destination that throws (here: 400) makes ProcessAsync return Retry — the source redelivers.
+        // A route destination that throws (here: 400) on a source that can't redeliver (Memory) is dead-lettered.
         var first = await broker.ProcessAsync(Envelope(Guid.NewGuid(), Guid.NewGuid(), """{"orderId":"R-1"}""", "tests.http.order"), "In", Ct);
         var second = await broker.ProcessAsync(Envelope(Guid.NewGuid(), Guid.NewGuid(), """{"orderId":"R-2"}""", "tests.http.order"), "In", Ct);
 
-        Assert.IsType<ProcessResult.Retry>(first.Value);
+        Assert.IsType<ProcessResult.Completed>(first.Value);
         Assert.IsType<ProcessResult.Completed>(second.Value);
         Assert.Equal(2, handler.Requests.Count);
+        var deadLetters = new List<string>();
+        await foreach (var item in ((MemoryQueueEndPoint)sp.GetRequiredKeyedService<IEndPoint>("Dlq")).ReadAsync(Ct)) deadLetters.Add(item);
+        Assert.Contains("R-1", Assert.Single(deadLetters));
+        Assert.Contains(DeadLetterReasons.RouteDeliveryFailed, deadLetters[0]);
     }
 
     [Fact]

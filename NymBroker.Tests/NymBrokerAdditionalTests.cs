@@ -117,7 +117,7 @@ public sealed class NymBrokerAdditionalTests
     {
         var (broker, dest) = BuildBroker();
         broker.AddFilter(new DiscardFilter());
-        broker.Route<StockMessage>().To("Dest").Build();
+        broker.AddRoute<StockMessage>(r => r.To("Dest"));
 
         await broker.ProcessAsync(await SerializeAsync(new StockMessage { Symbol = "GOOG" }), null, TestContext.Current.CancellationToken);
 
@@ -152,7 +152,7 @@ public sealed class NymBrokerAdditionalTests
     public async Task ProcessAsync_HandlesRouteToUnknownEndpoint_Gracefully()
     {
         var (broker, _) = BuildBroker();
-        broker.Route<StockMessage>().To("NonExistent").Build();
+        broker.AddRoute<StockMessage>(r => r.To("NonExistent"));
 
         // Should log a warning but not throw
         await broker.ProcessAsync(await SerializeAsync(new StockMessage { Symbol = "IBM" }), null, TestContext.Current.CancellationToken);

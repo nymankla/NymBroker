@@ -493,7 +493,7 @@ public sealed class PubSubTests
         broker.AddEndpoint("TopicEp", topicEp);
 
         // Route
-        broker.Route<OrderMessage>().To("RouteEp").Build();
+        broker.AddRoute<OrderMessage>(r => r.To("RouteEp"));
 
         // Topic
         broker.AddTopic(new TopicContext
@@ -1014,5 +1014,39 @@ public sealed class PubSubTests
         var items = await DrainAsync(ep);
         Assert.Single(items);
         Assert.Contains("Any1", items[0]);
+    }
+
+    // =========================================================================
+    // Source guards on topics (#244)
+    // =========================================================================
+
+    [Fact]
+    public async Task Topic_WhenFromAndWhenNotFrom_MatchOnTheEndpointTheMessageWasReceivedOn()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNymBroker()
+            .AddMemoryEndPoint("In")
+            .AddMemoryEndPoint("Other")
+            .AddMemoryEndPoint("FromIn", mode: EndpointMode.WriteOnly)
+            .AddMemoryEndPoint("NotFromIn", mode: EndpointMode.WriteOnly)
+            .AddTopic<OrderMessage>("from-in").SubscribeTo("FromIn").WhenFrom("In").Build()
+            .AddTopic<OrderMessage>("not-from-in").SubscribeTo("NotFromIn").WhenNotFrom("In").Build()
+            .Build();
+        await using var sp = services.BuildServiceProvider();
+        var broker = sp.GetRequiredService<INymBroker>();
+        var ct = TestContext.Current.CancellationToken;
+
+        await broker.ProcessAsync(await SerializeAsync(new OrderMessage { OrderId = "in" }), "In", ct);
+        await broker.ProcessAsync(await SerializeAsync(new OrderMessage { OrderId = "other" }), "Other", ct);
+        await broker.PublishAsync(new OrderMessage { OrderId = "published" }, ct);   // no source
+
+        var fromIn = await DrainAsync((MemoryQueueEndPoint)sp.GetRequiredKeyedService<IEndPoint>("FromIn"));
+        var notFromIn = await DrainAsync((MemoryQueueEndPoint)sp.GetRequiredKeyedService<IEndPoint>("NotFromIn"));
+        Assert.Contains("\"in\"", Assert.Single(fromIn));
+        Assert.Equal(2, notFromIn.Count);
+        Assert.Contains(notFromIn, m => m.Contains("\"other\""));
+        Assert.Contains(notFromIn, m => m.Contains("\"published\""));
+        Assert.Equal(["from In", "not from In"], broker.Describe().Topics.Select(t => t.Condition));
     }
 }

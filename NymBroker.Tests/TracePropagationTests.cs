@@ -305,7 +305,7 @@ public sealed class TracePropagationTests : IAsyncDisposable
         using var collector = new Collector();
         var endpoint = new RecordingEndPoint();
         var broker = Broker(("Out", endpoint));
-        broker.Route<Order>().To("Out").Build();
+        broker.AddRoute<Order>(r => r.To("Out"));
 
         await broker.ProcessAsync(Envelope(RemoteParent, "vendor=x"), "In", Ct);
 
@@ -345,7 +345,7 @@ public sealed class TracePropagationTests : IAsyncDisposable
         var endpoint = new RecordingEndPoint();
         var broker = Broker(("Out", endpoint));
         broker.ConfigureTracing(new TracingOptions { PropagateTraceContext = false });
-        broker.Route<Order>().To("Out").Build();
+        broker.AddRoute<Order>(r => r.To("Out"));
 
         await broker.ProcessAsync(Envelope(RemoteParent), "In", Ct);
 
@@ -357,7 +357,7 @@ public sealed class TracePropagationTests : IAsyncDisposable
     {
         var endpoint = new RecordingEndPoint();
         var broker = Broker(("Out", endpoint));
-        broker.Route<Order>().To("Out").Build();
+        broker.AddRoute<Order>(r => r.To("Out"));
 
         await broker.ProcessAsync(Envelope(RemoteParent, "vendor=x"), "In", Ct);
 

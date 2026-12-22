@@ -30,7 +30,7 @@ internal sealed partial class NymBrokerImpl
         Name = name,
         Kind = EndpointKind(endpoint.GetType()),
         Mode = endpoint.Mode,
-        Listens = endpoint is IEndPointEventDriven && endpoint.Mode != EndpointMode.WriteOnly,
+        Listens = IsListenedOn(endpoint),
         UsesNativeDeadLetter = endpoint is IEndPointEventDriven { UsesNativeDeadLetter: true },
         CanDefer = endpoint is IDeferredEndPoint,
         Inspectable = endpoint is Endpoint.Queue.IQueueInspector,
@@ -61,8 +61,21 @@ internal sealed partial class NymBrokerImpl
         Destination = route.DestinationEndpoint,
         From = route.SourceEndpoint,
         NotFrom = route.ExcludedSourceEndpoint,
-        Condition = route.Condition is null ? null : RouteConditions.Describe(route.Condition)
+        Condition = DescribeCondition(route)
     };
+
+    /// <summary>
+    /// The route's condition as text. A <see cref="RouteContext"/> subclass decides in its own <c>Evaluate</c>, so it is
+    /// shown by its type name, AND-ed with its <c>Condition</c>, as a custom <see cref="IRouteCondition"/> is (#249).
+    /// </summary>
+    private static string? DescribeCondition(RouteContext route)
+    {
+        var condition = route.Condition is null ? null : RouteConditions.Describe(route.Condition);
+        if (route.GetType() == typeof(RouteContext)) return condition;
+
+        var custom = route.GetType().Name;
+        return condition is null ? custom : $"{custom} and {condition}";
+    }
 
     private static TopicDescription DescribeTopic(TopicContext topic) => new()
     {

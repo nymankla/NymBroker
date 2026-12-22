@@ -6,7 +6,7 @@ Three ways to plug your own logic into the broker: **filters** see every message
 
 ## Filters
 
-A filter runs for every received message after deserialization and the expiry check, and before routes, topics and consumers. Return the context to continue (change its properties in place to modify it), or `null` to drop the message (it is then completed — not retried, not dead-lettered). Returning a context of another type, such as a new `MessageContext<T>`, is treated like a filter that throws: it is logged at `Error` and the message is retried. A replacement `RawMessageContext` is accepted.
+A filter runs for every received message after deserialization and the expiry check, and before routes, topics and consumers. Return the context to continue (change its properties in place to modify it), or `null` to drop the message (it is then completed — not retried, not dead-lettered). Returning a context of another type, such as a new `MessageContext<T>`, is treated like a filter that throws: it is logged at `Error` and the message is retried. A replacement `RawMessageContext` is accepted. A filter can't change where the message came from: after the filters, the broker sets `Address.From` back to the endpoint it was received on, so `WhenFrom` and `WhenNotFrom` always check the real source.
 
 ```csharp
 public sealed class BlockTestTraffic : IMessageFilter
@@ -106,7 +106,7 @@ services.AddNymBroker()
 ```
 
 - **Every send to the endpoint** goes through it: `PostAsync`, `PostBatchAsync`, route and topic deliveries, and the wire-tap or dead-letter endpoint if you point one at it. Other endpoints still get the envelope.
-- Returning **`null`** sends nothing for that message. A transformer that **throws** fails the send like a failing endpoint: `PostAsync` throws, and a route makes the source retry (see [Reliability](reliability.md)).
+- Returning **`null`** sends nothing for that message. A transformer that **throws** fails the send like a failing endpoint: `PostAsync` throws, and a route or topic settles it like any failed destination (see [Reliability](reliability.md#a-message-with-several-destinations)).
 - It needs an envelope. `PostRawAsync` with bytes that are not an envelope throws `InvalidOperationException`.
 - **No splitting:** posting with `splitThresholdBytes` to the endpoint throws, because `SplitMessage` parts would not be in the destination's format.
 - **Write-only:** `StartAsync` throws if the broker also listens on the endpoint (it is event-driven and not `WriteOnly`) and no input transformer can read the transformed format back. Make the endpoint `WriteOnly`, or add an input transformer for it.

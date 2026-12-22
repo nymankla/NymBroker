@@ -37,7 +37,7 @@ builder.Services.AddNymBroker()
     .AddRoute<OrderCreated>(r => r
         .To("Priority")
         .WhenFrom("Inbox")
-        .Or(new JsonRouteCondition(m => m.GetProperty("priority").GetString() == "high"),
+        .Or(new JsonRouteCondition(m => m.TryGetProperty("priority", out var p) && p.GetString() == "high"),
             new JsonRouteCondition(m => m.GetProperty("amount").GetDecimal() > 10_000m)))
 
     // Any message type older than 5 minutes → "Stale".
@@ -53,7 +53,7 @@ builder.Services.AddNymBroker()
 | `.And(a, b)` / `.Or(a, b)` | condition objects from `NymBroker.Core.Route`: `JsonRouteCondition`, `FromRouteCondition`, `NotFromRouteCondition`, `MessageAgeRouteCondition`, `AndRouteCondition`, `OrRouteCondition` |
 
 - All conditions in one chain are **AND-ed**. Use `.Or(...)` for alternatives.
-- In `When` predicates use `TryGetProperty` when a property may be missing — `GetProperty` throws, which fails the message.
+- In `When` predicates use `TryGetProperty` when a property may be missing. `GetProperty` throws, and a condition that throws sends the message nowhere: it is dead-lettered with reason `RouteConditionFailed` (NymBroker 0.36+; before, earlier routes had already sent it and the source got `Retry`).
 - `AddRoute` throws if `.To(...)` is missing; `StartAsync` throws if a destination is not registered or is `ReadOnly`. `AddRoute(r => …)` (no type) matches every message type. No `.Build()` inside the lambda.
 - Custom logic: implement `IRouteCondition`, or subclass `RouteContext` and override `Evaluate`, then `.AddRoute(() => new MyRouteContext(), r => r.To("X"))`.
 - To send a routed message in another format (XML, CSV), give the destination an output transformer (`AddOutputTransformer<T>(endpoint)`; nymbroker-input-transformer skill).
@@ -70,7 +70,7 @@ builder.Services.AddNymBroker()
         .SubscribeWith<SendConfirmationEmail>()     // ISubscribe<OrderCreated>, in-process
         .SubscribeWith<UpdateSalesStatistics>()
         .SubscribeTo("Audit")                       // a copy to an endpoint
-        .When(m => m.GetProperty("amount").GetDecimal() > 0)   // optional, AND-ed
+        .When(m => m.GetProperty("amount").GetDecimal() > 0)   // optional, AND-ed; also WhenFrom / WhenNotFrom
         .Build()                                    // back to the broker builder
     .Build();
 ```
@@ -84,8 +84,9 @@ builder.Services.AddNymBroker()
 Any destination this broker listens on processes the copy again — and the copy matches the same route or topic again, forever. For **each** route and topic destination:
 
 - Destination only written to → register it with `EndpointMode.WriteOnly`. Preferred.
-- Destination also consumed by this app → add `.WhenFrom("<source>")` (route only fires for messages from the original source) or `.WhenNotFrom("<destination>")`. For a topic: `.When(new NotFromRouteCondition("<destination>"))`.
+- Destination also consumed by this app → add `.WhenFrom("<source>")` (route only fires for messages from the original source) or `.WhenNotFrom("<destination>")`. For a topic: `.WhenNotFrom("<destination>")` too (NymBroker 0.36+; AND-ed with its other conditions, so several calls exclude several endpoints), or `.When(new NotFromRouteCondition("<destination>"))` on older versions.
 - `StartAsync` throws if a route, topic, dead-letter or wire-tap destination is not a registered endpoint or is `ReadOnly`.
+- Since 0.36, `StartAsync` also logs a warning ("… is routed again without end") for each route or topic endpoint the broker listens on without such a guard. Fix it with one of the guards above. Don't ignore it, even when the endpoint doesn't read back what it is sent (a File endpoint reads another folder): the guard documents that.
 
 ## 5. Finish
 

@@ -48,8 +48,8 @@ internal sealed partial class NymBrokerImpl
     }
 
     /// <summary>
-    /// An unexpected failure (e.g. posting to a route's destination threw): the source endpoint decides what Retry
-    /// means for its transport (redeliver, or log and drop).
+    /// An unexpected failure (e.g. a filter or input transformer threw): the source endpoint decides what Retry means
+    /// for its transport (redeliver, or log and drop).
     /// </summary>
     private ProcessResult FailedUnexpectedly(Exception ex, ProcessingRun run)
     {
@@ -161,10 +161,13 @@ internal sealed partial class NymBrokerImpl
         if (CheckExpired(decoded, run.Source) is { } expired)
             return await DeadLetterAsync(raw, run, new DeadLetterCause(DeadLetterReasons.Expired, expired, null), ct);
 
-        var context = ApplyFilters(decoded);
-        return context is null
-            ? ProcessResult.Completed.Instance
-            : await ProcessFilteredAsync(raw, context, run, ct);
+        if (ApplyFilters(decoded) is not { } context)
+            return ProcessResult.Completed.Instance;
+
+        // A filter may have replaced or cleared the address; the source the WhenFrom / WhenNotFrom guards read is
+        // always the endpoint the message was received on (#243).
+        StampSource(context, run.Source);
+        return await ProcessFilteredAsync(raw, context, run, ct);
     }
 
     /// <summary>After the filters: reassembles a split part, or routes and dispatches (under an idempotency claim when configured).</summary>
@@ -258,10 +261,15 @@ internal sealed partial class NymBrokerImpl
         return DeadLetterAsync(raw, run, DeadLetterCause.Of(DeadLetterReasons.DeserializationFailed, error), ct);
     }
 
-    private static void StampReceived(IMessageContext context, ProcessingRun run)
+    private static void StampSource(IMessageContext context, string? source)
     {
         context.Address ??= new EndpointAddress();
-        context.Address.From = run.Source;
+        context.Address.From = source;
+    }
+
+    private static void StampReceived(IMessageContext context, ProcessingRun run)
+    {
+        StampSource(context, run.Source);
         run.Activity?.SetTag("messaging.message.id", context.Id);
         run.Activity?.SetTag("messaging.conversation_id", context.CorrelationId);
         run.Activity?.SetTag("messaging.message.type", context.MessageType);
@@ -380,14 +388,18 @@ internal sealed partial class NymBrokerImpl
     }
 
     /// <summary>Routes, fans out to topics and dispatches to the consumer — the part of processing an idempotency claim covers.</summary>
-    private async Task<ProcessResult> RouteAndDispatchAsync(byte[] raw, RawMessageContext context, Type? messageType, ProcessingRun run, CancellationToken ct)
+    /// <remarks>Not <c>async</c>: it only picks the method, so every message saves a state machine. Both callers await it.</remarks>
+    private Task<ProcessResult> RouteAndDispatchAsync(byte[] raw, RawMessageContext context, Type? messageType, ProcessingRun run, CancellationToken ct)
+        => Plan(context, messageType) switch   // no discard arm: a new RoutingPlan case is a compile error here
+        {
+            RoutingPlan.Matched matched => DeliverAsync(raw, matched, run, ct),
+            RoutingPlan.ConditionFailed failed => DeadLetterConditionFailedAsync(raw, failed, run, ct),
+            RoutingPlan.Unmatched => DispatchUnroutedAsync(raw, context, messageType, run, ct)
+        };
+
+    /// <summary>No route or topic matched: the message type's consumer gets it.</summary>
+    private async Task<ProcessResult> DispatchUnroutedAsync(byte[] raw, RawMessageContext context, Type? messageType, ProcessingRun run, CancellationToken ct)
     {
-        var wasRouted = await RouteToDestinationsAsync(context, messageType, run.Source, ct);
-        var (wasFannedOut, topicFailure) = await FanOutToTopicsAsync(raw, context, messageType, run, ct);
-
-        if (wasRouted || wasFannedOut)
-            return topicFailure ?? ProcessResult.Completed.Instance;
-
         if (messageType == null)
         {
             _logger.LogWarning("No consumer or route for unresolved message type '{MessageType}' from {Source}", context.MessageType, run.Source);

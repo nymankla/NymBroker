@@ -152,7 +152,7 @@ public sealed class EndpointModeTests
         var broker = CreateBroker();
         broker.AddEndpoint("ro", new TrackingEndPoint(EndpointMode.ReadOnly));
 
-        broker.Route<OrderMessage>().To("ro").Build();
+        broker.AddRoute<OrderMessage>(r => r.To("ro"));
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => broker.StartAsync(TestContext.Current.CancellationToken));
         Assert.Contains("ro", ex.Message);
@@ -165,7 +165,7 @@ public sealed class EndpointModeTests
         var broker = CreateBroker();
         broker.AddEndpoint("wo", new TrackingEndPoint(EndpointMode.WriteOnly));
 
-        broker.Route<OrderMessage>().To("wo").Build();
+        broker.AddRoute<OrderMessage>(r => r.To("wo"));
 
         // WriteOnly endpoints are valid route destinations.
         await broker.StartAsync(TestContext.Current.CancellationToken);
@@ -186,7 +186,7 @@ public sealed class EndpointModeTests
 
         switch (kind)
         {
-            case "route": broker.Route<OrderMessage>().To("Missing").Build(); break;
+            case "route": broker.AddRoute<OrderMessage>(r => r.To("Missing")); break;
             case "topic":
                 broker.AddTopic(new TopicContext
                 {

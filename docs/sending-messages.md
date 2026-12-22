@@ -157,7 +157,7 @@ await broker.PublishAsync(new OrderCreated("ORD-1", "Alice", 49.90m));
 await broker.PublishAsync("orders.events", new OrderCreated("ORD-1", "Alice", 49.90m));
 ```
 
-- A type-based publish runs **in your process, right now** — there is no queue in between. If a consumer throws, the message goes to the broker's dead-letter endpoint (if configured); if a route's destination can't be reached, `PublishAsync` throws.
+- A type-based publish runs **in your process, right now** — there is no queue in between. If a consumer, a route's destination or a topic fails, the message goes to the broker's dead-letter endpoint (if configured); `PublishAsync` throws only if that post fails too.
 - A named publish to an unknown topic throws `InvalidOperationException`, like a post to an unknown endpoint.
 - `PublishBatchAsync(messages)` publishes each message in turn by type. `PublishBatchAsync(topicName, messages)` sends one batch to each of the topic's subscriber endpoints, and calls `ISubscribe<T>` subscribers one message at a time.
 

@@ -215,7 +215,7 @@ var results = new List<BenchmarkResult?>
         configureBuilder: b =>
         {
             b.AddTopic<BenchmarkMessage>("bench.pubsub.ep")
-                .When(new NotFromRouteCondition("PubSubDest"))
+                .WhenNotFrom("PubSubDest")
                 .SubscribeTo("PubSubDest")
                 .Build();
         }),

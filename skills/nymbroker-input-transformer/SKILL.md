@@ -116,7 +116,7 @@ Rules:
 
 - Make the endpoint **`WriteOnly`**. If the broker also listens on it and no input transformer reads the new format back, `StartAsync` throws.
 - Don't post to it with `splitThresholdBytes` (throws), and don't `PostRawAsync` non-envelope bytes to it (throws).
-- If the message type might change shape, check `message.MessageType` and decide per type. Throw for a type you cannot convert, so the failure is visible (`PostAsync` throws; a route makes the source retry).
+- If the message type might change shape, check `message.MessageType` and decide per type. Throw for a type you cannot convert, so the failure is visible (`PostAsync` throws; a route or topic settles it like a failed destination: Retry on a native-dead-letter source, otherwise the dead-letter endpoint).
 - Transports don't learn the format. HTTP sends a non-JSON body as `application/octet-stream` without the `Idempotency-Key` header; Service Bus still says `application/json`; the File endpoint still names files `*.json`.
 - Test `Transform` directly. Add one test that posts to a Memory `WriteOnly` endpoint with the transformer and drains it with `ReadAsync()`.
 

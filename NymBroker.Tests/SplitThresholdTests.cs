@@ -50,7 +50,7 @@ public sealed class SplitThresholdTests
         Assert.All(parts, part => Assert.InRange(Encoding.UTF8.GetByteCount(part), 1, threshold));
 
         var (receiver, plain) = Node("Plain");
-        receiver.Route<Blob>().To("Plain").Build();
+        receiver.AddRoute<Blob>(r => r.To("Plain"));
         foreach (var part in parts)
             Assert.Equal(ProcessResult.Completed.Instance, await receiver.ProcessAsync(part, "In", Ct));
         using var forwarded = JsonDocument.Parse(Assert.Single(await DrainAsync(plain)));
