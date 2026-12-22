@@ -388,12 +388,13 @@ internal sealed partial class NymBrokerImpl
     }
 
     /// <summary>Routes, fans out to topics and dispatches to the consumer — the part of processing an idempotency claim covers.</summary>
-    private async Task<ProcessResult> RouteAndDispatchAsync(byte[] raw, RawMessageContext context, Type? messageType, ProcessingRun run, CancellationToken ct)
+    /// <remarks>Not <c>async</c>: it only picks the method, so every message saves a state machine. Both callers await it.</remarks>
+    private Task<ProcessResult> RouteAndDispatchAsync(byte[] raw, RawMessageContext context, Type? messageType, ProcessingRun run, CancellationToken ct)
         => Plan(context, messageType) switch   // no discard arm: a new RoutingPlan case is a compile error here
         {
-            RoutingPlan.Matched matched => await DeliverAsync(raw, matched, run, ct),
-            RoutingPlan.ConditionFailed failed => await DeadLetterConditionFailedAsync(raw, failed, run, ct),
-            RoutingPlan.Unmatched => await DispatchUnroutedAsync(raw, context, messageType, run, ct)
+            RoutingPlan.Matched matched => DeliverAsync(raw, matched, run, ct),
+            RoutingPlan.ConditionFailed failed => DeadLetterConditionFailedAsync(raw, failed, run, ct),
+            RoutingPlan.Unmatched => DispatchUnroutedAsync(raw, context, messageType, run, ct)
         };
 
     /// <summary>No route or topic matched: the message type's consumer gets it.</summary>
