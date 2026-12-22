@@ -1,5 +1,4 @@
 using System.Text.Json;
-using NymBroker.Core.Message;
 
 namespace NymBroker.Core.Route;
 
@@ -34,9 +33,6 @@ internal sealed class RouteBuilder<T> : IRouteBuilder<T> where T : class
             throw new InvalidOperationException("Route must have a destination — call .To(endpointName) before .Build().");
 
         var routeContext = _factory?.Invoke() ?? new RouteContext { MessageType = typeof(T) };
-
-        if (_factory != null && routeContext.MessageType == typeof(IAnyMessage) && typeof(T) != typeof(IAnyMessage))
-            routeContext.MessageType = typeof(T);
 
         routeContext.DestinationEndpoint = _destination;
         routeContext.SourceEndpoint = _source ?? routeContext.SourceEndpoint;
