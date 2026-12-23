@@ -239,6 +239,7 @@ public sealed class ShopOrderTransformer(ILogger<ShopOrderTransformer> logger) :
     {
         try
         {
+            // This sample materializes bytes to keep parsing straightforward; span-based parsing is possible but more involved.
             using var doc = JsonDocument.Parse(input.ToArray());
             var root = doc.RootElement;
             var orderNo = root.GetProperty("order_no").GetString()!;
