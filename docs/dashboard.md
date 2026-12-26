@@ -20,11 +20,11 @@ builder.Services.AddNymBroker()
 builder.Services.AddNymBrokerDashboard();
 
 var app = builder.Build();
-app.MapNymBrokerDashboard();          // https://localhost:5001/nymbroker/
+app.MapNymBrokerDashboard();          // https://localhost:5001/nymbroker/, in Development
 app.Run();
 ```
 
-`MapNymBrokerDashboard` takes the path (default `/nymbroker`) and returns the route group, so other endpoint conventions apply to the whole dashboard:
+`MapNymBrokerDashboard` takes the path (default `/nymbroker`) and returns the route group, so other endpoint conventions apply to the whole dashboard. Outside Development it needs an [authorization policy](#security), or it refuses every request:
 
 ```csharp
 app.MapNymBrokerDashboard("/ops/broker").RequireAuthorization("Operations");
@@ -89,14 +89,14 @@ builder.Services.AddNymBrokerDashboard(o =>
 | `ShowPayloads` | `null`: only in Development | Whether message payloads are shown |
 | `MaxPayloadBytes` | 64 KB | Longer payloads are cut off |
 | `RedactPayload` | none | Called with the endpoint name and the message bytes; returns the bytes to show |
-| `AllowAnonymousRemoteAccess` | `false` | Answer remote requests without an authorization policy (see below) |
+| `AllowAnonymousRemoteAccess` | `false` | Answer everyone, in every environment, without an authorization policy (see below) |
 
 ## Security
 
 The dashboard shows the shape of your system and, if you allow it, message contents. Treat it like any admin page.
 
-- **Without an authorization policy it answers only requests from the local machine** (loopback), and logs a warning the first time. The request must also be for `localhost`, a name under `.localhost` or a loopback address: another name that points to your machine, such as one from the `hosts` file, is refused, because a web page could use such a name to read the dashboard through your browser (DNS rebinding). A request that came through a reverse proxy counts as remote, even when the proxy runs on the same machine. It is recognized by `Forwarded`, `Via`, `X-Real-IP` or any `X-Forwarded-…` header, or by HTTP/1.0.
-- **Behind a proxy, always use an authorization policy.** A proxy on the same machine that adds none of those headers and sends `Host: localhost` can't be told from a local caller, so everyone who reaches the proxy can read the dashboard. nginx 1.30 does exactly that with nothing but `proxy_pass http://localhost:5000;`. Add `.RequireAuthorization(...)` to open it to others; only set `AllowAnonymousRemoteAccess` on a network nothing else can reach.
+- **Without an authorization policy it answers only in the Development environment, and only requests from the local machine.** Everything else gets 403, and the first request logs a warning. Add `.RequireAuthorization(...)` to open it in production; only set `AllowAnonymousRemoteAccess` on a network nothing else can reach.
+- **What counts as local:** the caller has a loopback address, the request is for `localhost`, a name under `.localhost` or a loopback address, and nothing shows that it came through a proxy (a `Forwarded`, `Via`, `X-Real-IP` or `X-Forwarded-…` header, or HTTP/1.0). Another name that points to your machine, such as one from the `hosts` file, is refused, because a web page could use such a name to read the dashboard through your browser (DNS rebinding). A proxy on the same machine that adds none of those headers and sends `Host: localhost`, as nginx 1.30 does with nothing but `proxy_pass http://localhost:5000;`, can't be told from a local caller. That is why a policy is required outside Development; don't run an app with the Development environment behind a proxy that others can reach.
 - **Payloads are hidden outside Development.** Turn them on with `ShowPayloads = true`, and use `RedactPayload` to mask personal data. The envelope fields (ids, type, times, dead-letter reason) and the last error are always shown: an exception message can contain data too, so keep consumers from putting personal data in exception messages.
 - Every response carries a strict `Content-Security-Policy` (nothing is loaded from anywhere but the dashboard itself: no CDN, no inline script), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`; API responses are not cached.
 - It cannot change anything, so it needs no CSRF protection.

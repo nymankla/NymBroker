@@ -245,7 +245,7 @@ What it does not cover:
 
 `NymBroker.Dashboard` is read-only, but it shows your endpoints, routes and queue contents.
 
-- **Require authorization**: `app.MapNymBrokerDashboard().RequireAuthorization("Operations")`. Always do this when a reverse proxy runs in front of the app. Without a policy the dashboard answers only loopback requests for `localhost` or a loopback address, and refuses those that show signs of a proxy, but a proxy on the same machine that adds no header and rewrites `Host` can't be detected. Don't set `AllowAnonymousRemoteAccess` on a network others can reach.
+- **Require authorization**: `app.MapNymBrokerDashboard().RequireAuthorization("Operations")`. Without a policy the dashboard refuses every request outside Development, and remote requests in Development. Don't run in the Development environment behind a reverse proxy: one on the same machine that adds no header and rewrites `Host` looks like a local caller. Don't set `AllowAnonymousRemoteAccess` on a network others can reach.
 - **Payloads** are hidden outside Development. If you turn them on (`ShowPayloads = true`), mask personal data with `RedactPayload`. Envelope fields and `last_error` are always shown, so keep personal data out of exception messages.
 - Every response has a strict `Content-Security-Policy` (nothing is loaded from elsewhere), `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`; API responses are not cached.
 

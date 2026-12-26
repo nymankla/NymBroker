@@ -30,7 +30,7 @@ nymBroker.RegisterEndpoint("PriorityAudit");   // the AuditLogEndPoint registere
 nymBroker.Build();
 
 // The dashboard: endpoints, queue contents, health and live throughput at /nymbroker. Without an authorization
-// policy it answers only requests from this machine; add .RequireAuthorization(...) before opening it to others.
+// policy it answers only in Development and only requests from this machine; add .RequireAuthorization(...) for the rest.
 builder.Services.AddNymBrokerDashboard(o => o.Title = "Web sample");
 
 var app = builder.Build();

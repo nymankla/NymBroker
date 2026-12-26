@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using NymBroker.Core.Endpoint.Queue;
 using NymBroker.Dashboard;
 using NymBroker.Dashboard.Api;
@@ -14,7 +16,7 @@ public sealed class DashboardUnitTests
 {
     // ── Access ────────────────────────────────────────────────────────────────
 
-    private static DefaultHttpContext Request(string? remote, bool withPolicy = false, string host = "localhost:5000", string? header = null)
+    private static DefaultHttpContext Request(string? remote, bool withPolicy = false, string host = "localhost:5000", string? header = null, string environment = "Development")
     {
         var http = new DefaultHttpContext();
         http.Connection.RemoteIpAddress = remote is null ? null : IPAddress.Parse(remote);
@@ -23,8 +25,28 @@ public sealed class DashboardUnitTests
         if (header is not null) http.Request.Headers[header] = "203.0.113.7";
         var metadata = withPolicy ? new EndpointMetadataCollection(new AuthorizeAttribute("Ops")) : EndpointMetadataCollection.Empty;
         http.SetEndpoint(new Microsoft.AspNetCore.Http.Endpoint(_ => Task.CompletedTask, metadata, "dashboard"));
-        http.RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider();
+        http.RequestServices = new ServiceCollection().AddLogging().AddSingleton<IHostEnvironment>(new HostEnvironment(environment)).BuildServiceProvider();
         return http;
+    }
+
+    private sealed class HostEnvironment(string name) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = name;
+        public string ApplicationName { get; set; } = "Tests";
+        public string ContentRootPath { get; set; } = "";
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    /// <summary>A proxy on the same machine can look exactly like a local caller, so production needs a policy.</summary>
+    [Theory]
+    [InlineData("Development", true)]
+    [InlineData("Staging", false)]
+    [InlineData("Production", false)]
+    public void WithoutAPolicy_LocalCallersAreAllowedOnlyInDevelopment(string environment, bool allowed)
+    {
+        Assert.Equal(allowed, DashboardAccess.IsAllowed(Request("127.0.0.1", environment: environment), new NymBrokerDashboardOptions()));
+        Assert.True(DashboardAccess.IsAllowed(Request("127.0.0.1", withPolicy: true, environment: environment), new NymBrokerDashboardOptions()));
+        Assert.True(DashboardAccess.IsAllowed(Request("127.0.0.1", environment: environment), new NymBrokerDashboardOptions { AllowAnonymousRemoteAccess = true }));
     }
 
     [Theory]

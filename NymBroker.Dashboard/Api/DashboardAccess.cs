@@ -2,13 +2,15 @@ using System.Net;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace NymBroker.Dashboard.Api;
 
 /// <summary>
-/// Runs before every dashboard request: refuses remote callers unless the dashboard has an authorization policy (or
-/// <see cref="NymBrokerDashboardOptions.AllowAnonymousRemoteAccess"/>), and adds the security headers.
+/// Runs before every dashboard request: without an authorization policy (or
+/// <see cref="NymBrokerDashboardOptions.AllowAnonymousRemoteAccess"/>) it refuses everyone outside Development, and remote
+/// callers in Development. Adds the security headers.
 /// </summary>
 internal static class DashboardAccess
 {
@@ -27,18 +29,24 @@ internal static class DashboardAccess
         var http = context.HttpContext;
         var options = http.RequestServices.GetRequiredService<NymBrokerDashboardOptions>();
         if (!IsAllowed(http, options))
-            return Results.Text("The NymBroker dashboard answers only local requests, sent to localhost or a loopback address and not " +
-                "through a proxy, unless it has an authorization policy. Add .RequireAuthorization(...) to MapNymBrokerDashboard.", statusCode: StatusCodes.Status403Forbidden);
+            return Results.Text("The NymBroker dashboard has no authorization policy. Without one it answers only in the Development " +
+                "environment, and only local requests, sent to localhost or a loopback address and not through a proxy. " +
+                "Add .RequireAuthorization(...) to MapNymBrokerDashboard.", statusCode: StatusCodes.Status403Forbidden);
 
         AddSecurityHeaders(http.Response);
         return await next(context);
     }
 
+    /// <summary>
+    /// Outside Development a policy is required, also for local callers: <see cref="IsLocal"/> can't recognize every proxy
+    /// on this machine, and production is where there is one.
+    /// </summary>
     internal static bool IsAllowed(HttpContext http, NymBrokerDashboardOptions options)
     {
         if (HasAuthorizationPolicy(http) || options.AllowAnonymousRemoteAccess) return true;
         WarnOnce(http);
-        return IsLocal(http.Request, http.Connection.RemoteIpAddress);
+        return http.RequestServices.GetRequiredService<IHostEnvironment>().IsDevelopment()
+            && IsLocal(http.Request, http.Connection.RemoteIpAddress);
     }
 
     private static bool HasAuthorizationPolicy(HttpContext http)
@@ -84,8 +92,8 @@ internal static class DashboardAccess
     {
         if (Interlocked.Exchange(ref _warnedAboutMissingPolicy, 1) == 1) return;
         http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DashboardAccess).FullName!)
-            .LogWarning("The NymBroker dashboard has no authorization policy, so it answers only requests from this machine. " +
-                "Add .RequireAuthorization(...) to MapNymBrokerDashboard to open it to others.");
+            .LogWarning("The NymBroker dashboard has no authorization policy, so it answers only in the Development environment, and only " +
+                "requests from this machine. Add .RequireAuthorization(...) to MapNymBrokerDashboard to open it to others.");
     }
 
     private static void AddSecurityHeaders(HttpResponse response)

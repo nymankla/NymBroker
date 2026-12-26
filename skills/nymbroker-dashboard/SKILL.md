@@ -39,7 +39,7 @@ app.MapNymBrokerDashboard("/nymbroker").RequireAuthorization("Operations");
 ```
 
 - Call `AddNymBrokerDashboard` once; `MapNymBrokerDashboard` throws if it is missing.
-- Without `.RequireAuthorization(...)` the dashboard answers only requests from the local machine (for `localhost`, a name under `.localhost` or a loopback address; a request that shows signs of a reverse proxy counts as remote). A proxy on the same machine that adds no header and sends `Host: localhost`, like a minimal nginx, can't be detected, so behind a proxy always add a policy. That is fine for local development; in production always add a policy. `AllowAnonymousRemoteAccess = true` opens it to anyone — only on a closed network.
+- Without `.RequireAuthorization(...)` the dashboard answers only in the **Development** environment, and only requests from the local machine (for `localhost`, a name under `.localhost` or a loopback address, with no sign of a reverse proxy). Everywhere else it answers 403, also locally, so always add a policy for production. `AllowAnonymousRemoteAccess = true` opens it to anyone — only on a closed network.
 - The page is at `/nymbroker/` (with the trailing slash; `/nymbroker` redirects).
 
 ## 3. What the user gets
@@ -63,4 +63,4 @@ Queue contents need a queue inspector: **SQLite, PostgreSQL, SQL Server and MySQ
 
 ## 6. Verify
 
-Run the app, open `/nymbroker/`, post a message, and check that it appears in the flow map's rates and (for a queue-table endpoint) in the counts. From another machine (or with an `X-Forwarded-For` header) the page must answer 403 unless the request is authorized.
+Run the app, open `/nymbroker/`, post a message, and check that it appears in the flow map's rates and (for a queue-table endpoint) in the counts. From another machine (or with an `X-Forwarded-For` header) the page must answer 403 unless the request is authorized. 403 on your own machine: there is no policy and the environment is not Development, or the address is not `localhost`.

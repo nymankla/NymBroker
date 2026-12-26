@@ -35,7 +35,7 @@ public sealed class NymBrokerDashboardOptions
 
     /// <summary>
     /// Without an authorization policy on the dashboard (<c>MapNymBrokerDashboard(...).RequireAuthorization(...)</c>)
-    /// it answers only requests from the local machine, sent to <c>localhost</c>, a name under <c>.localhost</c> or a loopback
+    /// it answers only in the Development environment, and only requests from the local machine, sent to <c>localhost</c>, a name under <c>.localhost</c> or a loopback
     /// address, and not through a proxy. Set this to answer anyone; only do so on a closed network.
     /// </summary>
     public bool AllowAnonymousRemoteAccess { get; set; }

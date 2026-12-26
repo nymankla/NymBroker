@@ -36,7 +36,7 @@ public static class NymBrokerDashboardExtensions
     /// <summary>
     /// Serves the dashboard and its read-only JSON API under <paramref name="pattern"/> (default <c>/nymbroker</c>).
     /// Returns the route group, so <c>.RequireAuthorization(...)</c> and other conventions apply to all of it. Without an
-    /// authorization policy it answers only requests from this machine (see <see cref="NymBrokerDashboardOptions.AllowAnonymousRemoteAccess"/>).
+    /// authorization policy it answers only in the Development environment, and only requests from this machine (see <see cref="NymBrokerDashboardOptions.AllowAnonymousRemoteAccess"/>).
     /// </summary>
     public static RouteGroupBuilder MapNymBrokerDashboard(this IEndpointRouteBuilder endpoints, string pattern = "/nymbroker")
     {

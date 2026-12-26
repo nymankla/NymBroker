@@ -15,7 +15,11 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ### Security
 
-- The dashboard without an authorization policy could answer remote requests as local ones (GHSA-67mv-3wwp-c4fh): through a reverse proxy on the same machine that sends neither `X-Forwarded-For` nor `Forwarded`, or through a web page that reaches it under a host name of its own (DNS rebinding). It now answers only requests for `localhost`, a name under `.localhost` or a loopback address, and refuses any with a `Via`, `X-Real-IP` or `X-Forwarded-…` header, or over HTTP/1.0. If you open the dashboard under another name that points to your machine, use `localhost` instead or add an authorization policy. **A proxy that adds no header and sends `Host: localhost` still can't be detected: behind a proxy, always add `.RequireAuthorization(...)`.** A dashboard with a policy was not affected.
+- **Breaking:** the dashboard without an authorization policy could answer remote requests as local ones (GHSA-67mv-3wwp-c4fh): through a reverse proxy on the same machine that sends neither `X-Forwarded-For` nor `Forwarded`, or through a web page that reaches it under a host name of its own (DNS rebinding). A dashboard with a policy was not affected. Without a policy it now answers:
+  - only in the Development environment, because some proxies can't be told from a local caller;
+  - only requests for `localhost`, a name under `.localhost` or a loopback address, without a `Via`, `X-Real-IP` or `X-Forwarded-…` header, and not over HTTP/1.0.
+
+  Migration: add `.RequireAuthorization(...)` to `MapNymBrokerDashboard()`. If only trusted callers can reach the app, `AllowAnonymousRemoteAccess = true` opens the dashboard to everyone instead.
 
 ### Fixed
 

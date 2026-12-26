@@ -29,9 +29,9 @@ public sealed class DashboardApiTests : IAsyncLifetime
     private HttpClient _client = null!;
 
     private static async Task<(WebApplication App, HttpClient Client)> StartAsync(Action<NymBrokerDashboardOptions>? configure = null,
-        Action<WebApplication>? mapMore = null)
+        Action<WebApplication>? mapMore = null, string environment = "Development")
     {
-        var builder = WebApplication.CreateSlimBuilder();
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = environment });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
         builder.Services.AddNymBroker()
@@ -108,7 +108,7 @@ public sealed class DashboardApiTests : IAsyncLifetime
 
         Assert.Equal("Test broker", overview.GetProperty("title").GetString());
         Assert.Equal(900, overview.GetProperty("historySeconds").GetInt32());
-        Assert.False(overview.GetProperty("showPayloads").GetBoolean());   // Production by default
+        Assert.True(overview.GetProperty("showPayloads").GetBoolean());   // the default in Development
         var endpoints = overview.GetProperty("broker").GetProperty("endpoints").EnumerateArray().ToDictionary(e => e.GetProperty("name").GetString()!);
         Assert.Equal("Sqlite", endpoints["Queue"].GetProperty("kind").GetString());
         Assert.True(endpoints["Queue"].GetProperty("inspectable").GetBoolean());
@@ -121,18 +121,21 @@ public sealed class DashboardApiTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Messages_ListsAQueue_WithEnvelopeFields_AndHidesPayloadsByDefault()
+    public async Task Messages_OutsideDevelopment_ListsAQueue_WithEnvelopeFields_AndHidesPayloadsByDefault()
     {
-        var broker = _app.Services.GetRequiredService<INymBroker>();
+        var (app, client) = await StartAsync(o => o.AllowAnonymousRemoteAccess = true, environment: "Production");
+        await using var _ = app;
+        using var __ = client;
+        var broker = app.Services.GetRequiredService<INymBroker>();
         // Deferred far ahead, so the running broker leaves it in the queue.
         await broker.PostDeferredAsync("Queue", new DashboardOrder("Ada", 42), DateTimeOffset.UtcNow.AddDays(1), Ct);
 
-        var page = await GetJsonAsync(_client, "api/endpoints/Queue/messages?state=deferred");
+        var page = await GetJsonAsync(client, "api/endpoints/Queue/messages?state=deferred");
 
         var message = Assert.Single(page.GetProperty("messages").EnumerateArray());
         Assert.Equal("Deferred", message.GetProperty("state").GetString());
         Assert.Equal("dashboard.order", message.GetProperty("envelope").GetProperty("messageType").GetString());
-        Assert.False(message.TryGetProperty("payload", out _));
+        Assert.False(message.TryGetProperty("payload", out JsonElement _));
         Assert.False(page.GetProperty("payloadsShown").GetBoolean());
     }
 
@@ -224,6 +227,19 @@ public sealed class DashboardApiTests : IAsyncLifetime
 
         Assert.Equal(6, dashboard.Count);
         Assert.All(dashboard, e => Assert.Null(e.Metadata.GetMetadata<IAcceptsMetadata>()));
+    }
+
+    [Fact]
+    public async Task OutsideDevelopment_WithoutAPolicy_EveryRequestIsRefused()
+    {
+        var (app, client) = await StartAsync(environment: "Production");
+        await using var _ = app;
+        using var __ = client;
+
+        using var response = await client.GetAsync("api/overview", Ct);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Contains("RequireAuthorization", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
     [Theory]
