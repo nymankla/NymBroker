@@ -69,7 +69,7 @@ internal sealed partial class NymBrokerImpl
         var starting = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
-            StartScheduledActions(starting.Token);
+            _schedules.Start(starting.Token);
             await StartListenersAsync(listening, starting.Token);
         }
         finally
@@ -87,7 +87,7 @@ internal sealed partial class NymBrokerImpl
     /// </summary>
     private async Task RollBackStartAsync(List<(string Name, IEndPointEventDriven Endpoint)> listening, Exception startFailure)
     {
-        await StopScheduledActionsAsync();
+        await _schedules.StopAsync();
 
         // First release the messages already received (they get Retry), so a listener that waits for its handlers can stop.
         // The faulted gate stays until the next start replaces it, so a message that is just about to wait sees it too.
@@ -220,7 +220,7 @@ internal sealed partial class NymBrokerImpl
             if (!_started)
                 return;
 
-            await StopScheduledActionsAsync();
+            await _schedules.StopAsync();
             failures = await StopListenersAsync();
             await StopBackgroundWireTapsAsync();   // after the listeners: no new copies arrive
 

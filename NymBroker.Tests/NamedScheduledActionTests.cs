@@ -128,7 +128,7 @@ public sealed class NamedScheduledActionTests
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         cts.CancelAfter(TimeSpan.FromMilliseconds(100));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => NymBrokerImpl.DelayUntilAsync(DateTimeOffset.Now.AddDays(200), cts.Token));
+            () => ScheduledActionRunner.DelayUntilAsync(DateTimeOffset.Now.AddDays(200), cts.Token));
     }
 
     // --- In-memory store ---
