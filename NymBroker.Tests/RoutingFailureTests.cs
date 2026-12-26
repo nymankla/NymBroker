@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using NymBroker.Core.Consume;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Endpoint.HealthCheck;
 using NymBroker.Core.Endpoint.Memory;
@@ -17,7 +18,7 @@ namespace NymBroker.Tests;
 
 /// <summary>
 /// What the broker does when a route or topic can't do its job: a condition that throws (#240), a destination that
-/// fails (#241), a route changed after it was registered (#248), a filter that changes the source (#243).
+/// fails (#241), also inside one topic (#255), a route changed after it was registered (#248), a filter that changes the source (#243).
 /// </summary>
 public sealed class RoutingFailureTests : IAsyncDisposable
 {
@@ -50,13 +51,28 @@ public sealed class RoutingFailureTests : IAsyncDisposable
             => base.Evaluate(messageType, context, messageElement);
     }
 
-    private readonly ServiceProvider _services = new ServiceCollection().BuildServiceProvider();
+    /// <summary>Counts what it receives, and fails for the ids in <see cref="FailFor"/>.</summary>
+    private sealed class OrderSubscriber : ISubscribe<Order>
+    {
+        public ConcurrentQueue<string> Received { get; } = new();
+        public HashSet<string> FailFor { get; } = [];
+
+        public Task ReceiveAsync(Order message, IMessageContext context, CancellationToken ct = default)
+        {
+            Received.Enqueue(message.Id);
+            return FailFor.Contains(message.Id) ? throw new InvalidOperationException("subscriber failed") : Task.CompletedTask;
+        }
+    }
+
+    private readonly OrderSubscriber _subscriber = new();
+    private readonly ServiceProvider _services;
     private readonly CapturingLogger<NymBrokerImpl> _logger = new();
     private readonly NymBrokerImpl _broker;
     private readonly MemoryQueueEndPoint _deadLetter;
 
     public RoutingFailureTests()
     {
+        _services = new ServiceCollection().AddKeyedSingleton<IMessageSubscriber>(nameof(OrderSubscriber), _subscriber).BuildServiceProvider();
         _broker = TestBroker.Create(_services, _logger);
         _broker.AddEndpoint("In", new MemoryQueueEndPoint("In"));
         _broker.AddEndpoint("Native", new NativeSource());
@@ -230,6 +246,71 @@ public sealed class RoutingFailureTests : IAsyncDisposable
         await _broker.PublishAsync(new Order("1"), Ct);
 
         Assert.Equal([DeadLetterReasons.RouteDeliveryFailed], await DeadLetterReasonsAsync());
+    }
+
+    // --- #255: a destination that fails inside one topic ---
+
+    /// <summary>A topic with a failing endpoint first, then a working one (returned) and <see cref="OrderSubscriber"/>.</summary>
+    private MemoryQueueEndPoint AddTopicWithAFailingEndpoint()
+    {
+        _broker.AddEndpoint("Failing", new FailingEndPoint());
+        var working = AddMemory("Working");
+        _broker.AddTopic(new TopicContext
+        {
+            TopicName = "orders",
+            MessageType = typeof(Order),
+            SubscriberEndpoints = ["Failing", "Working"],
+            SubscriberDispatchers = [(typeof(OrderSubscriber), nameof(OrderSubscriber))]
+        });
+        return working;
+    }
+
+    [Fact]
+    public async Task FailedTopicEndpoint_DoesNotSkipTheTopicsOtherEndpointsOrSubscribers()
+    {
+        var working = AddTopicWithAFailingEndpoint();
+
+        var result = await _broker.ProcessAsync(Serialize(new Order("1")), "In", Ct);
+
+        Assert.IsType<ProcessResult.Completed>(result.Value);
+        Assert.Single(await DrainAsync(working));
+        Assert.Equal(["1"], _subscriber.Received);
+        Assert.Equal([DeadLetterReasons.TopicDeliveryFailed], await DeadLetterReasonsAsync());
+        Assert.Contains(_logger.Entries, e => e.Level == LogLevel.Error && e.Message.Contains("endpoint 'Failing'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task FailedTopicEndpoint_OnANativeSource_IsRetriedWithTheFirstFailure()
+    {
+        AddTopicWithAFailingEndpoint();
+        _subscriber.FailFor.Add("1");
+
+        var result = await _broker.ProcessAsync(Serialize(new Order("1")), "Native", Ct);
+
+        Assert.IsType<IOException>(Assert.IsType<ProcessResult.Retry>(result.Value).Exception);
+    }
+
+    [Fact]
+    public async Task PublishToATopicName_DeliversToEveryDestination_ThenThrowsTheFirstFailure()
+    {
+        var working = AddTopicWithAFailingEndpoint();
+
+        await Assert.ThrowsAsync<IOException>(() => _broker.PublishAsync("orders", new Order("1"), Ct));
+
+        Assert.Single(await DrainAsync(working));
+        Assert.Equal(["1"], _subscriber.Received);
+    }
+
+    [Fact]
+    public async Task PublishBatchToATopicName_DeliversToEveryDestination_ThenThrowsTheFirstFailure()
+    {
+        var working = AddTopicWithAFailingEndpoint();
+        _subscriber.FailFor.Add("1");
+
+        await Assert.ThrowsAsync<IOException>(() => _broker.PublishBatchAsync("orders", [new Order("1"), new Order("2")], Ct));
+
+        Assert.Equal(2, (await DrainAsync(working)).Count);
+        Assert.Equal(["1", "2"], _subscriber.Received);   // a subscriber failing on one message still gets the next
     }
 
     // --- #248: a route changed after it was registered ---

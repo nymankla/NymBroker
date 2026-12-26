@@ -138,12 +138,16 @@ internal sealed partial class NymBrokerImpl
         var topic = ResolveTopic(topicName);
         if (batch.Count == 0) return;
 
-        await DeliverToTopicEndpointsAsync(topic, contexts, MessageTypeName.Get(typeof(T)), source: null, ct);
+        // Like FanOutTopicAsync: a failure doesn't stop the others, and the first one is thrown at the end.
+        var failure = await DeliverToTopicEndpointsAsync(topic, contexts, MessageTypeName.Get(typeof(T)), source: null, ct);
 
         // Subscribers receive the messages one by one.
-        if (topic.SubscriberDispatchers.Count > 0)
-            for (var i = 0; i < batch.Count; i++)
-                await _subscriberDispatcher.DispatchAsync(topic.SubscriberDispatchers, topic.MessageType, batch[i], contexts[i], ct);
+        for (var i = 0; i < batch.Count; i++)
+        {
+            var subscriberFailure = await DeliverToTopicSubscribersAsync(topic, batch[i], contexts[i], ct);
+            failure ??= subscriberFailure;
+        }
+        failure?.Throw();
     }
 
     /// <summary>
