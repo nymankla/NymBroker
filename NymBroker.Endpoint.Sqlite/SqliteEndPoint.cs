@@ -41,7 +41,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
         _listener = new QueueTableListener(name, settings, logger, new QueueTableOperations(
             async (outcomes, ct) => await FinalizeAndClaimAsync(outcomes, claim: true, ct),
             (outcomes, ct) => FinalizeAndClaimAsync(outcomes, claim: false, ct),
-            PromoteDueAsync, DeleteFinishedAsync));
+            PromoteDueAsync, DeleteFinishedAsync, StorePayloadAsync));
     }
 
     // ── IEndPointEventDriven ────────────────────────────────────────────────
@@ -215,6 +215,20 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
             {
                 commands.SetTransaction(null);
             }
+        }
+        finally
+        {
+            _dbLock.Release();
+        }
+    }
+
+    private async Task StorePayloadAsync(QueueMessage message, CancellationToken ct)
+    {
+        await _dbLock.WaitAsync(ct);
+        try
+        {
+            var (conn, _) = await EnsureConnectionAsync(ct);
+            await QueueTableListener.StorePayloadAsync(conn, SqliteQueueSql.StorePayload(_settings.TableName), message, ct);
         }
         finally
         {

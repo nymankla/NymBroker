@@ -328,6 +328,13 @@ internal static class PostgresQueueSql
             """;
     }
 
+    /// <summary>Replaces the payload of a claimed row, with the same guard as the finalize statement (#254).</summary>
+    internal static string StorePayload(string tableName) => $"""
+        UPDATE {QuoteQualifiedIdentifier(tableName)}
+           SET payload = @payload
+         WHERE queue_id = @id AND status = {InProgress} AND attempt_count = @attempt
+        """;
+
     internal static string Listen(string tableName)
         => $"LISTEN {QuoteSimpleIdentifier(GetNotificationChannel(tableName))};";
 

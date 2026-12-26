@@ -99,6 +99,18 @@ internal sealed partial class NymBrokerImpl
         /// the broker posts to its dead-letter endpoint and reports Completed.
         /// </summary>
         public bool NativeDeadLetter { get; } = nativeDeadLetter;
+
+        /// <summary>
+        /// Set while a reassembled split message is processed whose source could only dead-letter the last part of it: the
+        /// broker posts the whole message to its dead-letter endpoint instead (#254). Retries are left to the source.
+        /// </summary>
+        public bool BrokerKeepsDeadLetter { get; set; }
+
+        /// <summary>The parts of the reassembled message arrived encrypted, so the whole is encrypted again before it is stored.</summary>
+        public bool PartsWereProtected { get; set; }
+
+        public bool EndpointKeepsDeadLetter => NativeDeadLetter && !BrokerKeepsDeadLetter;
+
         public Activity? Activity { get; } = activity;
         public bool Failed { get; private set; }
 

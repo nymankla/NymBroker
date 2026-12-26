@@ -79,7 +79,11 @@ public union QueueMessageOutcome(QueueMessageOutcome.Completed, QueueMessageOutc
     /// <summary>Failed, attempts left: the row goes back to <see cref="QueueMessageStatus.Pending"/> with the error in <c>last_error</c>.</summary>
     public sealed record RetryLater(QueueMessage Message, string? Error);
 
-    /// <summary>Terminal: the row becomes <see cref="QueueMessageStatus.Failed"/> with the error in <c>last_error</c>.</summary>
+    /// <summary>
+    /// Terminal: the row becomes <see cref="QueueMessageStatus.Failed"/> with the error in <c>last_error</c>. The message's
+    /// <see cref="QueueMessage.Payload"/> is another array than the claimed one when the row held the last part of a split
+    /// message: it is then the whole message. Write it to the row, or a replay of the row can't rebuild the message.
+    /// </summary>
     public sealed record Failed(QueueMessage Message, string? Error);
 
     /// <summary>The claimed row.</summary>

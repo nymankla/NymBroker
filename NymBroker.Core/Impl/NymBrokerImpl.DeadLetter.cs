@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using NymBroker.Core.Diagnostics;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Message;
+using NymBroker.Core.Protection;
 
 namespace NymBroker.Core.Impl;
 
@@ -17,14 +18,15 @@ internal sealed partial class NymBrokerImpl
         /// <summary>Native dead letter: the transport redelivers it and dead-letters natively once its delivery limit is reached.</summary>
         EndpointRetries,
 
-        /// <summary>No native dead letter: the broker posts it to its dead-letter endpoint.</summary>
+        /// <summary>No native dead letter (or none that could keep a whole split message): the broker posts it to its dead-letter endpoint.</summary>
         BrokerDeadLetters,
     }
 
     private static FailureSettlement SettlementFor(ProcessingRun run, bool retryOff)
-        => !run.NativeDeadLetter ? FailureSettlement.BrokerDeadLetters
-            : retryOff ? FailureSettlement.EndpointDeadLetters
-            : FailureSettlement.EndpointRetries;
+    {
+        if (run.NativeDeadLetter && !retryOff) return FailureSettlement.EndpointRetries;
+        return run.EndpointKeepsDeadLetter ? FailureSettlement.EndpointDeadLetters : FailureSettlement.BrokerDeadLetters;
+    }
 
     /// <summary>Why a message is dead-lettered: what <see cref="ProcessResult.DeadLetter"/> and <see cref="DeadLetterInfo"/> carry.</summary>
     private readonly record struct DeadLetterCause(string Reason, string? Description, Exception? Exception)
@@ -58,7 +60,7 @@ internal sealed partial class NymBrokerImpl
     {
         FailureSettlement.EndpointDeadLetters => "retry is off for its consumer, so the endpoint dead-letters it",
         FailureSettlement.EndpointRetries => "the endpoint will retry it",
-        FailureSettlement.BrokerDeadLetters => "the endpoint has no native dead-lettering, so the broker settles it",
+        FailureSettlement.BrokerDeadLetters => "the endpoint can't dead-letter it, so the broker does",
         _ => throw new UnreachableException($"Unknown settlement {settlement}.")
     };
 
@@ -73,7 +75,7 @@ internal sealed partial class NymBrokerImpl
     /// </summary>
     private async Task<ProcessResult> DeadLetterAsync(byte[] raw, ProcessingRun run, DeadLetterCause cause, CancellationToken ct)
     {
-        if (run.NativeDeadLetter)
+        if (run.EndpointKeepsDeadLetter)
         {
             _logger.LogWarning("Message from {Source} is dead-lettered by the endpoint ({Reason}: {Description})",
                 run.Source, cause.Reason, cause.Description);
@@ -97,14 +99,24 @@ internal sealed partial class NymBrokerImpl
     /// </summary>
     private async Task<ProcessResult?> TryPostToDeadLetterAsync(byte[] raw, ProcessingRun run, DeadLetterCause cause, CancellationToken ct)
     {
-        var retry = await PostToDeadLetterEndpointAsync(raw, run.Source, cause, ct);
+        var retry = await PostToDeadLetterEndpointAsync(raw, run, cause, ct);
         if (retry is null) run.MarkDeadLettered();
         return retry;
     }
 
-    /// <summary>Posts to the broker's dead-letter endpoint, or drops when none is configured: null. Otherwise the Retry that keeps it.</summary>
-    private async Task<ProcessResult?> PostToDeadLetterEndpointAsync(byte[] raw, string? sourceEndpoint, DeadLetterCause cause, CancellationToken ct)
+    /// <summary>The received envelope with its <c>deadLetter</c> block, encrypted if it was put together from encrypted parts.</summary>
+    private byte[] CreateDeadLetter(byte[] raw, ProcessingRun run, DeadLetterCause cause)
     {
+        var info = new DeadLetterInfo(cause.Reason, cause.Description, cause.Exception?.GetType().FullName, run.Source, _time.GetUtcNow().UtcDateTime);
+        var envelope = DeadLetterEnvelope.AnnotateWithTrace(raw, info, TraceContext.Outgoing(_tracing.PropagateTraceContext));
+        // Annotated first: bytes that are not an envelope are wrapped in one, which can be protected.
+        return run.PartsWereProtected ? PayloadEnvelope.Protect(envelope, _payloadProtector!, _deadLetterEndpoint!) : envelope;
+    }
+
+    /// <summary>Posts to the broker's dead-letter endpoint, or drops when none is configured: null. Otherwise the Retry that keeps it.</summary>
+    private async Task<ProcessResult?> PostToDeadLetterEndpointAsync(byte[] raw, ProcessingRun run, DeadLetterCause cause, CancellationToken ct)
+    {
+        var sourceEndpoint = run.Source;
         if (_deadLetterEndpoint == null)
         {
             _logger.LogWarning("A message from {Source} is dropped, because no dead-letter endpoint is configured ({Reason}: {Description})",
@@ -119,9 +131,7 @@ internal sealed partial class NymBrokerImpl
         using var activity = StartSendActivity(_deadLetterEndpoint, context: null);
         try
         {
-            var info = new DeadLetterInfo(cause.Reason, cause.Description, cause.Exception?.GetType().FullName, sourceEndpoint, _time.GetUtcNow().UtcDateTime);
-            var envelope = DeadLetterEnvelope.AnnotateWithTrace(raw, info, TraceContext.Outgoing(_tracing.PropagateTraceContext));
-            await SendAsync(_deadLetterEndpoint, dlq, envelope, ct);
+            await SendAsync(_deadLetterEndpoint, dlq, CreateDeadLetter(raw, run, cause), ct);
             RecordDeadLettered(cause.Reason, sourceEndpoint, "broker");
             _logger.LogWarning("Message dead-lettered to endpoint '{Endpoint}' ({Reason}: {Description})", _deadLetterEndpoint, cause.Reason, cause.Description);
             return null;

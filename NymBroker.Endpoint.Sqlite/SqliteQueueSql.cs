@@ -257,6 +257,13 @@ internal static partial class SqliteQueueSql
          WHERE QueueId = $id AND Status = {InProgress} AND AttemptCount = $attempt
         """;
 
+    /// <summary>Replaces the payload of a claimed row, with the same guard as the finalize statement (#254).</summary>
+    internal static string StorePayload(string tableName) => $"""
+        UPDATE {Quote(tableName)}
+           SET Payload = @payload
+         WHERE QueueId = @id AND Status = {InProgress} AND AttemptCount = @attempt
+        """;
+
     internal static string MarkPending(string tableName) => $"""
         UPDATE {Quote(tableName)}
            SET Status = {Pending}, LockedUntilUtc = NULL, LastError = $error, FailedAtUtc = NULL, CompletedAtUtc = NULL

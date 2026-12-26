@@ -37,6 +37,7 @@ public sealed class AggregatorImpl : IAggregator
             else if (!aggregate.IsCompleted)
             {
                 aggregate.Add(part);
+                LogLastPartFirst(part, aggregate);
                 if (_completionCondition.IsComplete(part, aggregate))
                 {
                     aggregate.IsCompleted = true;
@@ -49,6 +50,17 @@ public sealed class AggregatorImpl : IAggregator
         PurgeExpiredIfDue();
 
         return Task.FromResult(result);
+    }
+
+    /// <summary>
+    /// A last part that starts a group: normal when parts are handled at the same time, but also what a part looks like
+    /// that is replayed or redelivered alone after a restart, whose message can never be completed (#254).
+    /// </summary>
+    private void LogLastPartFirst(SplitMessage part, Aggregate aggregate)
+    {
+        if (aggregate.ReceivedCount == 1 && part.GroupSize > 1 && part.CorrelationSequence == part.GroupSize - 1)
+            _logger.LogInformation("The last of {GroupSize} parts of split message {CorrelationId} arrived first. If it was replayed or redelivered on its own, the other parts are gone and the message is discarded after {Window}",
+                part.GroupSize, part.CorrelationId, ExpiryWindow);
     }
 
     public void KeepForRetry(Guid correlationId, byte[] reassembled)

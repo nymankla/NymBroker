@@ -212,6 +212,12 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
         return await cmd.ExecuteNonQueryAsync(ct);
     }
 
+    private async Task StorePayloadAsync(QueueMessage message, CancellationToken ct)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
+        await QueueTableListener.StorePayloadAsync(conn, PostgresQueueSql.StorePayload(_settings.TableName), message, ct);
+    }
+
     private async Task FinalizeAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
     {
         await using var conn = await OpenConnectionAsync(ct);
@@ -294,7 +300,7 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
 
     /// <summary>The shared queue loop over this table, plus waiting for a NOTIFY instead of the full poll interval when idle.</summary>
     private sealed class Listener(PostgresEndPoint owner) : QueueTableListener(owner._name, owner._settings, owner._logger,
-        new QueueTableOperations(owner.FinalizeAndClaimAsync, owner.FinalizeAsync, owner.PromoteDueAsync, owner.DeleteFinishedAsync))
+        new QueueTableOperations(owner.FinalizeAndClaimAsync, owner.FinalizeAsync, owner.PromoteDueAsync, owner.DeleteFinishedAsync, owner.StorePayloadAsync))
     {
         private NpgsqlConnection? _notificationConnection;
 

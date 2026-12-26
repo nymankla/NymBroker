@@ -52,7 +52,7 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
         _deleteCompletedSql = MySqlQueueSql.DeleteCompleted(_table);
         _deleteFailedSql = MySqlQueueSql.DeleteFailed(_table);
         _listener = new QueueTableListener(name, settings, logger,
-            new QueueTableOperations(FinalizeAndClaimAsync, FinalizeAsync, PromoteDueAsync, DeleteFinishedAsync));
+            new QueueTableOperations(FinalizeAndClaimAsync, FinalizeAsync, PromoteDueAsync, DeleteFinishedAsync, StorePayloadAsync));
     }
 
     /// <summary>Dead-letters by marking the row <c>Failed</c> immediately, with the reason in <c>last_error</c>.</summary>
@@ -229,6 +229,12 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
         cmd.Parameters.AddWithValue("@olderThanSeconds", olderThanSeconds);
         cmd.Parameters.AddWithValue("@batchSize", _settings.CleanupBatchSize);
         return await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    private async Task StorePayloadAsync(QueueMessage message, CancellationToken ct)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
+        await QueueTableListener.StorePayloadAsync(conn, MySqlQueueSql.StorePayload(_table), message, ct);
     }
 
     private async Task FinalizeAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
