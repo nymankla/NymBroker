@@ -20,10 +20,10 @@ Use `--json`: the plain `gh issue view <n> --comments` prints nothing in this en
 
 Do not repeat the issue's analysis as fact. Check it:
 
-- Read the code the issue names, and the `CLAUDE.md` of that project's folder.
+- Search first (`rg -n`), then read only the line ranges the issue concerns, not whole files. The `CLAUDE.md` of a project's folder loads by itself when you read a file there; don't open it again.
 - For a bug, find the exact line or generated code that causes it. If the issue's explanation is incomplete or wrong, say so in the plan.
 - For source generators (request delegate generator, JSON), read the generated code: build the project with `-p:EmitCompilerGeneratedFiles=true -p:CompilerGeneratedFilesOutputPath=<scratchpad dir>`.
-- Check whether routes, endpoints or stores that are not named in the issue have the same problem.
+- Check whether routes, endpoints or stores that are not named in the issue have the same problem: search for the pattern and open only the matches.
 
 ## 3. Post the plan as an issue comment
 
@@ -38,11 +38,11 @@ Write it in English, with `gh issue comment <n> --repo nymankla/NymBroker --body
 
 Ask the user first if the fix needs an architectural decision (new project, public API shape, new dependency).
 
-Then give the user the comment link and a short summary. If the cause is a defect in another project (for example dotnet/aspnetcore), say so, but report it there only when the user asks. An upstream report needs a standalone repro that you have run and must not mention NymBroker.
+Then give the user the comment link and a short summary. If the implementation comes next, suggest `/clear` first: the plan comment holds what step 4 needs. If the cause is a defect in another project (for example dotnet/aspnetcore), say so, but report it there only when the user asks. An upstream report needs a standalone repro that you have run and must not mention NymBroker.
 
 ## 4. Implement (when the user asks)
 
-- Follow the plan. If you must leave it, say why in the commit message or in a new issue comment.
+- Start from the plan comment; if it is there, don't repeat step 2. Follow the plan. If you must leave it, say why in the commit message or in a new issue comment.
 - Complete every item of the "Definition of done" in the root `CLAUDE.md`.
 - Commit message: explain why, end with `Fixes #<n>`.
 - After the push, tell the user what the next release needs (changelog, PublicAPI, version level).
