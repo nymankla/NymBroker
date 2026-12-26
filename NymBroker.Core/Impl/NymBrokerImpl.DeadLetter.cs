@@ -3,7 +3,6 @@ using Microsoft.Extensions.Logging;
 using NymBroker.Core.Diagnostics;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Message;
-using NymBroker.Core.Protection;
 
 namespace NymBroker.Core.Impl;
 
@@ -108,9 +107,9 @@ internal sealed partial class NymBrokerImpl
     private byte[] CreateDeadLetter(byte[] raw, ProcessingRun run, DeadLetterCause cause)
     {
         var info = new DeadLetterInfo(cause.Reason, cause.Description, cause.Exception?.GetType().FullName, run.Source, _time.GetUtcNow().UtcDateTime);
-        var envelope = DeadLetterEnvelope.AnnotateWithTrace(raw, info, TraceContext.Outgoing(_tracing.PropagateTraceContext));
+        var envelope = DeadLetterEnvelope.AnnotateWithTrace(raw, info, _tracing.Outgoing);
         // Annotated first: bytes that are not an envelope are wrapped in one, which can be protected.
-        return run.PartsWereProtected ? PayloadEnvelope.Protect(envelope, _payloadProtector!, _endpoints.DeadLetterName!) : envelope;
+        return run.PartsWereProtected ? _protection.Protect(_endpoints.DeadLetterName!, envelope) : envelope;
     }
 
     /// <summary>Posts to the broker's dead-letter endpoint, or drops when none is configured: null. Otherwise the Retry that keeps it.</summary>
@@ -128,7 +127,7 @@ internal sealed partial class NymBrokerImpl
             _logger.LogError("Dead letter endpoint '{Endpoint}' not found", _endpoints.DeadLetterName);
             return new ProcessResult.Retry(Description: $"Dead letter endpoint '{_endpoints.DeadLetterName}' not found.");
         }
-        using var activity = StartSendActivity(_endpoints.DeadLetterName, context: null);
+        using var activity = MessageTracing.StartSendActivity(_endpoints.DeadLetterName, context: null);
         try
         {
             await SendAsync(_endpoints.DeadLetterName, dlq, CreateDeadLetter(raw, run, cause), ct);
@@ -138,7 +137,7 @@ internal sealed partial class NymBrokerImpl
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            RecordSendFailure(activity, ex);
+            MessageTracing.RecordSendFailure(activity, ex);
             _logger.LogError(ex, "Failed to post message to dead letter endpoint '{Endpoint}'; returning Retry to the source endpoint", _endpoints.DeadLetterName);
             return new ProcessResult.Retry(ex);
         }

@@ -12,7 +12,9 @@ internal sealed record ConsumerResilience(string Consumer, TimeSpan? Timeout, Ci
 /// <summary>Raised by the broker when a consumer passes its <see cref="ConsumerOptions.Timeout"/>; settled with reason <c>ConsumerTimedOut</c>.</summary>
 internal sealed class ConsumerTimeoutException(string message, Exception innerException) : TimeoutException(message, innerException);
 
-internal sealed partial class NymBrokerImpl
+/// <summary>Calls a message type's consumer, through the circuit breaker, limits and timeout it was registered with.</summary>
+/// <param name="logger">The broker's logger: the log category stays the broker's, because applications filter on it.</param>
+internal sealed partial class ConsumerInvoker(ConsumerDispatcher consumers, ILogger logger)
 {
     // Message types whose consumer has a timeout, a circuit breaker or a limit. Read for every consumed message.
     private ImmutableDictionary<Type, ConsumerResilience> _consumerResilience = ImmutableDictionary<Type, ConsumerResilience>.Empty;
@@ -21,12 +23,13 @@ internal sealed partial class NymBrokerImpl
     /// How long a stop waits for a running consumer that has a timeout, after cancelling its token: long enough to finish
     /// or clean up, so the message is settled instead of redelivered. Settable for the tests.
     /// </summary>
-    internal TimeSpan ConsumerStopGrace { get; set; } = TimeSpan.FromSeconds(5);
+    public TimeSpan StopGrace { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>The consumer's timeout, breaker and limits for a message type, if it has any.</summary>
-    internal ConsumerResilience? ResilienceFor(Type messageType) => _consumerResilience.GetValueOrDefault(messageType);
+    public ConsumerResilience? ResilienceFor(Type messageType) => _consumerResilience.GetValueOrDefault(messageType);
 
-    private void RegisterConsumerResilience(Type messageType, string serviceKey, ConsumerSettings settings)
+    /// <summary>Gives the consumer of a message type its timeout, breaker and limits (configuration time).</summary>
+    public void Register(Type messageType, string serviceKey, ConsumerSettings settings)
     {
         if (!settings.HasResilience) return;
 
@@ -50,11 +53,11 @@ internal sealed partial class NymBrokerImpl
     /// would be redelivered at once and use up its delivery count. Only the stop token's cancellation ends a wait; the
     /// timeout counts only the call itself.
     /// </summary>
-    private async Task InvokeConsumerAsync(Type messageType, object message, IMessageContext context, CancellationToken ct)
+    public async Task InvokeAsync(Type messageType, object message, IMessageContext context, CancellationToken ct)
     {
         if (!_consumerResilience.TryGetValue(messageType, out var resilience))
         {
-            await _consumerDispatcher.DispatchAsync(messageType, message, context, ct);
+            await consumers.DispatchAsync(messageType, message, context, ct);
             return;
         }
         if (resilience.Breaker is not null)
@@ -102,22 +105,22 @@ internal sealed partial class NymBrokerImpl
 
     /// <summary>
     /// The consumer's token is cancelled at the timeout and at a stop. The broker stops waiting at once at the timeout and
-    /// after <see cref="ConsumerStopGrace"/> at a stop, so a consumer that ignores its token cannot hold the listener; its
+    /// after <see cref="StopGrace"/> at a stop, so a consumer that ignores its token cannot hold the listener; its
     /// task is observed and what it does later is logged.
     /// </summary>
     private async Task DispatchWithinTimeoutAsync(ConsumerResilience resilience, Type messageType, object message, IMessageContext context, CancellationToken ct)
     {
         if (resilience.Timeout is not { } timeout)
         {
-            await _consumerDispatcher.DispatchAsync(messageType, message, context, ct);
+            await consumers.DispatchAsync(messageType, message, context, ct);
             return;
         }
 
         using var timeoutCts = new CancellationTokenSource(timeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
         using var stopWaiting = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token);
-        using var graceOnStop = ct.Register(() => stopWaiting.CancelAfter(ConsumerStopGrace));
-        var call = _consumerDispatcher.DispatchAsync(messageType, message, context, linked.Token);
+        using var graceOnStop = ct.Register(() => stopWaiting.CancelAfter(StopGrace));
+        var call = consumers.DispatchAsync(messageType, message, context, linked.Token);
         try
         {
             await call.WaitAsync(stopWaiting.Token);
@@ -143,10 +146,10 @@ internal sealed partial class NymBrokerImpl
     private void LogAbandonedCallEnded(Task call, string consumer, Type messageType, string reason)
     {
         if (call.IsFaulted)
-            _logger.LogWarning(call.Exception.GetBaseException(),
+            logger.LogWarning(call.Exception.GetBaseException(),
                 "Consumer '{Consumer}' failed after {Reason} stopped the broker waiting for message type {MessageType}", consumer, reason, messageType.Name);
         else
-            _logger.LogDebug("Consumer '{Consumer}' ended {Outcome} after {Reason} stopped the broker waiting for message type {MessageType}",
+            logger.LogDebug("Consumer '{Consumer}' ended {Outcome} after {Reason} stopped the broker waiting for message type {MessageType}",
                 consumer, call.IsCanceled ? "cancelled" : "successfully", reason, messageType.Name);
     }
 
@@ -155,13 +158,13 @@ internal sealed partial class NymBrokerImpl
         switch (state)
         {
             case CircuitState.Open:
-                _logger.LogWarning("Circuit of consumer '{Consumer}' opened: its messages are held for {BreakDuration} before one is tried again", consumer, breakDuration);
+                logger.LogWarning("Circuit of consumer '{Consumer}' opened: its messages are held for {BreakDuration} before one is tried again", consumer, breakDuration);
                 break;
             case CircuitState.HalfOpen:
-                _logger.LogInformation("Circuit of consumer '{Consumer}' is half-open: trying one message", consumer);
+                logger.LogInformation("Circuit of consumer '{Consumer}' is half-open: trying one message", consumer);
                 break;
             default:
-                _logger.LogInformation("Circuit of consumer '{Consumer}' closed: its messages flow again", consumer);
+                logger.LogInformation("Circuit of consumer '{Consumer}' closed: its messages flow again", consumer);
                 break;
         }
     }

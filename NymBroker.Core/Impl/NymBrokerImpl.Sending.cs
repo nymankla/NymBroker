@@ -15,14 +15,14 @@ internal sealed partial class NymBrokerImpl
     public async Task PostAsync<T>(string endpointName, T message, CancellationToken ct = default, int? splitThresholdBytes = null, bool compress = true) where T : class
     {
         var context = NewContext(message, endpointName);
-        using var activity = StartSendActivity(endpointName, context);
+        using var activity = MessageTracing.StartSendActivity(endpointName, context);
         try
         {
-            await PostToEndpointAsync(endpointName, SerializeOutgoing(context), splitThresholdBytes, compress, ct);
+            await PostToEndpointAsync(endpointName, _tracing.SerializeOutgoing(context), splitThresholdBytes, compress, ct);
         }
         catch (Exception ex)
         {
-            RecordSendFailure(activity, ex);
+            MessageTracing.RecordSendFailure(activity, ex);
             throw;
         }
     }
@@ -48,14 +48,14 @@ internal sealed partial class NymBrokerImpl
         // The age checks count from when the message is due: a long deferral must not expire it before its first delivery.
         if (deliverAt.UtcDateTime > context.Created) context.Created = deliverAt.UtcDateTime;
 
-        using var activity = StartSendActivity(endpointName, context);
+        using var activity = MessageTracing.StartSendActivity(endpointName, context);
         try
         {
-            await SendDeferredAsync(endpointName, SerializeOutgoing(context), deliverAt, ct);
+            await SendDeferredAsync(endpointName, _tracing.SerializeOutgoing(context), deliverAt, ct);
         }
         catch (Exception ex)
         {
-            RecordSendFailure(activity, ex);
+            MessageTracing.RecordSendFailure(activity, ex);
             throw;
         }
     }
@@ -77,7 +77,7 @@ internal sealed partial class NymBrokerImpl
     {
         var context = NewContext(message);
         // In process: the envelope carries the caller's context, so the process activity is its child.
-        var result = await ProcessAsync(SerializeOutgoing(context), null, ct);
+        var result = await ProcessAsync(_tracing.SerializeOutgoing(context), null, ct);
 
         // An in-process publish has no transport to redeliver it, so a Retry (e.g. a filter threw, or the
         // dead-letter endpoint failed) surfaces to the caller, as it did before ProcessAsync returned results.
@@ -102,14 +102,14 @@ internal sealed partial class NymBrokerImpl
         var endpoint = ResolvePostTarget(endpointName);   // unknown / read-only throw before anything is sent
         if (batch.Count == 0) return;
 
-        using var activity = StartSendActivity(endpointName, context: null, batch.Count);   // one for the batch; every envelope carries it
+        using var activity = MessageTracing.StartSendActivity(endpointName, context: null, batch.Count);   // one for the batch; every envelope carries it
         var wire = new List<byte[]>(batch.Count);
         foreach (var message in batch)
         {
             var context = NewContext(message, endpointName);
             if (correlationId.HasValue) context.CorrelationId = correlationId.Value;
 
-            wire.AddRange(ToWireMessages(endpointName, SerializeOutgoing(context), splitThresholdBytes, compress));
+            wire.AddRange(ToWireMessages(endpointName, _tracing.SerializeOutgoing(context), splitThresholdBytes, compress));
         }
 
         try
@@ -118,7 +118,7 @@ internal sealed partial class NymBrokerImpl
         }
         catch (Exception ex)
         {
-            RecordSendFailure(activity, ex);
+            MessageTracing.RecordSendFailure(activity, ex);
             throw;
         }
         LogPostedBatch(batch.Count, wire.Count, endpointName);
@@ -191,12 +191,12 @@ internal sealed partial class NymBrokerImpl
     }
 
     // Every send to an endpoint goes through SendAsync / SendBatchAsync / SendDeferredAsync, so its output transformer or
-    // payload protection sees all of them; every write goes through WriteAsync / WriteBatchAsync / WriteDeferredAsync, so
+    // payload protection sees all of them; every write goes through the EndpointWriter, so
     // its send limit covers all of them.
     private Task SendAsync(string name, IEndPoint endpoint, byte[] envelope, CancellationToken ct)
     {
         var output = ToEndpointFormat(name, envelope);
-        return output == null ? Task.CompletedTask : WriteAsync(name, endpoint, output, ct);
+        return output == null ? Task.CompletedTask : _writer.WriteAsync(name, endpoint, output, ct);
     }
 
     /// <summary>
@@ -206,7 +206,7 @@ internal sealed partial class NymBrokerImpl
     private byte[]? ToEndpointFormat(string name, byte[] envelope)
         => _outputTransformers.TryGetValue(name, out var transformer)
             ? Transform(transformer, name, envelope)
-            : ProtectFor(name, envelope);
+            : _protection.ProtectFor(name, envelope);
 
     private async Task SendDeferredAsync(string name, byte[] envelope, DateTimeOffset deliverAt, CancellationToken ct)
     {
@@ -219,7 +219,7 @@ internal sealed partial class NymBrokerImpl
         {
             try
             {
-                await WriteDeferredAsync(name, deferred, output, deliverAt, ct);
+                await _writer.WriteDeferredAsync(name, deferred, output, deliverAt, ct);
                 return;
             }
             catch (NotSupportedException ex)
@@ -230,17 +230,17 @@ internal sealed partial class NymBrokerImpl
 
         ct.ThrowIfCancellationRequested();
         if (deliverAt <= _time.GetUtcNow())
-            await WriteAsync(name, endpoint, output, ct);
+            await _writer.WriteAsync(name, endpoint, output, ct);
         else
             HoldUntilDue(name, endpoint, output, deliverAt);
     }
 
     private Task SendBatchAsync(string name, IEndPoint endpoint, IReadOnlyList<byte[]> envelopes, CancellationToken ct)
     {
-        if (!_outputTransformers.ContainsKey(name) && !_protectedEndpoints.Contains(name))
-            return WriteBatchAsync(name, endpoint, envelopes, ct);
+        if (!_outputTransformers.ContainsKey(name) && !_protection.Protects(name))
+            return _writer.WriteBatchAsync(name, endpoint, envelopes, ct);
         var output = envelopes.Select(e => ToEndpointFormat(name, e)).OfType<byte[]>().ToList();
-        return output.Count == 0 ? Task.CompletedTask : WriteBatchAsync(name, endpoint, output, ct);
+        return output.Count == 0 ? Task.CompletedTask : _writer.WriteBatchAsync(name, endpoint, output, ct);
     }
 
     private byte[]? Transform(IOutputTransformer transformer, string name, byte[] envelope)
@@ -284,7 +284,7 @@ internal sealed partial class NymBrokerImpl
         if (_outputTransformers.ContainsKey(name))
             throw new InvalidOperationException(
                 $"Endpoint '{name}' has an output transformer, so its messages cannot be split: the parts would not be in the destination's format.");
-        var whole = ProtectFor(name, message);
+        var whole = _protection.ProtectFor(name, message);
         if (whole.Length <= threshold) return [whole];
 
         var (payload, compressionName) = compress ? TryCompress(message) : (message, null);
@@ -325,7 +325,7 @@ internal sealed partial class NymBrokerImpl
 
     /// <summary>One part as it is written to the endpoint: its envelope, protected when the endpoint protects payloads.</summary>
     private byte[] WirePart(PartTarget target, SplitMessage part)
-        => ProtectFor(target.Endpoint, SerializeOutgoing(new MessageContext<SplitMessage>
+        => _protection.ProtectFor(target.Endpoint, _tracing.SerializeOutgoing(new MessageContext<SplitMessage>
         {
             Message = part,
             Address = EndpointAddress.Create(target.Endpoint),

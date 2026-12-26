@@ -4,7 +4,6 @@ using Microsoft.Extensions.Logging;
 using NymBroker.Core.Aggregator;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Endpoint.Queue;
-using NymBroker.Core.Protection;
 using NymBroker.Core.Serialize;
 using NymBroker.Core.Splitter;
 
@@ -96,7 +95,7 @@ internal sealed partial class NymBrokerImpl
         if (!run.PartsWereProtected) return whole;
         try
         {
-            return PayloadEnvelope.Protect(whole, _payloadProtector!, run.Source!);
+            return _protection.Protect(run.Source!, whole);
         }
         catch (Exception ex)
         {

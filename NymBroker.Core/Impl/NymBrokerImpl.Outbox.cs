@@ -14,7 +14,7 @@ internal sealed partial class NymBrokerImpl
         if (deliverAt is { } due && due.UtcDateTime > context.Created) context.Created = due.UtcDateTime;
 
         // The context of the caller (e.g. the web request) that writes the message: the consumer continues its trace.
-        return new OutboxMessage(endpointName, SerializeOutgoing(context), deliverAt);
+        return new OutboxMessage(endpointName, _tracing.SerializeOutgoing(context), deliverAt);
     }
 
     internal OutboxMessage CreateRawOutboxMessage(string endpointName, ReadOnlyMemory<byte> message)
