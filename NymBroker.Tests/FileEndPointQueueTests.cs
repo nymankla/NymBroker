@@ -7,7 +7,7 @@ using NymBroker.Core.Endpoint.File;
 
 namespace NymBroker.Tests;
 
-/// <summary>Which files the File endpoint queues for its reader, and how it treats one it can't open.</summary>
+/// <summary>Which files the File endpoint queues for its reader, how it treats one it can't open, and how it writes its own.</summary>
 public sealed class FileEndPointQueueTests : IDisposable
 {
     private readonly string _folder = Directory.CreateTempSubdirectory("nymbroker-file-queue-").FullName;
@@ -18,8 +18,8 @@ public sealed class FileEndPointQueueTests : IDisposable
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
-    private FileEndPoint CreateEndPoint(TimeSpan pollInterval) => new("Files",
-        new FileSettings { ReadPath = _folder, PostPath = _folder, IsAbsolutePath = true, PollInterval = pollInterval }, _logger);
+    private FileEndPoint CreateEndPoint(TimeSpan pollInterval, string searchPattern = "*.json") => new("Files",
+        new FileSettings { ReadPath = _folder, PostPath = _folder, IsAbsolutePath = true, PollInterval = pollInterval, SearchPattern = searchPattern }, _logger);
 
     private void Write(string name, string content) => File.WriteAllText(Path.Combine(_folder, name), content);
 
@@ -88,5 +88,88 @@ public sealed class FileEndPointQueueTests : IDisposable
 
         Assert.Equal(["content"], _handled);
         Assert.Contains(_logger.Entries, e => e.Message.StartsWith("Retrying file read", StringComparison.Ordinal));
+    }
+
+    // #273: the way for another program to hand over a complete file. The watcher only listened for new files.
+    [Theory]
+    [InlineData("*.json")]
+    [InlineData("*")]
+    [InlineData("order?.*")]
+    public async Task AFileRenamedIntoThePattern_IsHandledOnce_WithoutPolling(string searchPattern)
+    {
+        var endpoint = CreateEndPoint(TimeSpan.Zero, searchPattern);
+        await endpoint.StartListeningAsync(Handler(TimeSpan.Zero), Ct);
+
+        Write("order1.json.nymbroker-tmp", "complete");
+        File.Move(Path.Combine(_folder, "order1.json.nymbroker-tmp"), Path.Combine(_folder, "order1.json"));
+        await HandledAsync(1);
+        await Task.Delay(200, Ct);   // the endpoint's own rename to .processed is reported too
+        await endpoint.StopListeningAsync();
+
+        Assert.Equal(["complete"], _handled);
+    }
+
+    [Fact]
+    public async Task ARenameOutOfThePattern_IsNotHandled()
+    {
+        Write("later.txt", "x");
+        var endpoint = CreateEndPoint(TimeSpan.Zero);
+        await endpoint.StartListeningAsync(Handler(TimeSpan.Zero), Ct);
+
+        File.Move(Path.Combine(_folder, "later.txt"), Path.Combine(_folder, "later.md"));
+        Write("next.json", "next");
+        await HandledAsync(1);
+        await endpoint.StopListeningAsync();
+
+        Assert.Equal(["next"], _handled);
+    }
+
+    [Fact]
+    public async Task APatternThatMatchesEverything_SkipsHandledAndUnfinishedFiles()
+    {
+        Write("old.processed", "handled before");
+        Write("half.json.nymbroker-tmp", "hal");
+        Write("new.json", "new");
+        var endpoint = CreateEndPoint(TimeSpan.FromMilliseconds(20), "*");
+
+        await endpoint.StartListeningAsync(Handler(TimeSpan.Zero), Ct);
+        await HandledAsync(1);
+        await Task.Delay(200, Ct);   // several scans
+        await endpoint.StopListeningAsync();
+        await foreach (var content in endpoint.ReadAsync(Ct)) _handled.Enqueue(content);
+
+        Assert.Equal(["new"], _handled);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APostedFile_GetsItsNameOnlyWhenItIsComplete(bool deferred)
+    {
+        var endpoint = CreateEndPoint(TimeSpan.Zero);
+        var events = new ConcurrentQueue<WatcherChangeTypes>();
+        using var watcher = new FileSystemWatcher(_folder, "*.json") { NotifyFilter = NotifyFilters.FileName, EnableRaisingEvents = true };
+        watcher.Created += (_, e) => events.Enqueue(e.ChangeType);
+        watcher.Renamed += (_, e) => events.Enqueue(e.ChangeType);
+
+        if (deferred) await endpoint.PostDeferredAsync("message"u8.ToArray(), DateTimeOffset.UtcNow.AddHours(1), Ct);
+        else await endpoint.PostAsync("message"u8.ToArray(), Ct);
+        await TestWait.UntilAsync(() => Task.FromResult(!events.IsEmpty));
+
+        Assert.Equal([WatcherChangeTypes.Renamed], events);
+        Assert.Equal("message", File.ReadAllText(Assert.Single(Directory.GetFiles(_folder))));
+    }
+
+    [Fact]
+    public async Task APostThatFails_Throws_AndLeavesNoFile()
+    {
+        var endpoint = CreateEndPoint(TimeSpan.Zero);
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => endpoint.PostAsync("message"u8.ToArray(), cancelled.Token));
+
+        Assert.Empty(Directory.GetFiles(_folder));
+        Assert.Empty(_logger.Entries);
     }
 }

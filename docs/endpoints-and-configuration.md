@@ -131,6 +131,12 @@ The endpoints and stores the builder registers share their connections (#138):
 
 An endpoint or store constructed directly (`new PostgresEndPoint(...)`) keeps a connection or pool of its own.
 
+### File notes
+
+- **Writing files for a File endpoint.** Another program should write a file under a name that doesn't match `SearchPattern` (default `*.json`), such as `order.json.part`, and rename it when it is complete. The rename must stay within one file system. On Linux, the endpoint may otherwise read a file that is still being written: it handles the first part and never sees the rest. On Windows, a file that is still open can't be taken, so the endpoint waits for it. Up to 0.36.0, a file renamed within the folder was found only by the periodic scan (`PollInterval`, default 5 s).
+- **Files the endpoint writes** get their final name only when they are complete. Until then the name ends in `.nymbroker-tmp`. A process that is killed during a write can leave such a file behind; it can be deleted.
+- **Names it never reads.** A handled file is renamed to `.processed`. Files that end in `.processed` or `.nymbroker-tmp` are skipped, whatever `SearchPattern` is.
+
 ### Amazon SQS notes
 
 - **Sample:** [NymBroker.AwsSqsSample](../samples/NymBroker.AwsSqsSample) shows a failed queue and a FIFO queue.
