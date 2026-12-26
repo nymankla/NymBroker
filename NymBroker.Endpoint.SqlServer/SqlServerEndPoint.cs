@@ -123,7 +123,7 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
         // is a single round trip instead of three (BeginTransaction, execute, Commit).
         await using var conn = await OpenConnectionAsync(ct);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = _finalizeAndClaimSql;
+        cmd.CommandText = FinalizeAndClaimSql(outcomes);
         AddItemsParameter(cmd, outcomes);
         cmd.Parameters.Add("@batchSize", SqlDbType.Int).Value = _settings.BatchSize;
         cmd.Parameters.Add("@leaseTimeout", SqlDbType.Int).Value = LeasedQueueListener.GetLeaseTimeoutSeconds(_settings);
@@ -146,6 +146,12 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
 
         return claimed;
     }
+
+    /// <summary>The usual statement, or the slower one that takes back attempts when messages were given back unhandled (#271).</summary>
+    private string FinalizeAndClaimSql(IReadOnlyList<QueueMessageOutcome> outcomes)
+        => outcomes.Any(static o => o is QueueMessageOutcome.RetryLater { Error: null })
+            ? SqlServerQueueSql.FinalizeAndClaim(_settings.TableName, takeBackAttempts: true)
+            : _finalizeAndClaimSql;
 
     private async Task<int> PromoteDueAsync(CancellationToken ct)
     {

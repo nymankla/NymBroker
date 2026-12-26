@@ -269,7 +269,7 @@ internal static class MySqlQueueSql
     /// <summary>
     /// Writes mixed outcomes in one UPDATE joined to <c>JSON_TABLE(@items)</c> (<c>{"id","attempt","status","error"}</c>);
     /// each row is found by primary key. The guard <c>status = InProgress AND attempt_count = attempt</c> makes a late
-    /// write from a poller whose lease expired a no-op.
+    /// write from a poller whose lease expired a no-op. A row that goes back to Pending without an error was not handled (#271), so the attempt that the claim counted is taken back.
     /// </summary>
     private static string FinalizeStatement(string table) => $"""
         UPDATE {table} AS target
@@ -283,7 +283,8 @@ internal static class MySqlQueueSql
                target.locked_until_utc = NULL,
                target.completed_at_utc = IF(source.status = {Completed}, UTC_TIMESTAMP(6), NULL),
                target.failed_at_utc    = IF(source.status = {Failed}, UTC_TIMESTAMP(6), NULL),
-               target.last_error       = source.error
+               target.last_error       = source.error,
+               target.attempt_count    = target.attempt_count - IF(source.status = {Pending} AND source.error IS NULL, 1, 0)
          WHERE target.status = {InProgress}
            AND target.attempt_count = source.attempt;
         """;

@@ -14,11 +14,12 @@ public sealed class PostgresFailedMessageTests : FailedMessageContractTests<Post
     protected override void RequireDatabase()
         => Assert.SkipUnless(!string.IsNullOrWhiteSpace(ConnectionString), $"Set {ConnectionStringVariable} to run PostgreSQL integration tests.");
 
-    protected override PostgresEndPoint CreateEndPoint(int maxRetryCount) => new("replay", new PostgresSettings
+    protected override PostgresEndPoint CreateEndPoint(int maxRetryCount, TimeSpan lease) => new("replay", new PostgresSettings
     {
         ConnectionString = ConnectionString!,
         TableName = _table,
         MaxRetryCount = maxRetryCount,
+        LeaseTimeout = lease,
         PollInterval = TimeSpan.FromMilliseconds(20)
     }, NullLogger<PostgresEndPoint>.Instance);
 

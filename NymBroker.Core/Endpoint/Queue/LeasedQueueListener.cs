@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 
 namespace NymBroker.Core.Endpoint.Queue;
@@ -13,6 +14,9 @@ namespace NymBroker.Core.Endpoint.Queue;
 /// so an implementation can use one round trip and one commit per batch;</item>
 /// <item>handles the messages of a batch one at a time, or up to <see cref="ILeasedQueueSettings.MaxConcurrentCalls"/>
 /// at once; the next batch is claimed when the whole batch is done;</item>
+/// <item>starts no more messages of a batch once half of its lease has passed: the rest go back to Pending unhandled
+/// (<see cref="QueueMessageOutcome.RetryLater"/> without an error), before another poller can claim what this one is
+/// working on;</item>
 /// <item>turns each <see cref="ProcessResult"/> into an outcome: Completed; DeadLetter → Failed at once; Retry (or a
 /// handler exception) → Pending, or Failed once <see cref="ILeasedQueueSettings.MaxRetryCount"/> is reached;</item>
 /// <item>on stop, writes the outcomes of messages already handled (<see cref="FinalizeAsync"/>, 10 s timeout); messages
@@ -21,7 +25,7 @@ namespace NymBroker.Core.Endpoint.Queue;
 /// so a slow delete doesn't hold up messages (<see cref="DeleteFinishedAsync"/>).</item>
 /// </list>
 /// Failures are logged, never swallowed: poll errors at Error (the loop continues), a dead loop at Critical,
-/// a failed shutdown write at Warning.
+/// a failed shutdown write and a batch that outlasted its lease at Warning.
 /// </summary>
 public abstract class LeasedQueueListener
 {
@@ -35,6 +39,7 @@ public abstract class LeasedQueueListener
 
     // Read once: the batch loop must not change shape while it runs.
     private readonly int _maxConcurrentCalls;
+    private readonly TimeSpan _lease;
     private CancellationTokenSource? _listeningCts;
     private Task? _loop;
     private Task? _cleanup;
@@ -50,6 +55,7 @@ public abstract class LeasedQueueListener
         Settings = settings;
         Logger = logger;
         _maxConcurrentCalls = settings.MaxConcurrentCalls;
+        _lease = TimeSpan.FromSeconds(GetLeaseTimeoutSeconds(settings));
     }
 
     protected string EndpointName { get; }
@@ -170,6 +176,9 @@ public abstract class LeasedQueueListener
     /// <summary>When the next promotion of due deferred messages is due (<see cref="Environment.TickCount64"/>); only the loop uses it.</summary>
     private long _nextPromotion;
 
+    /// <summary>When the current batch's claim was sent (<see cref="Stopwatch.GetTimestamp"/>), so its lease ends no earlier than this plus the lease; set by the loop between batches.</summary>
+    private long _claimSent;
+
     /// <summary>
     /// One pass: promote due deferred messages, write the previous outcomes and claim a batch in one call, then handle
     /// the batch. Returns how many were claimed (0 after a logged error), or null when stopping.
@@ -182,10 +191,7 @@ public abstract class LeasedQueueListener
             if (Environment.TickCount64 >= _nextPromotion)
                 _nextPromotion = await PromoteAndGetNextTimeAsync(token);
 
-            var batch = await FinalizeAndClaimAsync(outcomes, token);
-            outcomes.Clear();   // committed together with the claim
-            await HandleBatchAsync(handler, batch, outcomes, token);
-            return batch.Count;
+            return await ClaimAndHandleAsync(handler, outcomes, token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -205,6 +211,17 @@ public abstract class LeasedQueueListener
         }
     }
 
+    private async Task<int> ClaimAndHandleAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler,
+        List<QueueMessageOutcome> outcomes, CancellationToken token)
+    {
+        _claimSent = Stopwatch.GetTimestamp();
+        var batch = await FinalizeAndClaimAsync(outcomes, token);
+        outcomes.Clear();   // committed together with the claim
+        await HandleBatchAsync(handler, batch, outcomes, token);
+        LogSlowBatch(batch.Count, outcomes);
+        return batch.Count;
+    }
+
     private Task HandleBatchAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler,
         IReadOnlyList<QueueMessage> batch, List<QueueMessageOutcome> outcomes, CancellationToken token)
         => _maxConcurrentCalls > 1 && batch.Count > 1
@@ -215,9 +232,9 @@ public abstract class LeasedQueueListener
     private async Task HandleInOrderAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler,
         IReadOnlyList<QueueMessage> batch, List<QueueMessageOutcome> outcomes, CancellationToken token)
     {
-        foreach (var message in batch)
+        for (var i = 0; i < batch.Count; i++)
         {
-            if (await TryHandleAsync(handler, message, token) is not { } outcome) return;
+            if (await TryHandleAsync(handler, batch, i, token) is not { } outcome) return;
             outcomes.Add(outcome);
         }
     }
@@ -232,18 +249,26 @@ public abstract class LeasedQueueListener
         var handled = new QueueMessageOutcome?[batch.Count];
         // Not the stop token: the outcomes of messages already handled must still be collected.
         await Parallel.ForAsync(0, batch.Count, new ParallelOptions { MaxDegreeOfParallelism = _maxConcurrentCalls },
-            async (i, _) => handled[i] = await TryHandleAsync(handler, batch[i], token));
+            async (i, _) => handled[i] = await TryHandleAsync(handler, batch, i, token));
 
         foreach (var outcome in handled)
             if (outcome is { } written)
                 outcomes.Add(written);
     }
 
-    /// <summary>The message's outcome, or null if the listener is stopping and the message was not handled.</summary>
+    /// <summary>
+    /// The message's outcome, or null if the listener is stopping and the message was not handled. When half the lease has
+    /// passed the message is given back instead (#271): the other half is for the messages already started. The first
+    /// message of a batch always starts, or a slow claim could keep the queue from ever moving.
+    /// </summary>
     private async Task<QueueMessageOutcome?> TryHandleAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler,
-        QueueMessage message, CancellationToken token)
+        IReadOnlyList<QueueMessage> batch, int index, CancellationToken token)
     {
         if (token.IsCancellationRequested) return null;
+
+        var message = batch[index];
+        if (index > 0 && Stopwatch.GetElapsedTime(_claimSent) >= _lease / 2)
+            return new QueueMessageOutcome.RetryLater(message, Error: null);
         try
         {
             return ToOutcome(message, await EndpointHandler.InvokeAsync(handler, message.Payload, Logger, EndpointName, token));
@@ -252,6 +277,24 @@ public abstract class LeasedQueueListener
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// A batch that outlasted its lease is a Warning: another instance may have claimed the same messages, and the
+    /// outcomes of those are not written. Giving messages back in time harms nothing, so that is Debug.
+    /// </summary>
+    private void LogSlowBatch(int claimed, List<QueueMessageOutcome> outcomes)
+    {
+        var elapsed = Stopwatch.GetElapsedTime(_claimSent);
+        if (claimed == 0 || elapsed < _lease / 2) return;
+
+        var givenBack = outcomes.Count(static o => o is QueueMessageOutcome.RetryLater { Error: null });
+        if (elapsed >= _lease)
+            Logger.LogWarning("A batch of {Count} message(s) on endpoint '{Name}' took {Elapsed}, longer than its lease of {Lease}: another instance may have handled the same messages again. Raise LeaseTimeout to at least twice the time one message takes",
+                claimed - givenBack, EndpointName, elapsed, _lease);
+        else if (givenBack > 0)
+            Logger.LogDebug("Endpoint '{Name}' gave {GivenBack} of {Count} claimed message(s) back unhandled, because half of the lease of {Lease} had passed",
+                EndpointName, givenBack, claimed, _lease);
     }
 
     /// <summary>Releases what the loop used, then writes the outcomes of messages already handled.</summary>
@@ -365,7 +408,8 @@ public abstract class LeasedQueueListener
         ProcessResult.Completed => new QueueMessageOutcome.Completed(message),
         ProcessResult.DeadLetter dead => DeadLettered(WithPayload(message, dead.WholeMessage), result),
         ProcessResult.Retry retry when message.AttemptCount >= Settings.MaxRetryCount => RetriesExhausted(WithPayload(message, retry.WholeMessage), result),
-        ProcessResult.Retry => new QueueMessageOutcome.RetryLater(message, result.FailureText)
+        // Never without a text: that would mean "not handled", and the attempt would not be counted.
+        ProcessResult.Retry => new QueueMessageOutcome.RetryLater(message, result.FailureText ?? "Retry requested without a description")
     };
 
     /// <summary>The message to keep as failed: a split message's last part becomes the whole message (#254).</summary>

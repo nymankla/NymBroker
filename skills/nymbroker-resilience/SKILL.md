@@ -55,14 +55,14 @@ The options apply to every message type of the consumer. Registering the same co
 **Circuit breaker.** When open, the broker **holds** the message (the listener waits) instead of failing it, so nothing is dead-lettered or counted against the transport's retries. After `BreakDuration` one trial message decides. Consequences to tell the user:
 
 - Other message types on the same endpoint wait too. Give a fragile consumer its own endpoint/queue if that matters.
-- A held message is still leased/locked: keep `BreakDuration` **below** the SQL `LeaseTimeout` (5 min), Service Bus lock, SQS visibility timeout or RabbitMQ `consumer_timeout`, and below the idempotency store's claim lease.
+- A held message is still leased/locked: keep `BreakDuration` **below** half of the SQL `LeaseTimeout` (5 min), Service Bus lock, SQS visibility timeout or RabbitMQ `consumer_timeout`, and below the idempotency store's claim lease.
 - An open circuit does **not** make the health check unhealthy (by design). Watch the metric or `Describe()` / the dashboard instead.
 
-**Rate and concurrency limits.** Over the limit a message **waits, never fails**. They are per process: 3 instances × 50/s = 150/s, so divide by the instance count. The whole claimed batch / prefetch must get through the limit within the lease:
+**Rate and concurrency limits.** Over the limit a message **waits, never fails**. They are per process: 3 instances × 50/s = 150/s, so divide by the instance count. The messages must get through the limit within the lease:
 
 | Transport | Keep roughly |
 |---|---|
-| SQL queue tables | `BatchSize` / rate < `LeaseTimeout` (5 min) |
+| SQL queue tables | `MaxConcurrentCalls` / rate < half of `LeaseTimeout` (5 min); messages not started by then go back to the queue |
 | RabbitMQ | `PrefetchCount` / rate < `consumer_timeout` (30 min) |
 | Azure Service Bus | `MaxConcurrentCalls` / rate < `MaxAutoLockRenewalDuration`; keep `PrefetchCount` low |
 | Amazon SQS | `MaxNumberOfMessages` / rate < visibility timeout |

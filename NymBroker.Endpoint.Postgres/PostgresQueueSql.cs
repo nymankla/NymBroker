@@ -309,7 +309,7 @@ internal static class PostgresQueueSql
     /// <summary>
     /// Writes the outcome of a processed batch in one statement (any mix of Completed / back to Pending / Failed).
     /// Only rows still InProgress with the same attempt number are updated, so a poller whose lease expired cannot
-    /// overwrite a row another poller has re-claimed.
+    /// overwrite a row another poller has re-claimed. A row that goes back to Pending without an error was not handled (#271), so the attempt that the claim counted is taken back.
     /// </summary>
     internal static string FinalizeMessages(string tableName)
     {
@@ -320,7 +320,8 @@ internal static class PostgresQueueSql
                 locked_until_utc = NULL,
                 completed_at_utc = CASE WHEN source.status = {Completed} THEN NOW() ELSE NULL END,
                 failed_at_utc = CASE WHEN source.status = {Failed} THEN NOW() ELSE NULL END,
-                last_error = source.error
+                last_error = source.error,
+                attempt_count = target.attempt_count - CASE WHEN source.status = {Pending} AND source.error IS NULL THEN 1 ELSE 0 END
             FROM unnest(@queueIds, @attempts, @statuses, @errors) AS source(queue_id, attempt, status, error)
             WHERE target.queue_id = source.queue_id
               AND target.status = {InProgress}

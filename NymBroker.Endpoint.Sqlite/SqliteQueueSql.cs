@@ -264,9 +264,10 @@ internal static partial class SqliteQueueSql
          WHERE QueueId = @id AND Status = {InProgress} AND AttemptCount = @attempt
         """;
 
+    /// <summary>Without an error the message was not handled (#271), so the attempt that the claim counted is taken back.</summary>
     internal static string MarkPending(string tableName) => $"""
         UPDATE {Quote(tableName)}
-           SET Status = {Pending}, LockedUntilUtc = NULL, LastError = $error, FailedAtUtc = NULL, CompletedAtUtc = NULL
+           SET Status = {Pending}, AttemptCount = AttemptCount - ($error IS NULL), LockedUntilUtc = NULL, LastError = $error, FailedAtUtc = NULL, CompletedAtUtc = NULL
          WHERE QueueId = $id AND Status = {InProgress} AND AttemptCount = $attempt
         """;
 }

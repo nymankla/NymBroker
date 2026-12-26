@@ -12,7 +12,11 @@ public interface ILeasedQueueSettings
     /// <summary>How long to wait after a poll that found no messages. While messages are waiting, batches are claimed back to back.</summary>
     TimeSpan PollInterval { get; }
 
-    /// <summary>How long a claimed message stays locked; afterwards another poller may claim it again.</summary>
+    /// <summary>
+    /// How long a claimed message stays locked; afterwards another poller may claim it again. When half of it has passed,
+    /// the messages of the batch that have not started go back to the queue, so it must be at least twice the time one
+    /// message takes.
+    /// </summary>
     TimeSpan LeaseTimeout { get; }
 
     /// <summary>Attempts (claims) before a message that keeps failing is marked <see cref="QueueMessageStatus.Failed"/>.</summary>
@@ -43,8 +47,8 @@ public interface ILeasedQueueSettings
     /// <summary>
     /// How many messages of a claimed batch are handled at the same time (at least 1). Above 1, messages finish in any
     /// order and a consumer's shared state must be thread-safe; the real number is at most <see cref="BatchSize"/>.
-    /// The next batch is claimed when the whole batch is done, so <see cref="LeaseTimeout"/> must cover
-    /// about <see cref="BatchSize"/> × handling time / this value.
+    /// The next batch is claimed when the whole batch is done, or when half of <see cref="LeaseTimeout"/> has passed and
+    /// the messages already started are done.
     /// </summary>
     int MaxConcurrentCalls => 1;
 }
@@ -76,7 +80,11 @@ public union QueueMessageOutcome(QueueMessageOutcome.Completed, QueueMessageOutc
     /// <summary>Handled: the row becomes <see cref="QueueMessageStatus.Completed"/>.</summary>
     public sealed record Completed(QueueMessage Message);
 
-    /// <summary>Failed, attempts left: the row goes back to <see cref="QueueMessageStatus.Pending"/> with the error in <c>last_error</c>.</summary>
+    /// <summary>
+    /// Failed, attempts left: the row goes back to <see cref="QueueMessageStatus.Pending"/> with the error in <c>last_error</c>.
+    /// Without an <see cref="Error"/> the message was not handled at all, because its lease was running out: lower the row's
+    /// attempt count by one, or the claim counts as an attempt.
+    /// </summary>
     public sealed record RetryLater(QueueMessage Message, string? Error);
 
     /// <summary>
