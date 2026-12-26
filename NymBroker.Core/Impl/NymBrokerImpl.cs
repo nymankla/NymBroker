@@ -41,17 +41,17 @@ internal sealed partial class NymBrokerImpl : INymBroker
     private ImmutableArray<TopicContext> _topics = [];
     // Message types whose consumer was registered with RetryOnFailure = false.
     private ImmutableHashSet<Type> _noRetryMessageTypes = ImmutableHashSet<Type>.Empty;
-    private FrozenDictionary<string, IInputTransformer> _endpointTransformers = EmptyRegistry<IInputTransformer>();
+    private FrozenDictionary<string, IInputTransformer> _endpointTransformers = Registry.Empty<IInputTransformer>();
     private IInputTransformer? _globalInputTransformer;
-    private FrozenDictionary<string, IOutputTransformer> _outputTransformers = EmptyRegistry<IOutputTransformer>();
-    private string? _deadLetterEndpoint;
+    private FrozenDictionary<string, IOutputTransformer> _outputTransformers = Registry.Empty<IOutputTransformer>();
     private TimeSpan? _maxMessageAge;
 
     /// <summary>Default for <see cref="SetMaxSplitMessageSize"/>: 64 MiB.</summary>
     internal const int DefaultMaxSplitMessageBytes = 64 * 1024 * 1024;
     private int _maxSplitMessageBytes = DefaultMaxSplitMessageBytes;
 
-    private FrozenDictionary<string, IEndPoint> _endpoints = EmptyRegistry<IEndPoint>();
+    private readonly EndpointRegistry _endpoints = new();
+    private readonly BrokerHealthChecker _health;
 
     public NymBrokerImpl(
         MessageSerializerJson serializer,
@@ -71,6 +71,7 @@ internal sealed partial class NymBrokerImpl : INymBroker
         _subscriberDispatcher = subscriberDispatcher;
         _logger = logger;
         _schedules = new ScheduledActionRunner(logger);
+        _health = new BrokerHealthChecker(_endpoints, logger);
         // Optional, trailing parameters: keeps existing positional constructor call sites
         // (tests that new-up NymBrokerImpl directly) source-compatible.
         _splitter = splitter ?? new SplitterImpl();
@@ -78,17 +79,11 @@ internal sealed partial class NymBrokerImpl : INymBroker
         _time = timeProvider ?? TimeProvider.System;
     }
 
-    private static FrozenDictionary<string, T> EmptyRegistry<T>()
-        => new Dictionary<string, T>().ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
-
-    private static FrozenDictionary<string, T> WithItem<T>(FrozenDictionary<string, T> registry, string key, T value)
-        => new Dictionary<string, T>(registry, registry.Comparer) { [key] = value }.ToFrozenDictionary(registry.Comparer);
-
     // --- Configuration (called during startup before StartAsync) ---
 
     public void AddEndpoint(string name, IEndPoint endpoint)
     {
-        _endpoints = WithItem(_endpoints, name, endpoint);
+        _endpoints.Add(name, endpoint);
 
         if (endpoint is not IDeferredEndPoint && endpoint.Mode != EndpointMode.ReadOnly)
             _logger.LogWarning(
@@ -130,7 +125,7 @@ internal sealed partial class NymBrokerImpl : INymBroker
         if (endpoint == null)
             _globalInputTransformer = transformer;
         else
-            _endpointTransformers = WithItem(_endpointTransformers, endpoint, transformer);
+            _endpointTransformers = Registry.With(_endpointTransformers, endpoint, transformer);
         return this;
     }
 
@@ -139,13 +134,13 @@ internal sealed partial class NymBrokerImpl : INymBroker
     {
         ArgumentNullException.ThrowIfNull(transformer);
         ArgumentException.ThrowIfNullOrEmpty(endpoint);
-        _outputTransformers = WithItem(_outputTransformers, endpoint, transformer);
+        _outputTransformers = Registry.With(_outputTransformers, endpoint, transformer);
         return this;
     }
 
     public INymBroker SetDeadLetterEndpoint(string endpointName)
     {
-        _deadLetterEndpoint = endpointName;
+        _endpoints.DeadLetterName = endpointName;
         return this;
     }
 

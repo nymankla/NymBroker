@@ -4,11 +4,12 @@ paths:
   - "NymBroker.Core/Endpoint/Queue/QueueMonitor*.cs"
   - "NymBroker.Core/DI/NymBrokerHealthCheck.cs"
   - "NymBroker.Core/DI/QueueMonitorService.cs"
+  - "NymBroker.Core/Impl/BrokerHealthChecker.cs"
   - "NymBroker.Core/Impl/NymBrokerImpl.HealthCheck.cs"
   - "NymBroker.Core/Factory/NymBrokerBuilder.Monitoring.cs"
 ---
 
-## Health check (`NymBrokerImpl.HealthCheck.cs`)
+## Health check (`BrokerHealthChecker`, #259; `NymBrokerImpl.HealthCheck.cs` passes calls on)
 
 Queue monitoring (#133, `Endpoint/Queue/QueueMonitor.cs`, `DI/QueueMonitorService.cs`):
 - **Sampling.** `MonitorQueues(o => …)` → `EnableQueueMonitoring` creates the internal `QueueMonitor`; `QueueMonitorService` (registered after the broker's hosted service) runs `RunAsync`. A sample is taken at once, then on a `PeriodicTimer` with the monitor's `TimeProvider`. `SampleAsync` asks every `IQueueInspector` endpoint for its counts, plus `GetMessagesAsync(state, limit: 1)` for a non-empty pending or failed state. The oldest failed message uses `FailedAt`. A failure → `LogWarning`, and that endpoint is left out of the new `FrozenDictionary` of samples.

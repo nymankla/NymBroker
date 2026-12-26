@@ -36,7 +36,7 @@ internal sealed partial class NymBrokerImpl
         Inspectable = endpoint is Endpoint.Queue.IQueueInspector,
         Replayable = endpoint is Endpoint.Queue.IQueueReplayer,
         FailedRemovable = endpoint is Endpoint.Queue.IQueueFailedRemover,
-        IsCritical = _healthCheckOptions.IsCritical(name),
+        IsCritical = _health.Options.IsCritical(name),
         HasInputTransformer = _endpointTransformers.ContainsKey(name),
         HasOutputTransformer = _outputTransformers.ContainsKey(name)
     };
@@ -103,7 +103,7 @@ internal sealed partial class NymBrokerImpl
 
     private BrokerFeatures DescribeFeatures() => new()
     {
-        DeadLetterEndpoint = _deadLetterEndpoint,
+        DeadLetterEndpoint = _endpoints.DeadLetterName,
         WireTaps = [.. WireTapEndpoints],
         MaxMessageAge = _maxMessageAge,
         IdempotencyStore = _idempotencyStore?.GetType().Name,

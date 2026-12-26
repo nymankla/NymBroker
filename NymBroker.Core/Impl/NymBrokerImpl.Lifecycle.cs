@@ -130,8 +130,8 @@ internal sealed partial class NymBrokerImpl
             foreach (var epName in topic.SubscriberEndpoints)
                 ValidateTarget(epName, $"Topic '{topic.TopicName}' target");
 
-        if (_deadLetterEndpoint != null)
-            ValidateTarget(_deadLetterEndpoint, "Dead letter endpoint");
+        if (_endpoints.DeadLetterName != null)
+            ValidateTarget(_endpoints.DeadLetterName, "Dead letter endpoint");
 
         foreach (var tapName in WireTapEndpoints)
             ValidateTarget(tapName, "Wire tap endpoint");
