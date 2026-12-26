@@ -33,7 +33,7 @@ public static class DeadLetterEnvelope
         info = Normalize(info);
 
         JsonObject? envelope = null;
-        try { envelope = JsonNode.Parse(raw) as JsonObject; }
+        try { envelope = JsonNode.Parse(EnvelopeText.ToUtf8(raw)) as JsonObject; }
         catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException) { }
 
         envelope ??= CreateUndecodableEnvelope(raw);

@@ -63,6 +63,7 @@ Rules:
 - `RawMessage` must deserialize into the target type: property names camelCase (or matching the record's parameters), compatible value types. Simplest: build the typed message and call `JsonSerializer.SerializeToElement(message, JsonSerializerOptions.Web)`.
 - **Return `null`** to drop the input (completed, nothing logged by NymBroker — log yourself). **Throw** to fail it: transports that retry will retry, then dead-letter; Memory/File go to the broker's dead-letter endpoint.
 - **Ids**: `Guid.Empty` skips duplicate detection. If the same input can arrive twice (file re-dropped, redelivery) and you use `AddIdempotentReceiver`, derive a deterministic id from the content or a business key (e.g. a GUID from a hash of the record).
+- The bytes arrive unchanged: decode them with the file's real encoding, and remove a UTF-8 byte order mark (Excel writes one) with `.TrimStart('\uFEFF')`. Up to 0.36.0 a File endpoint removed the mark and replaced bytes that aren't valid UTF-8.
 - Keep it pure and fast: parse only. No database calls or HTTP — do that in the consumer, where failures are retried.
 - `sourceEndpoint` lets one transformer handle several formats by endpoint.
 - Don't let the transformer allocate huge strings for big files; stream-parse if inputs can be large.

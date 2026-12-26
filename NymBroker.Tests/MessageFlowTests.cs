@@ -1,3 +1,4 @@
+using System.Text;
 using NymBroker.Core.Aggregator;
 using NymBroker.Core.Consume;
 using NymBroker.Core.Endpoint;
@@ -7,6 +8,7 @@ using NymBroker.Core.Impl;
 using NymBroker.Core.Message;
 using NymBroker.Core.PubSub;
 using NymBroker.Core.Serialize;
+using NymBroker.Core.Transform;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -162,6 +164,75 @@ public sealed class MessageFlowTests
         finally
         {
             await broker.StopAsync(TestContext.Current.CancellationToken);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>Records the bytes it gets and drops the message.</summary>
+    private sealed class CapturingTransformer : IInputTransformer
+    {
+        public TaskCompletionSource<byte[]> Input { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public RawMessageContext? Transform(ReadOnlySpan<byte> input, string? sourceEndpoint)
+        {
+            Input.TrySetResult(input.ToArray());
+            return null;
+        }
+    }
+
+    public static TheoryData<byte[]> FilesThatAreNotPlainUtf8 => new()
+    {
+        new byte[] { 0x41, 0xE5, 0xE4, 0xF6, 0x42 },   // Latin-1
+        new byte[] { 0xEF, 0xBB, 0xBF, 0x7B, 0x7D }    // UTF-8 with a byte order mark
+    };
+
+    [Theory]
+    [MemberData(nameof(FilesThatAreNotPlainUtf8))]
+    public async Task FileEndpoint_PassesTheFilesBytesOnUnchanged(byte[] content)
+    {
+        var transformer = new CapturingTransformer();
+        var (broker, provider) = CreateBroker(nameof(OrderConsumer), new OrderConsumer());
+        await using var _ = provider;
+        broker.AddInputTransformer(transformer, "FileIn");
+
+        Assert.Equal(content, await ReceiveFileAsync(broker, content, transformer.Input.Task));
+    }
+
+    [Theory]
+    [InlineData("utf-8")]
+    [InlineData("utf-16")]
+    [InlineData("utf-16BE")]
+    public async Task FileEndpoint_EnvelopeWithAByteOrderMark_IsProcessed(string encodingName)
+    {
+        var delivered = new TaskCompletionSource<OrderMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (broker, provider) = CreateBroker(nameof(OrderConsumer), new OrderConsumer(delivered));
+        await using var _ = provider;
+        var encoding = Encoding.GetEncoding(encodingName);
+        var envelope = await SerializeAsync(provider.GetRequiredService<MessageSerializerJson>(), new OrderMessage { Id = 42 });
+
+        var message = await ReceiveFileAsync(broker, [.. encoding.GetPreamble(), .. encoding.GetBytes(envelope)], delivered.Task);
+
+        Assert.Equal(42, message.Id);
+    }
+
+    /// <summary>Drops a file for a File endpoint named <c>FileIn</c> and runs the broker until <paramref name="received"/>.</summary>
+    private static async Task<T> ReceiveFileAsync<T>(NymBrokerImpl broker, byte[] content, Task<T> received)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), $"nymbroker-file-bytes-{Guid.NewGuid():N}");
+        var readPath = Path.Combine(root, "in");
+        Directory.CreateDirectory(readPath);
+        try
+        {
+            await File.WriteAllBytesAsync(Path.Combine(readPath, "input.json"), content, ct);
+            broker.AddEndpoint("FileIn", new FileEndPoint("FileIn",
+                new FileSettings { ReadPath = readPath, PostPath = Path.Combine(root, "out"), IsAbsolutePath = true }, NullLogger<FileEndPoint>.Instance));
+            await broker.StartAsync(ct);
+            return await received.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+        finally
+        {
+            await broker.StopAsync(ct);
             Directory.Delete(root, recursive: true);
         }
     }

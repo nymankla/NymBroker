@@ -73,6 +73,7 @@ services.AddNymBroker()
 ```
 
 - The result goes through the rest of the pipeline exactly like a normal message: consumers receive the typed `OrderCreated`.
+- The transformer gets the received bytes unchanged, so it decides on the encoding. A UTF-8 file saved by Excel or another Windows program may start with a byte order mark, which `GetString` keeps: remove it with `.TrimStart('\uFEFF')`. For another encoding, use that `Encoding` instead of `Encoding.UTF8`. (Up to 0.36.0 a File endpoint removed the mark and replaced bytes that aren't valid UTF-8.)
 - If the external message carries a W3C trace context (for example a `traceparent` field or header the other system wrote), set `TraceParent` and `TraceState` on the `RawMessageContext`: the consumer's activity then continues that trace. An invalid value is ignored.
 - Returning `null` drops the input without logging; log inside the transformer if you need a trace. A transformer that **throws** counts as a processing failure and is retried by transports that can.
 - To push raw input yourself, post it with `PostRawAsync(endpoint, bytes)` — see [Sending messages](sending-messages.md#pre-serialized-bytes). The `samples/NymBroker.CsvSample` project shows the full flow.

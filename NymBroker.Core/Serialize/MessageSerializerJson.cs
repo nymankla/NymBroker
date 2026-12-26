@@ -148,7 +148,7 @@ public sealed class MessageSerializerJson : IMessageSerializer
 
     /// <summary><see cref="Deserialize(ReadOnlySpan{byte})"/> with the concrete type the broker pipeline continues with.</summary>
     internal RawMessageContext DeserializeRaw(ReadOnlySpan<byte> utf8Json)
-        => ToRawContext(JsonSerializer.Deserialize(utf8Json, _options.GetTypeInfo<MessageContextDto<JsonElement>>()));
+        => ToRawContext(JsonSerializer.Deserialize(EnvelopeText.ToUtf8(utf8Json), _options.GetTypeInfo<MessageContextDto<JsonElement>>()));
 
     /// <summary>Typed deserialization of the message payload from an already-deserialized context using reflection-based metadata.</summary>
     [RequiresUnreferencedCode("Use the overload that accepts JsonTypeInfo<T> in trimmed or Native AOT applications.")]

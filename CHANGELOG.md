@@ -8,8 +8,13 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 - `DeadLetterReasons.PayloadDeserializationFailed`: a payload that can't be read as the type a consumer or topic subscriber takes (#256).
 
+### Changed
+
+- **Breaking:** an input transformer on a File endpoint gets the file's bytes unchanged (#258), so a UTF-8 file that starts with a byte order mark, such as a CSV saved by Excel, now starts with one in the transformer too. Before, the endpoint removed it. Migration: add `.TrimStart('\uFEFF')` after `Encoding.UTF8.GetString(…)`. A transformer that reads UTF-16 files must decode them itself, with `Encoding.Unicode`.
+
 ### Fixed
 
+- The File endpoint changed the bytes it read (#258): it decoded every file as text and encoded it as UTF-8 again, so bytes that aren't valid UTF-8 (Latin-1 text, compressed or binary data) were replaced before an input transformer saw them, and could not be recovered. The bytes are now passed on unchanged. An envelope that starts with a byte order mark, or is UTF-16 with one, is still read, now on every endpoint.
 - A message whose payload doesn't fit the consumer's type is dead-lettered with the new reason `PayloadDeserializationFailed` instead of retried (#256): by the transport on a SQL, RabbitMQ or Service Bus source, otherwise to the broker's dead-letter endpoint. Before, a Memory or File source lost it, and other sources used up their retries on bytes that fail the same way every time. The same now applies to:
   - a payload of `null`, which was dropped without a log line;
   - a payload that a matching topic's subscribers can't read. It is checked before anything is sent, so the message is sent nowhere, as when a condition throws;
