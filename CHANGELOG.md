@@ -15,6 +15,11 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ### Fixed
 
+- Replaying a failed split message lost it (#254). Only its last part was marked failed, because the others were completed by then, so the replay completed that part without calling the consumer.
+  - On a SQLite, PostgreSQL, SQL Server or MySQL source, the failed row now holds the whole message, so it is listed and replayed like any other. If its parts were encrypted, the whole message is encrypted too.
+  - RabbitMQ and Service Bus dead-letter the bytes they received and can't change them. When the broker has a dead-letter endpoint, a split message that must not be retried (for example `RetryOnFailure = false`) is now posted there whole instead of dead-lettered by the transport. When the retries are used up, the transport still dead-letters only the last part.
+  - Rows that failed before the upgrade still hold only the last part. When such a part arrives without the others, the broker now logs it.
+- A split message whose parts were encrypted was posted to the broker's dead-letter endpoint as plaintext, unless that endpoint was protected too (#254). It is now encrypted again first, as an unsplit message always was.
 - The health check of a SQLite, PostgreSQL, SQL Server or MySQL endpoint reports a listener that has ended without being stopped as unhealthy (#257). Before, it only checked the connection.
 - The File endpoint changed the bytes it read (#258): it decoded every file as text and encoded it as UTF-8 again, so bytes that aren't valid UTF-8 (Latin-1 text, compressed or binary data) were replaced before an input transformer saw them, and could not be recovered. The bytes are now passed on unchanged. An envelope that starts with a byte order mark, or is UTF-16 with one, is still read, now on every endpoint.
 - A message whose payload doesn't fit the consumer's type is dead-lettered with the new reason `PayloadDeserializationFailed` instead of retried (#256): by the transport on a SQL, RabbitMQ or Service Bus source, otherwise to the broker's dead-letter endpoint. Before, a Memory or File source lost it, and other sources used up their retries on bytes that fail the same way every time. The same now applies to:

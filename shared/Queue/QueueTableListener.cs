@@ -10,11 +10,13 @@ namespace NymBroker.Shared;
 /// <param name="Finalize">Writes the outcomes without claiming (once, when the loop stops).</param>
 /// <param name="PromoteDue">Makes due deferred rows claimable; returns how many.</param>
 /// <param name="DeleteFinished">Deletes one batch of old Completed or Failed rows; returns how many.</param>
+/// <param name="StorePayload">Writes the message's payload over the one in its row, if this claim still holds the row.</param>
 internal sealed record QueueTableOperations(
     Func<IReadOnlyList<QueueMessageOutcome>, CancellationToken, Task<IReadOnlyList<QueueMessage>>> FinalizeAndClaim,
     Func<IReadOnlyList<QueueMessageOutcome>, CancellationToken, Task> Finalize,
     Func<CancellationToken, Task<int>> PromoteDue,
-    Func<QueueMessageStatus, int, CancellationToken, Task<int>> DeleteFinished);
+    Func<QueueMessageStatus, int, CancellationToken, Task<int>> DeleteFinished,
+    Func<QueueMessage, CancellationToken, Task> StorePayload);
 
 /// <summary>
 /// The shared queue loop (<see cref="LeasedQueueListener"/>) over one endpoint's table, for the four SQL endpoints (#145):
@@ -24,6 +26,7 @@ internal sealed record QueueTableOperations(
 internal class QueueTableListener(string endpointName, ILeasedQueueSettings settings, ILogger logger, QueueTableOperations table)
     : LeasedQueueListener(endpointName, settings, logger)
 {
+    private IReadOnlyList<QueueMessage> _claimed = [];   // only the loop uses it
     private volatile bool _loopEnded;
     private volatile bool _stopping;
 
@@ -50,7 +53,36 @@ internal class QueueTableListener(string endpointName, ILeasedQueueSettings sett
     }
 
     protected override async Task<IReadOnlyList<QueueMessage>> FinalizeAndClaimAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
-        => InQueueOrder(await table.FinalizeAndClaim(outcomes, ct));
+    {
+        await StoreReplacedPayloadsAsync(outcomes, ct);
+        return _claimed = InQueueOrder(await table.FinalizeAndClaim(outcomes, ct));
+    }
+
+    /// <summary>
+    /// Writes the payloads the listener replaced (<see cref="QueueMessageOutcome.Failed"/>: the whole of a split message
+    /// instead of its last part, #254) before the outcomes. A statement of its own, so the finalize statement that every
+    /// batch runs stays as it is. If it fails, for example because the message is over the server's packet size, the row
+    /// is still marked Failed, with the part.
+    /// </summary>
+    private async Task StoreReplacedPayloadsAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
+    {
+        foreach (var outcome in outcomes)
+        {
+            if (outcome.Status != QueueMessageStatus.Failed || !IsReplaced(outcome.Message)) continue;
+            try
+            {
+                await table.StorePayload(outcome.Message, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                Logger.LogError(ex, "The whole split message of failed message {MessageId} on endpoint '{Name}' could not be stored; the row keeps only its last part and can't be replayed",
+                    outcome.Message.MessageId, EndpointName);
+            }
+        }
+    }
+
+    private bool IsReplaced(QueueMessage message)
+        => _claimed.FirstOrDefault(m => m.QueueId == message.QueueId) is { } claimed && !ReferenceEquals(claimed.Payload, message.Payload);
 
     /// <summary>
     /// The batch by <see cref="QueueMessage.QueueId"/> (#197). The claims select rows in queue order, but
@@ -71,7 +103,11 @@ internal class QueueTableListener(string endpointName, ILeasedQueueSettings sett
         return batch;
     }
 
-    protected override Task FinalizeAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct) => table.Finalize(outcomes, ct);
+    protected override async Task FinalizeAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
+    {
+        await StoreReplacedPayloadsAsync(outcomes, ct);
+        await table.Finalize(outcomes, ct);
+    }
 
     protected override Task<int> PromoteDueAsync(CancellationToken ct) => table.PromoteDue(ct);
 
@@ -86,6 +122,25 @@ internal class QueueTableListener(string endpointName, ILeasedQueueSettings sett
         => _loopEnded && !_stopping
             ? Task.FromResult(HealthCheckResult.Unhealthy($"{endpointKind} endpoint '{EndpointName}' listener stopped unexpectedly"))
             : HealthCheckResult.FromProbeAsync(endpointKind, EndpointName, Logger, probe, cancellationToken: cancellationToken);
+
+    /// <summary>Runs an endpoint's <c>StorePayload</c> statement, which has the parameters <c>@id</c>, <c>@attempt</c> and <c>@payload</c>.</summary>
+    public static async Task StorePayloadAsync(DbConnection connection, string sql, QueueMessage message, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        AddParameter(command, "@id", message.QueueId);
+        AddParameter(command, "@attempt", message.AttemptCount);
+        AddParameter(command, "@payload", message.Payload);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    private static void AddParameter(DbCommand command, string name, object value)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value;
+        command.Parameters.Add(parameter);
+    }
 
     /// <summary><see cref="CheckHealthAsync"/> with a new connection and <c>SELECT 1</c>.</summary>
     public Task<IHealthCheckResult> SelectOneAsync(string endpointKind, Func<CancellationToken, Task<DbConnection>> open, CancellationToken cancellationToken)

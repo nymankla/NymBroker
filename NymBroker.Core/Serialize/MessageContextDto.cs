@@ -68,4 +68,7 @@ public sealed class RawMessageContext : IMessageContext, ITraceCarrier
 
     /// <summary>Set while <see cref="RawMessage"/> is still protected; cleared when the broker decrypts it.</summary>
     internal Protection.PayloadProtectionInfo? Protection { get; set; }
+
+    /// <summary>The payload arrived protected and has been decrypted, so it must not be stored as plaintext.</summary>
+    internal bool WasProtected { get; set; }
 }

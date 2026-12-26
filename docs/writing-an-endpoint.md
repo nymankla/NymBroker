@@ -509,6 +509,8 @@ What this sample adds beyond Sample B:
   // In the endpoint: StartListeningAsync → _listener.Start(handler, ct); StopListeningAsync → _listener.StopAsync().
   ```
 
+  A `Failed` outcome's `Message.Payload` is another array than the claimed one when the row held the last part of a [split message](sending-messages.md#large-messages-split-and-compress): it is then the whole message. Write it to the row before you mark it failed; otherwise a replay can't rebuild the message. The broker relies on this for an endpoint that implements `IQueueReplayer`.
+
   Status values are `QueueMessageStatus` (`Pending = 0`, `InProgress = 1`, `Completed = 2`, `Failed = 3`); `LeasedQueueListener.GetLeaseTimeoutSeconds(settings)` gives the lease for the claim statement.
 
 > **Concurrency:** this loop dispatches one message at a time, which keeps ordering and is the right default. If you add parallel dispatch (for example a `SemaphoreSlim(n)`), document that ordering is no longer guaranteed. If your client isn't thread-safe, serialize access to it the way `SqliteEndPoint` does with `_dbLock`.

@@ -217,6 +217,13 @@ internal static class SqlServerQueueSql
             COMMIT TRANSACTION;
             """;
 
+    /// <summary>Replaces the payload of a claimed row, with the same guard as the finalize statement (#254).</summary>
+    internal static string StorePayload(string tableName) => $"""
+        UPDATE {QuoteQualifiedIdentifier(tableName)}
+           SET payload = @payload
+         WHERE queue_id = @id AND status = {InProgress} AND attempt_count = @attempt
+        """;
+
     /// <summary>Finalize only — used for the last batch when the listener stops.</summary>
     internal static string Finalize(string tableName)
         => $"""

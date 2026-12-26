@@ -50,7 +50,7 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
         _deleteCompletedSql = SqlServerQueueSql.DeleteCompleted(settings.TableName);
         _deleteFailedSql = SqlServerQueueSql.DeleteFailed(settings.TableName);
         _listener = new QueueTableListener(name, settings, logger,
-            new QueueTableOperations(FinalizeAndClaimAsync, FinalizeAsync, PromoteDueAsync, DeleteFinishedAsync));
+            new QueueTableOperations(FinalizeAndClaimAsync, FinalizeAsync, PromoteDueAsync, DeleteFinishedAsync, StorePayloadAsync));
     }
 
     /// <summary>Dead-letters by marking the row <c>Failed</c> immediately, with the reason in <c>last_error</c>.</summary>
@@ -166,6 +166,12 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
         cmd.Parameters.Add("@olderThanSeconds", SqlDbType.Int).Value = olderThanSeconds;
         cmd.Parameters.Add("@batchSize", SqlDbType.Int).Value = _settings.CleanupBatchSize;
         return await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    private async Task StorePayloadAsync(QueueMessage message, CancellationToken ct)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
+        await QueueTableListener.StorePayloadAsync(conn, SqlServerQueueSql.StorePayload(_settings.TableName), message, ct);
     }
 
     private async Task FinalizeAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)

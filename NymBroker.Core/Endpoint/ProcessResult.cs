@@ -31,6 +31,9 @@ public union ProcessResult(ProcessResult.Completed, ProcessResult.Retry, Process
     public sealed record Retry(Exception? Exception = null, string? Description = null)
     {
         public string? Description { get; init; } = Description ?? Exception?.Message;
+
+        /// <summary><see cref="DeadLetter.WholeMessage"/>, for the case that this was the last attempt.</summary>
+        internal byte[]? WholeMessage { get; init; }
     }
 
     /// <summary>
@@ -43,6 +46,12 @@ public union ProcessResult(ProcessResult.Completed, ProcessResult.Retry, Process
     public sealed record DeadLetter(string Reason, string? Description = null, Exception? Exception = null)
     {
         public string? Description { get; init; } = Description ?? Exception?.Message;
+
+        /// <summary>
+        /// The reassembled split message, when the received bytes were only its last part: <see cref="Queue.LeasedQueueListener"/>
+        /// keeps it as the failed message, so a replay finds all of it (#254). Null otherwise.
+        /// </summary>
+        internal byte[]? WholeMessage { get; init; }
     }
 
     /// <summary>The exception behind a <see cref="Retry"/> or <see cref="DeadLetter"/>, if any; for logging.</summary>

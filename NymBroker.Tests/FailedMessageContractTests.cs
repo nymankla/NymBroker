@@ -1,7 +1,13 @@
 using System.Collections.Concurrent;
 using System.Text;
+using Microsoft.Extensions.DependencyInjection;
+using NymBroker.Core.Consume;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Endpoint.Queue;
+using NymBroker.Core.Impl;
+using NymBroker.Core.Message;
+using NymBroker.Core.Protection;
+using NymBroker.Core.Serialize;
 
 namespace NymBroker.Tests;
 
@@ -91,6 +97,98 @@ public abstract class FailedMessageContractTests<TEndPoint> : IAsyncLifetime
         await TestWait.UntilAsync(async () => (await ep.GetCountsAsync(Ct)).Completed == 2, Timeout);
         Assert.Equal(["a", "b"], handled.Order());
         Assert.Equal(1, (await ep.GetCountsAsync(Ct)).Failed);
+    }
+
+    private sealed class SplitOrder
+    {
+        public string Text { get; set; } = "";
+    }
+
+    /// <summary>Fails while <paramref name="broken"/>; otherwise hands over what it got.</summary>
+    private sealed class SplitOrderConsumer(bool broken) : IConsume<SplitOrder>
+    {
+        public TaskCompletionSource<string> Received { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task ConsumeAsync(SplitOrder message, IMessageContext context, CancellationToken ct = default)
+        {
+            if (broken) throw new InvalidOperationException("broken");
+            Received.TrySetResult(message.Text);
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>
+    /// Only the last part of a split message is dead-lettered; the others are completed by then. The row must hold the whole
+    /// message, or a replay completes the part without calling the consumer (#254). A second broker instance replays it,
+    /// so nothing kept in the first one's memory helps.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]   // dead-lettered at the first failure
+    [InlineData(true, false)]    // retries used up: the endpoint decides, not the broker
+    [InlineData(false, true)]
+    public async Task ReplayedSplitMessage_IsConsumedByANewBroker(bool retryOnFailure, bool protect)
+    {
+        RequireDatabase();
+        var protector = protect ? new AesGcmPayloadProtector(new AesGcmPayloadProtectorOptions { CurrentKeyId = "k1" }.AddKey("k1", AesGcmPayloadProtectorTests.Key(1))) : null;
+        var text = string.Concat(Enumerable.Range(0, 200).Select(i => $"order line {i};"));
+        IReadOnlyList<QueueMessageInfo> failed;
+        await using (var first = CreateBroker(new SplitOrderConsumer(broken: true), retryOnFailure, protector))
+        {
+            await first.Broker.PostAsync("queue", new SplitOrder { Text = text }, Ct, splitThresholdBytes: 1000, compress: false);
+            Assert.True((await first.EndPoint.GetCountsAsync(Ct)).Pending > 1);
+            await first.Broker.StartAsync(Ct);
+            failed = await WaitForFailedAsync(first.EndPoint, 1);
+        }
+        Assert.Equal(!protect, Text(failed[0]).Contains("order line 0;"));   // the whole message, but never as plaintext if it was protected
+
+        var consumer = new SplitOrderConsumer(broken: false);
+        await using var second = CreateBroker(consumer, retryOnFailure, protector);
+        Assert.Equal([failed[0].Id], (await second.EndPoint.ReplayFailedAsync(failed, Ct)).Replayed);
+        await second.Broker.StartAsync(Ct);
+
+        Assert.Equal(text, await consumer.Received.Task.WaitAsync(Timeout, Ct));
+        await TestWait.UntilAsync(async () => (await second.EndPoint.GetCountsAsync(Ct)) is { Failed: 0, Pending: 0, InProgress: 0 }, Timeout);
+    }
+
+    /// <summary>Throws on the reassembled message, not on its parts.</summary>
+    private sealed class FailingFilter : Core.Filter.IMessageFilter
+    {
+        public IMessageContext? Filter(IMessageContext context)
+            => context.MessageType == MessageTypeName.Get(typeof(SplitOrder)) ? throw new InvalidOperationException("filter broken") : context;
+    }
+
+    [Fact]
+    public async Task SplitMessageThatAFilterThrowsOn_IsKeptWhole()
+    {
+        RequireDatabase();
+        var text = string.Concat(Enumerable.Range(0, 200).Select(i => $"order line {i};"));
+        await using var running = CreateBroker(new SplitOrderConsumer(broken: false), retryOnFailure: true, protector: null);
+        running.Broker.AddFilter(new FailingFilter());
+        await running.Broker.PostAsync("queue", new SplitOrder { Text = text }, Ct, splitThresholdBytes: 1000, compress: false);
+        await running.Broker.StartAsync(Ct);
+
+        Assert.Contains(text, Text(Assert.Single(await WaitForFailedAsync(running.EndPoint, 1))));
+    }
+
+    private sealed record RunningBroker(NymBrokerImpl Broker, TEndPoint EndPoint, ServiceProvider Services) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await Broker.StopAsync(CancellationToken.None);
+            await Services.DisposeAsync();
+        }
+    }
+
+    /// <summary>A broker, not started, whose endpoint <c>queue</c> is a new one on this test's table.</summary>
+    private RunningBroker CreateBroker(IConsume<SplitOrder> consumer, bool retryOnFailure, IPayloadProtector? protector)
+    {
+        var services = new ServiceCollection().AddKeyedSingleton<IMessageConsumer>("consumer", consumer).BuildServiceProvider();
+        var broker = TestBroker.Create(services);
+        var endpoint = EndPoint(maxRetryCount: 2);
+        broker.AddEndpoint("queue", endpoint);
+        broker.RegisterConsumer(typeof(SplitOrder), "consumer", ConsumerSettings.Default with { RetryOnFailure = retryOnFailure });
+        if (protector is not null) broker.SetPayloadProtection(protector, ["queue"], ["queue"]);
+        return new RunningBroker(broker, endpoint, services);
     }
 
     [Fact]

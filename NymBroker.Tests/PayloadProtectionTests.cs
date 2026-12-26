@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using NymBroker.Core;
 using NymBroker.Core.DI;
 using NymBroker.Core.Endpoint;
+using NymBroker.Core.Endpoint.HealthCheck;
 using NymBroker.Core.Endpoint.Memory;
 using NymBroker.Core.Impl;
 using NymBroker.Core.Message;
@@ -292,6 +293,35 @@ public sealed class PayloadProtectionTests
             await receiver.Broker.ProcessAsync(Encoding.UTF8.GetBytes(part), "In", Ct);
         using var forwarded = JsonDocument.Parse(Assert.Single(await DrainAsync(receiver["Plain"])));
         Assert.Equal(big, forwarded.RootElement.GetProperty("message").GetProperty("card").GetString());
+    }
+
+    /// <summary>The reassembled bytes are decrypted, so a dead letter of the whole message must be encrypted again (#254).</summary>
+    [Fact]
+    public async Task DeadLetteredSplitMessage_WhosePartsWereProtected_IsNotPostedAsPlaintext()
+    {
+        var keys = Aes("k1", ("k1", 1));
+        var sender = CreateNode(keys);
+        var big = Secret + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(3_000));
+        await sender.Broker.PostAsync("Out", new Order { Id = "big", Card = big }, Ct, splitThresholdBytes: 2048);
+        var receiver = CreateNode(keys, routeTo: "Failing");
+        receiver.Broker.AddEndpoint("Failing", new FailingEndPoint());
+
+        foreach (var part in await DrainAsync(sender["Out"]))
+            await receiver.Broker.ProcessAsync(Encoding.UTF8.GetBytes(part), "In", Ct);
+
+        var dead = Assert.Single(await DrainAsync(receiver["Dlq"]));
+        Assert.DoesNotContain(Secret, dead);
+        Assert.Contains("\"protection\"", dead);
+        var replayed = CreateNode(keys);
+        await replayed.Broker.ProcessAsync(Encoding.UTF8.GetBytes(dead), "In", Ct);
+        Assert.Contains(big, Assert.Single(await DrainAsync(replayed["Plain"])));
+    }
+
+    private sealed class FailingEndPoint : IEndPoint
+    {
+        public EndpointMode Mode => EndpointMode.WriteOnly;
+        public Task PostAsync(byte[] message, CancellationToken ct = default) => throw new IOException("destination unavailable");
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult<IHealthCheckResult>(HealthCheckResult.Healthy());
     }
 
     [Fact]

@@ -352,10 +352,13 @@ public abstract class LeasedQueueListener
     private QueueMessageOutcome ToOutcome(QueueMessage message, ProcessResult result) => result switch
     {
         ProcessResult.Completed => new QueueMessageOutcome.Completed(message),
-        ProcessResult.DeadLetter => DeadLettered(message, result),
-        ProcessResult.Retry when message.AttemptCount >= Settings.MaxRetryCount => RetriesExhausted(message, result),
+        ProcessResult.DeadLetter dead => DeadLettered(WithPayload(message, dead.WholeMessage), result),
+        ProcessResult.Retry retry when message.AttemptCount >= Settings.MaxRetryCount => RetriesExhausted(WithPayload(message, retry.WholeMessage), result),
         ProcessResult.Retry => new QueueMessageOutcome.RetryLater(message, result.FailureText)
     };
+
+    /// <summary>The message to keep as failed: a split message's last part becomes the whole message (#254).</summary>
+    private static QueueMessage WithPayload(QueueMessage message, byte[]? whole) => whole is null ? message : message with { Payload = whole };
 
     private QueueMessageOutcome.Failed DeadLettered(QueueMessage message, ProcessResult result)
     {

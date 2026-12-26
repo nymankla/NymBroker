@@ -3,7 +3,8 @@ using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Logging;
 using NymBroker.Core.Aggregator;
 using NymBroker.Core.Endpoint;
-using NymBroker.Core.Message;
+using NymBroker.Core.Endpoint.Queue;
+using NymBroker.Core.Protection;
 using NymBroker.Core.Serialize;
 using NymBroker.Core.Splitter;
 
@@ -24,7 +25,7 @@ internal sealed partial class NymBrokerImpl
         return false;
     }
 
-    private async Task<ProcessResult> ProcessSplitPartAsync(byte[] raw, SplitMessage split, IMessageContext context, ProcessingRun run, CancellationToken ct)
+    private async Task<ProcessResult> ProcessSplitPartAsync(byte[] raw, SplitMessage split, RawMessageContext context, ProcessingRun run, CancellationToken ct)
     {
         // Earlier parts are Completed; the part that completes the group carries the reassembled message's result.
         var reassembled = await _aggregator.AddAsync(split, context, ct);
@@ -38,21 +39,70 @@ internal sealed partial class NymBrokerImpl
             return await DeadLetterAsync(raw, run, rejected, ct);
         }
 
-        // Same run: one received message, one processing duration.
+        run.PartsWereProtected = context.WasProtected;
+        return await ProcessReassembledAsync(split.CorrelationId, reassembled, decoded, run, ct);
+    }
+
+    /// <summary>
+    /// The whole message, as part of the same run: one received message, one processing duration. It is kept in memory for a
+    /// Retry, because the source redelivers only the last part.
+    /// </summary>
+    private async Task<ProcessResult> ProcessReassembledAsync(Guid correlationId, byte[] reassembled, byte[] decoded, ProcessingRun run, CancellationToken ct)
+    {
+        var sourceKeepsWhole = KeepsWholeMessage(run);
+        run.BrokerKeepsDeadLetter = !sourceKeepsWhole && _deadLetterEndpoint is not null;
+
         ProcessResult result;
         try
         {
             result = await ProcessDecodingAsync(decoded, Decode(decoded, run.Source, reassembled: true), run, ct);
         }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            result = FailedUnexpectedly(ex, run);   // here, not in ProcessAsync, so that it gets the whole message too
+        }
         catch
         {
-            _aggregator.KeepForRetry(split.CorrelationId, reassembled);
+            _aggregator.KeepForRetry(correlationId, reassembled);
             throw;
         }
 
         if (result is ProcessResult.Retry)
-            _aggregator.KeepForRetry(split.CorrelationId, reassembled);
-        return result;
+            _aggregator.KeepForRetry(correlationId, reassembled);
+        return sourceKeepsWhole ? WithWholeMessage(result, decoded, run) : result;
+    }
+
+    /// <summary>
+    /// Whether the source writes <c>WholeMessage</c> over the failed part, so that a replay finds the whole message. A queue
+    /// table does; RabbitMQ and Service Bus dead-letter the received bytes and can't change them.
+    /// </summary>
+    private bool KeepsWholeMessage(ProcessingRun run)
+        => run is { NativeDeadLetter: true, Source: { } source } && _endpoints.GetValueOrDefault(source) is IQueueReplayer;
+
+    /// <summary>
+    /// The failure with the whole message: the received bytes are only its last part, and the other parts are already
+    /// settled, so a dead letter of the part alone could never be replayed (#254).
+    /// </summary>
+    private ProcessResult WithWholeMessage(ProcessResult result, byte[] whole, ProcessingRun run) => result switch
+    {
+        ProcessResult.Completed => result,
+        ProcessResult.Retry retry => retry with { WholeMessage = ToStore(whole, run) },
+        ProcessResult.DeadLetter dead => dead with { WholeMessage = ToStore(whole, run) }
+    };
+
+    /// <summary>The message as its source may store it: encrypted if its parts were. Null (logged) when that fails; then only the last part is kept.</summary>
+    private byte[]? ToStore(byte[] whole, ProcessingRun run)
+    {
+        if (!run.PartsWereProtected) return whole;
+        try
+        {
+            return PayloadEnvelope.Protect(whole, _payloadProtector!, run.Source!);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "A failed split message from {Source} could not be protected again, so only its last part is kept if it is dead-lettered; it can't be replayed", run.Source);
+            return null;
+        }
     }
 
     /// <summary>

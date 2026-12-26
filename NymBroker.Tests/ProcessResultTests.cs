@@ -561,6 +561,28 @@ public sealed class ProcessResultTests
         Assert.IsType<ProcessResult.Retry>(results[^1].Value);
     }
 
+    /// <summary>
+    /// A transport like RabbitMQ dead-letters the received bytes, which are only the last part, so the broker posts the
+    /// whole message to its dead-letter endpoint when it has one (#254).
+    /// </summary>
+    [Fact]
+    public async Task SplitMessage_DeadLetteredOnATransportThatKeepsOnlyThePart_IsPostedWholeByTheBroker()
+    {
+        var h = Build(b => b.AddConsumer<ThrowingConsumer>(o => o.RetryOnFailure = false));
+        var payload = string.Concat(Enumerable.Range(0, 60).Select(_ => Guid.NewGuid().ToString("N")));
+        await h.Broker.PostAsync(Native, new ResultOrder { Id = 6, Payload = payload }, TestContext.Current.CancellationToken,
+            splitThresholdBytes: 400, compress: false);
+
+        foreach (var part in h.NativeEndPoint.Posted.ToList())
+            Assert.Equal(ProcessResult.Completed.Instance, await h.Broker.ProcessAsync(part, Native, TestContext.Current.CancellationToken));
+
+        var dead = h.Serializer.Deserialize(Assert.Single(await h.DrainDeadLettersAsync()));
+        Assert.Equal(DeadLetterReasons.ConsumerFailed, dead.DeadLetter?.Reason);
+        Assert.Equal(Native, dead.DeadLetter?.SourceEndpoint);
+        Assert.Equal(MessageTypeName.Get(typeof(ResultOrder)), dead.MessageType);
+        Assert.Contains(payload, Assert.IsType<RawMessageContext>(dead).RawMessage.GetRawText());
+    }
+
     // --- PublishAsync has no transport: non-native behaviour, a Retry surfaces as an exception ---
 
     [Fact]

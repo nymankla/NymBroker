@@ -69,6 +69,7 @@ internal static class PayloadEnvelope
 
         context.RawMessage = ParseMessage(Decrypt(context, protector, info.Algorithm, info.KeyId));
         context.Protection = null;
+        context.WasProtected = true;
     }
 
     private static byte[] Decrypt(RawMessageContext context, IPayloadProtector protector, string algorithm, string keyId)
