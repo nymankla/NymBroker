@@ -540,6 +540,82 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         Assert.Equal(durablePublish, received.BasicProperties.Persistent);
     }
 
+    // --- #272: RabbitMQ confirms a message to a queue that doesn't exist, unless it was published as mandatory ---
+
+    private async Task DeleteQueueAsync()
+    {
+        await using var connection = await new ConnectionFactory { HostName = Host! }.CreateConnectionAsync(TestContext.Current.CancellationToken);
+        await using var channel = await connection.CreateChannelAsync(cancellationToken: TestContext.Current.CancellationToken);
+        await channel.QueueDeleteAsync(_queue, cancellationToken: TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Post_AfterTheQueueWasDeleted_DeclaresItAgain_AndArrives()
+    {
+        RequireRabbitMq();
+        var logger = new CapturingLogger<RabbitMqEndPoint>();
+        var ep = CreateEndPoint(logger);
+        await ep.PostAsync("lost with the queue"u8.ToArray(), TestContext.Current.CancellationToken);
+        await DeleteQueueAsync();
+
+        await ep.PostAsync("first"u8.ToArray(), TestContext.Current.CancellationToken);
+        await ep.PostAsync("second"u8.ToArray(), TestContext.Current.CancellationToken);
+
+        Assert.Equal(["first", "second"], await GetAllAsync());
+        var warning = Assert.Single(logger.Entries, e => e.Level >= LogLevel.Warning);   // the second post finds the queue
+        Assert.Contains($"queue '{_queue}' does not exist any more", warning.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PostBatch_AfterTheQueueWasDeleted_DeclaresItAgain_AndArrivesInOrder()
+    {
+        RequireRabbitMq();
+        var logger = new CapturingLogger<RabbitMqEndPoint>();
+        var ep = CreateEndPoint(logger);
+        await ep.PostAsync("lost with the queue"u8.ToArray(), TestContext.Current.CancellationToken);
+        await DeleteQueueAsync();
+        var messages = Enumerable.Range(0, 200).Select(i => i.ToString()).ToList();
+
+        await ep.PostBatchAsync([.. messages.Select(Encoding.UTF8.GetBytes)], TestContext.Current.CancellationToken);
+
+        Assert.Equal(messages, await GetAllAsync());
+        Assert.Single(logger.Entries, e => e.Level >= LogLevel.Warning);
+    }
+
+    // Guard: a post beside the first one must not use the new channel before its queue has been declared.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ConcurrentFirstPosts_AllArriveInTheNewQueue(bool durablePublish)
+    {
+        RequireRabbitMq();
+        var logger = new CapturingLogger<RabbitMqEndPoint>();
+        var ep = CreateEndPoint(logger, durablePublish: durablePublish);
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var posts = Enumerable.Range(0, 50).Select(async i =>
+        {
+            await start.Task;
+            await Task.Delay(i / 5, TestContext.Current.CancellationToken);
+            await ep.PostAsync(Encoding.UTF8.GetBytes(i.ToString()), TestContext.Current.CancellationToken);
+        }).ToList();
+
+        start.SetResult();
+        await Task.WhenAll(posts);
+
+        await WaitUntilAsync(async () => await ReadyMessageCountAsync() == 50);
+        Assert.DoesNotContain(logger.Entries, e => e.Level >= LogLevel.Warning);
+    }
+
+    private async Task<List<string>> GetAllAsync()
+    {
+        await using var connection = await new ConnectionFactory { HostName = Host! }.CreateConnectionAsync(TestContext.Current.CancellationToken);
+        await using var channel = await connection.CreateChannelAsync(cancellationToken: TestContext.Current.CancellationToken);
+        var bodies = new List<string>();
+        while (await channel.BasicGetAsync(_queue, autoAck: true, TestContext.Current.CancellationToken) is { } received)
+            bodies.Add(Encoding.UTF8.GetString(received.Body.Span));
+        return bodies;
+    }
+
     // --- #138: the builder's endpoints share connections ---
 
     [Fact]

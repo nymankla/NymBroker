@@ -83,9 +83,6 @@ public sealed class CodeHealthTests
         new("SqliteEndPoint", 662,
             "Existing debt: the endpoint also holds its connection, prepared commands and schema migration, which can " +
             "become a class of their own. Not done with #259, which is about the broker."),
-        new("RabbitMqEndPoint", 551,
-            "Existing debt: the endpoint also holds its publish channel and the acknowledgement batching, which can " +
-            "become classes of their own. Not done with #259, which is about the broker."),
     ];
 
     /// <summary>Set to a file path to write the full JSON report (the code-health skill's summarize.js reads it).</summary>

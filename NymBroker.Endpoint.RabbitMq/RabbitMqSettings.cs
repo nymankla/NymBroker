@@ -46,8 +46,9 @@ public sealed class RabbitMqSettings
 
     /// <summary>
     /// When true (default), messages are published as persistent and <c>PostAsync</c> returns once RabbitMQ has confirmed
-    /// them, so a message that was posted survives a broker restart and a failed publish throws. False publishes without
-    /// either: much faster, but a message can be lost without the caller knowing.
+    /// them, so a message that was posted survives a broker restart and a failed publish throws. If the queue has been
+    /// deleted meanwhile, it is declared again and the message is sent once more. False publishes without any of this: much
+    /// faster, but a message can be lost without the caller knowing.
     /// </summary>
     public bool DurablePublish { get; set; } = true;
 
