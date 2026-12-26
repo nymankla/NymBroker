@@ -289,7 +289,7 @@ public sealed class UdpEndPoint : IEndPointEventDriven, IAsyncDisposable
 The patterns every listening endpoint should copy:
 
 1. **Return from `StartListeningAsync` right away.** The broker starts endpoints one after another inside `StartAsync`. Run the receive loop with `Task.Run(..., CancellationToken.None)` and keep the `Task`.
-2. **Use a linked `CancellationTokenSource`.** Then the loop stops either when the host token is cancelled or when `StopListeningAsync` runs.
+2. **Use a linked `CancellationTokenSource`.** Then the loop stops when `StopListeningAsync` runs, or when the start is cancelled. The token the broker passes is never cancelled once the broker has started, so after that only `StopListeningAsync` stops the listener.
 3. **Settle every message by its result.** UDP can't redeliver or dead-letter, so `UsesNativeDeadLetter` stays `false` and anything other than `Completed` is logged as lost.
 4. **Use three catch layers**, the same as the built-in endpoints:
    - Per message: call the handler through `EndpointHandler.InvokeAsync` (`NymBroker.Core.Endpoint`). It logs a handler exception at `Error` and returns `Retry`, and rethrows only an `OperationCanceledException` while your stop token is cancelled. A cancellation the handler raises itself, such as an HTTP timeout, is a failure, not a shutdown.

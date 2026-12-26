@@ -91,7 +91,7 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
     }
 
     /// <summary>Stops polling and waits for the loop to finish, so no handler runs after this returns.</summary>
-    public Task StopListeningAsync() => _listener.StopAsync();
+    public Task StopListeningAsync() => _listener.StopListeningAsync();
 
     public async Task PostAsync(byte[] message, CancellationToken ct = default)
     {
@@ -138,7 +138,7 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
     public IHealthCheckResult HealthCheck() => HealthCheckAsync().GetAwaiter().GetResult();
 
     public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken cancellationToken = default)
-        => QueueHealth.SelectOneAsync("PostgreSQL", _name, _logger, async ct => await OpenConnectionAsync(ct), cancellationToken);
+        => _listener.SelectOneAsync("PostgreSQL", async ct => await OpenConnectionAsync(ct), cancellationToken);
 
     public async ValueTask DisposeAsync()
     {
@@ -330,7 +330,11 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
             }
         }
 
-        protected override ValueTask OnLoopExitAsync() => DisposeNotificationConnectionAsync();
+        protected override async ValueTask OnLoopExitAsync()
+        {
+            await base.OnLoopExitAsync();
+            await DisposeNotificationConnectionAsync();
+        }
 
         private async ValueTask DisposeNotificationConnectionAsync()
         {

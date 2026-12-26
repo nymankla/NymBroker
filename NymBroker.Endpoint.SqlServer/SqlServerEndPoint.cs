@@ -24,9 +24,7 @@ namespace NymBroker.Endpoint.SqlServer;
 public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredEndPoint, IQueueInspector, IQueueReplayer, IQueueFailedRemover, IAsyncDisposable
 {
     private readonly SqlServerSettings _settings;
-    private readonly ILogger<SqlServerEndPoint> _logger;
     private readonly AsyncOnce _schema = new();
-    private readonly string _name;
     private readonly QueueTableListener _listener;
     private readonly string _insertSql;
     private readonly ConcurrentDictionary<int, string> _insertBatchSql = new();
@@ -42,10 +40,8 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
     public SqlServerEndPoint(string name, SqlServerSettings settings, ILogger<SqlServerEndPoint> logger, EndpointMode mode = EndpointMode.ReadWrite)
     {
         QueueConnectionString.Require("SQL Server", name, settings.ConnectionString);
-        _name = name;
         Mode = mode;
         _settings = settings;
-        _logger = logger;
         _insertSql = SqlServerQueueSql.InsertMessage(settings.TableName);
         _insertDeferredSql = SqlServerQueueSql.InsertDeferred(settings.TableName);
         _finalizeAndClaimSql = SqlServerQueueSql.FinalizeAndClaim(settings.TableName);
@@ -67,7 +63,7 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
     }
 
     /// <summary>Stops polling and waits for the loop to finish, so no handler runs after this returns.</summary>
-    public Task StopListeningAsync() => _listener.StopAsync();
+    public Task StopListeningAsync() => _listener.StopListeningAsync();
 
     public async Task PostAsync(byte[] message, CancellationToken ct = default)
     {
@@ -117,7 +113,7 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
     public IHealthCheckResult HealthCheck() => HealthCheckAsync().GetAwaiter().GetResult();
 
     public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken cancellationToken = default)
-        => QueueHealth.SelectOneAsync("SQL Server", _name, _logger, async ct => await OpenConnectionAsync(ct), cancellationToken);
+        => _listener.SelectOneAsync("SQL Server", async ct => await OpenConnectionAsync(ct), cancellationToken);
 
     public async ValueTask DisposeAsync() => await StopListeningAsync();
 

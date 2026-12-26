@@ -10,10 +10,12 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ### Changed
 
+- **Breaking:** the token given to `StartAsync` now cancels only the start, as with `IHostedService` (#257). Before, cancelling it later, for example when a start timeout ran out, silently stopped the listeners and scheduled actions while the broker still counted as started and healthy. Azure Service Bus endpoints already ignored it. Migration: if you cancelled this token to stop the broker, call `StopAsync`. An app that starts the broker through the .NET host is not affected.
 - **Breaking:** an input transformer on a File endpoint gets the file's bytes unchanged (#258), so a UTF-8 file that starts with a byte order mark, such as a CSV saved by Excel, now starts with one in the transformer too. Before, the endpoint removed it. Migration: add `.TrimStart('\uFEFF')` after `Encoding.UTF8.GetString(…)`. A transformer that reads UTF-16 files must decode them itself, with `Encoding.Unicode`.
 
 ### Fixed
 
+- The health check of a SQLite, PostgreSQL, SQL Server or MySQL endpoint reports a listener that has ended without being stopped as unhealthy (#257). Before, it only checked the connection.
 - The File endpoint changed the bytes it read (#258): it decoded every file as text and encoded it as UTF-8 again, so bytes that aren't valid UTF-8 (Latin-1 text, compressed or binary data) were replaced before an input transformer saw them, and could not be recovered. The bytes are now passed on unchanged. An envelope that starts with a byte order mark, or is UTF-16 with one, is still read, now on every endpoint.
 - A message whose payload doesn't fit the consumer's type is dead-lettered with the new reason `PayloadDeserializationFailed` instead of retried (#256): by the transport on a SQL, RabbitMQ or Service Bus source, otherwise to the broker's dead-letter endpoint. Before, a Memory or File source lost it, and other sources used up their retries on bytes that fail the same way every time. The same now applies to:
   - a payload of `null`, which was dropped without a log line;

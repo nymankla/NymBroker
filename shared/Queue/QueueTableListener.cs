@@ -24,6 +24,31 @@ internal sealed record QueueTableOperations(
 internal class QueueTableListener(string endpointName, ILeasedQueueSettings settings, ILogger logger, QueueTableOperations table)
     : LeasedQueueListener(endpointName, settings, logger)
 {
+    private volatile bool _loopEnded;
+    private volatile bool _stopping;
+
+    /// <summary><see cref="LeasedQueueListener.StopAsync"/>, after which an ended loop is what the health check expects.</summary>
+    public async Task StopListeningAsync()
+    {
+        _stopping = true;
+        try
+        {
+            await StopAsync();
+            _loopEnded = false;
+        }
+        finally
+        {
+            _stopping = false;
+        }
+    }
+
+    /// <inheritdoc/>
+    protected override ValueTask OnLoopExitAsync()
+    {
+        _loopEnded = true;
+        return ValueTask.CompletedTask;
+    }
+
     protected override async Task<IReadOnlyList<QueueMessage>> FinalizeAndClaimAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
         => InQueueOrder(await table.FinalizeAndClaim(outcomes, ct));
 
@@ -52,19 +77,23 @@ internal class QueueTableListener(string endpointName, ILeasedQueueSettings sett
 
     protected override Task<int> DeleteFinishedAsync(QueueMessageStatus status, int olderThanSeconds, CancellationToken ct)
         => table.DeleteFinished(status, olderThanSeconds, ct);
-}
 
-/// <summary>The connectivity probe the server-database queue endpoints share.</summary>
-internal static class QueueHealth
-{
-    /// <summary>Opens a connection and runs <c>SELECT 1</c> through <see cref="HealthCheckResult.FromProbeAsync"/> (5 s timeout, failures logged).</summary>
-    public static Task<IHealthCheckResult> SelectOneAsync(string endpointKind, string endpointName, ILogger logger,
-        Func<CancellationToken, Task<DbConnection>> open, CancellationToken cancellationToken)
-        => HealthCheckResult.FromProbeAsync(endpointKind, endpointName, logger, async ct =>
+    /// <summary>
+    /// Unhealthy when the listener has ended without being stopped (#257); otherwise runs <paramref name="probe"/> through
+    /// <see cref="HealthCheckResult.FromProbeAsync"/> (5 s timeout, failures logged).
+    /// </summary>
+    public Task<IHealthCheckResult> CheckHealthAsync(string endpointKind, Func<CancellationToken, Task> probe, CancellationToken cancellationToken)
+        => _loopEnded && !_stopping
+            ? Task.FromResult(HealthCheckResult.Unhealthy($"{endpointKind} endpoint '{EndpointName}' listener stopped unexpectedly"))
+            : HealthCheckResult.FromProbeAsync(endpointKind, EndpointName, Logger, probe, cancellationToken: cancellationToken);
+
+    /// <summary><see cref="CheckHealthAsync"/> with a new connection and <c>SELECT 1</c>.</summary>
+    public Task<IHealthCheckResult> SelectOneAsync(string endpointKind, Func<CancellationToken, Task<DbConnection>> open, CancellationToken cancellationToken)
+        => CheckHealthAsync(endpointKind, async ct =>
         {
             await using var connection = await open(ct);
             await using var command = connection.CreateCommand();
             command.CommandText = "SELECT 1";
             _ = await command.ExecuteScalarAsync(ct);
-        }, cancellationToken: cancellationToken);
+        }, cancellationToken);
 }

@@ -45,8 +45,7 @@ internal sealed partial class NymBrokerImpl
         try
         {
             StartBackgroundWireTaps();   // before the listeners, so the first message's copy is queued
-            StartScheduledActions(ct);
-            await StartListenersAsync(listening, ct);
+            await StartReceivingAsync(listening, ct);
 
             _started = true;
             _startGate.TrySetResult();
@@ -58,6 +57,28 @@ internal sealed partial class NymBrokerImpl
             await RollBackStartAsync(listening, ex);
             throw;
         }
+    }
+
+    /// <summary>
+    /// Starts the scheduled actions and the listeners with a token that follows <paramref name="ct"/> only until they have
+    /// started: they link the token they get into their own, so the caller's token (often a start timeout) would
+    /// otherwise stop them later, while the broker still counted as started (#257). Throws if it was cancelled meanwhile.
+    /// </summary>
+    private async Task StartReceivingAsync(List<(string Name, IEndPointEventDriven Endpoint)> listening, CancellationToken ct)
+    {
+        var starting = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        try
+        {
+            StartScheduledActions(starting.Token);
+            await StartListenersAsync(listening, starting.Token);
+        }
+        finally
+        {
+            starting.Dispose();   // ends the link, after waiting for a cancellation that is just being passed on
+        }
+
+        if (starting.IsCancellationRequested)
+            throw new OperationCanceledException("The start was cancelled.", ct);
     }
 
     /// <summary>
