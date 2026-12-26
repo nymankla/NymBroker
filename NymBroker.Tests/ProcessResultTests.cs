@@ -235,6 +235,60 @@ public sealed class ProcessResultTests
         Assert.Equal(expectedOnDeadLetterEndpoint, (await h.DrainDeadLettersAsync()).Count);
     }
 
+    // --- A payload the consumer's or subscriber's type can't be read from (#256) ---
+
+    /// <summary>An envelope for <see cref="ResultOrder"/> with <paramref name="payload"/> as its message.</summary>
+    private static byte[] OrderEnvelope(string payload) => Encoding.UTF8.GetBytes(
+        $$"""{"id":"{{Guid.NewGuid()}}","messageType":"tests.processresult.order","created":"{{DateTime.UtcNow:O}}","message":{{payload}}}""");
+
+    [Theory]
+    [InlineData("""{"id":"abc"}""", Native, typeof(ProcessResult.DeadLetter), 0)]
+    [InlineData("""{"id":"abc"}""", Plain, typeof(ProcessResult.Completed), 1)]
+    [InlineData("null", Native, typeof(ProcessResult.DeadLetter), 0)]
+    [InlineData("null", Plain, typeof(ProcessResult.Completed), 1)]
+    public async Task PayloadThatDoesNotFitTheConsumer_IsDeadLettered(string payload, string source, Type expected, int expectedOnDeadLetterEndpoint)
+    {
+        var h = Build(b => b.AddConsumer<OkConsumer>());
+
+        var result = await h.Broker.ProcessAsync(OrderEnvelope(payload), source, TestContext.Current.CancellationToken);
+
+        Assert.IsType(expected, result.Value);
+        if (expected == typeof(ProcessResult.DeadLetter))
+            Assert.Equal(DeadLetterReasons.PayloadDeserializationFailed, Assert.IsType<ProcessResult.DeadLetter>(result.Value).Reason);
+        var deadLetters = await h.DrainDeadLettersAsync();
+        Assert.Equal(expectedOnDeadLetterEndpoint, deadLetters.Count);
+        Assert.All(deadLetters, d => Assert.Contains(DeadLetterReasons.PayloadDeserializationFailed, d, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task PayloadThatDoesNotFitATopicSubscriber_IsSentNowhere_AndDeadLettered()
+    {
+        var archive = new MemoryQueueEndPoint("Archive");
+        var h = Build(b =>
+        {
+            b.Services.AddKeyedSingleton<IEndPoint>("Archive", archive);
+            b.RegisterEndpoint("Archive");
+            b.AddRoute<ResultOrder>(r => r.To("Archive"))
+                .AddTopic<ResultOrder>("orders").SubscribeWith<ThrowingSubscriber>().Build();
+        });
+
+        var result = await h.Broker.ProcessAsync(OrderEnvelope("""{"id":"abc"}"""), Native, TestContext.Current.CancellationToken);
+
+        Assert.Equal(DeadLetterReasons.PayloadDeserializationFailed, Assert.IsType<ProcessResult.DeadLetter>(result.Value).Reason);
+        Assert.Empty(await archive.ReadAsync(TestContext.Current.CancellationToken).ToListAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task SplitPartThatIsNotBase64_IsDeadLettered()
+    {
+        var h = Build(b => b.AddConsumer<OkConsumer>());
+        var part = Envelope(h.Serializer, new SplitMessage { CorrelationId = Guid.NewGuid(), GroupSize = 2, Body = "not base64!" });
+
+        var result = await h.Broker.ProcessAsync(part, Native, TestContext.Current.CancellationToken);
+
+        Assert.Equal(DeadLetterReasons.PayloadDeserializationFailed, Assert.IsType<ProcessResult.DeadLetter>(result.Value).Reason);
+    }
+
     // --- Split message whose reassembled bytes don't decompress (#186) ---
 
     [Theory]

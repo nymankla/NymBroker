@@ -17,7 +17,7 @@ internal sealed partial class NymBrokerImpl
     /// Where a message goes, decided before anything is sent (#240): exactly one of the cases, so a <c>switch</c> over it
     /// is checked for completeness. <c>default</c> holds no case and is never produced.
     /// </summary>
-    private union RoutingPlan(RoutingPlan.Unmatched, RoutingPlan.Matched, RoutingPlan.ConditionFailed)
+    private union RoutingPlan(RoutingPlan.Unmatched, RoutingPlan.Matched, RoutingPlan.ConditionFailed, RoutingPlan.PayloadUnreadable)
     {
         /// <summary>No route or topic matched: the consumer gets the message.</summary>
         public sealed record Unmatched
@@ -27,17 +27,22 @@ internal sealed partial class NymBrokerImpl
 
         /// <summary>
         /// The message, and the routes and topics it matched in the order they were added; a list is null where none of
-        /// its kind matched, never both.
+        /// its kind matched, never both. <paramref name="Payload"/> is the payload as <paramref name="MessageType"/>, read
+        /// only when a matched topic has subscribers.
         /// </summary>
-        public sealed record Matched(RawMessageContext Context, Type? MessageType, List<RouteContext>? Routes, List<TopicContext>? Topics);
+        public sealed record Matched(RawMessageContext Context, Type? MessageType, List<RouteContext>? Routes, List<TopicContext>? Topics, object? Payload);
 
         /// <summary>A route's or topic's condition threw: nothing is sent, and the message is dead-lettered.</summary>
         public sealed record ConditionFailed(string Rule, Exception Exception);
+
+        /// <summary>A matched topic's subscribers can't get the payload: nothing is sent, and the message is dead-lettered (#256).</summary>
+        public sealed record PayloadUnreadable(DeadLetterCause Cause);
     }
 
     /// <summary>
-    /// Checks every route and topic against the message without sending anything, so a condition that throws sends
-    /// nothing, and no destination or subscriber runs before the last condition is checked. Never throws.
+    /// Checks every route and topic against the message without sending anything, and reads the payload if a subscriber
+    /// needs it. So a message that can't succeed is sent nowhere, and no destination or subscriber runs before the last
+    /// check. Never throws.
     /// </summary>
     private RoutingPlan Plan(RawMessageContext context, Type? messageType)
     {
@@ -45,9 +50,14 @@ internal sealed partial class NymBrokerImpl
         if (MatchRoutes(type, context, out var routes) is { } routeFailed) return routeFailed;
         if (MatchTopics(type, context, out var topics) is { } topicFailed) return topicFailed;
 
-        return routes is null && topics is null
-            ? RoutingPlan.Unmatched.Instance
-            : new RoutingPlan.Matched(context, messageType, routes, topics);
+        if (routes is null && topics is null) return RoutingPlan.Unmatched.Instance;
+
+        object? payload = null;
+        if (messageType is not null && topics is not null && topics.Exists(static t => t.SubscriberDispatchers.Count > 0)
+            && !TryReadPayload(context, messageType, out payload, out var unreadable))
+            return new RoutingPlan.PayloadUnreadable(unreadable);
+
+        return new RoutingPlan.Matched(context, messageType, routes, topics, payload);
     }
 
     /// <summary>The routes the message matches (null if none), or the condition that threw.</summary>
@@ -152,14 +162,11 @@ internal sealed partial class NymBrokerImpl
         if (plan.Topics is not { } topics) return null;
 
         DeadLetterCause? failure = null;
-        object? deserializedMessage = null;
         foreach (var topic in topics)
         {
             try
             {
-                if (topic.SubscriberDispatchers.Count > 0 && plan.MessageType != null)
-                    deserializedMessage ??= _serializer.DeserializeMessageObjectRegistered(plan.Context, plan.MessageType);
-                await FanOutTopicAsync(topic, deserializedMessage, plan.Context, run.Source, ct);
+                await FanOutTopicAsync(topic, plan.Payload, plan.Context, run.Source, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {

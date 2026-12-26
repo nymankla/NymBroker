@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Text;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.Logging;
 using NymBroker.Core.Aggregator;
@@ -8,7 +9,6 @@ using NymBroker.Core.Diagnostics;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Message;
 using NymBroker.Core.Serialize;
-using NymBroker.Core.Splitter;
 
 namespace NymBroker.Core.Impl;
 
@@ -177,8 +177,9 @@ internal sealed partial class NymBrokerImpl
 
         if (messageType == typeof(SplitMessage))
         {
-            var split = _serializer.DeserializeMessageRegistered<SplitMessage>(context);
-            return split == null ? ProcessResult.Completed.Instance : await ProcessSplitPartAsync(raw, split, context, run, ct);
+            return TryReadSplitPart(context, out var split, out var unreadable)
+                ? await ProcessSplitPartAsync(raw, split, context, run, ct)
+                : await DeadLetterUnreadableAsync(raw, unreadable, run, ct);
         }
 
         // Claimed after reassembly, so a split message is claimed once by its own ID, not per part.
@@ -320,73 +321,6 @@ internal sealed partial class NymBrokerImpl
         return context;
     }
 
-    private async Task<ProcessResult> ProcessSplitPartAsync(byte[] raw, SplitMessage split, IMessageContext context, ProcessingRun run, CancellationToken ct)
-    {
-        // Earlier parts are Completed; the part that completes the group carries the reassembled message's result.
-        var reassembled = await _aggregator.AddAsync(split, context, ct);
-        if (reassembled == null) return ProcessResult.Completed.Instance;
-
-        if (DecodeReassembled(split, reassembled, out var decoded) is { } rejected)
-        {
-            _logger.LogError(rejected.Exception, "Reassembled split message {CorrelationId} cannot be processed: {Reason} ({Description})",
-                split.CorrelationId, rejected.Reason, rejected.Description);
-            run.RecordFailure();
-            return await DeadLetterAsync(raw, run, rejected, ct);
-        }
-
-        // Same run: one received message, one processing duration.
-        ProcessResult result;
-        try
-        {
-            result = await ProcessDecodingAsync(decoded, Decode(decoded, run.Source, reassembled: true), run, ct);
-        }
-        catch
-        {
-            _aggregator.KeepForRetry(split.CorrelationId, reassembled);
-            throw;
-        }
-
-        if (result is ProcessResult.Retry)
-            _aggregator.KeepForRetry(split.CorrelationId, reassembled);
-        return result;
-    }
-
-    /// <summary>
-    /// Puts the reassembled bytes, decompressed if the parts say so, in <paramref name="decoded"/>. Returns null, or the
-    /// reason to dead-letter instead: a codec this receiver can't decode, or a message over the split message limit. The
-    /// built-in codecs stop decompressing at the limit, because the bytes come from the transport (a decompression bomb).
-    /// </summary>
-    private DeadLetterCause? DecodeReassembled(SplitMessage split, byte[] reassembled, out byte[] decoded)
-    {
-        decoded = reassembled;
-        if (string.IsNullOrEmpty(split.Compression))
-            return reassembled.Length > _maxSplitMessageBytes ? TooLarge() : null;
-
-        if (BuiltInCompressors.ForDecoding(split.Compression, _compressor) is not { } codec)
-            return new DeadLetterCause(DeadLetterReasons.UnknownCompression, $"Unknown compression '{split.Compression}'", null);
-        try
-        {
-            decoded = codec is IBoundedDecompressor bounded
-                ? bounded.Decompress(reassembled, _maxSplitMessageBytes)
-                : codec.Decompress(reassembled);
-        }
-        catch (DecompressedTooLargeException)
-        {
-            return TooLarge();
-        }
-        catch (Exception ex)
-        {
-            // Corrupt or truncated data does not heal: a Retry would redeliver only this part and lose the group (#186).
-            // Any exception type, since a custom ICompressor throws its own; the caller logs it with the cause.
-            return new DeadLetterCause(DeadLetterReasons.DecompressionFailed,
-                $"Split message {split.CorrelationId} ({split.GroupSize} parts) could not be decompressed with '{split.Compression}': {ex.Message}", ex);
-        }
-        return decoded.Length > _maxSplitMessageBytes ? TooLarge() : null;
-
-        DeadLetterCause TooLarge() => new(DeadLetterReasons.MessageTooLarge,
-            $"Split message is larger than {_maxSplitMessageBytes} bytes (LimitSplitMessageSize)", null);
-    }
-
     /// <summary>Routes, fans out to topics and dispatches to the consumer — the part of processing an idempotency claim covers.</summary>
     /// <remarks>Not <c>async</c>: it only picks the method, so every message saves a state machine. Both callers await it.</remarks>
     private Task<ProcessResult> RouteAndDispatchAsync(byte[] raw, RawMessageContext context, Type? messageType, ProcessingRun run, CancellationToken ct)
@@ -395,6 +329,7 @@ internal sealed partial class NymBrokerImpl
         {
             RoutingPlan.Matched matched => DeliverAsync(raw, matched, run, ct),
             RoutingPlan.ConditionFailed failed => DeadLetterConditionFailedAsync(raw, failed, run, ct),
+            RoutingPlan.PayloadUnreadable unreadable => DeadLetterUnreadableAsync(raw, unreadable.Cause, run, ct),
             RoutingPlan.Unmatched => DispatchUnroutedAsync(raw, context, messageType, run, ct)
         };
     }
@@ -411,6 +346,36 @@ internal sealed partial class NymBrokerImpl
         return await DispatchToConsumerAsync(raw, context, messageType, run, ct);
     }
 
+    /// <summary>
+    /// Reads the payload as <paramref name="messageType"/>. If that fails, or the payload is null, returns false and the
+    /// reason to dead-letter: the same bytes fail the same way on a redelivery (#256). Any exception type, because the
+    /// message type's own constructor or converter may throw.
+    /// </summary>
+    private bool TryReadPayload(RawMessageContext context, Type messageType, [NotNullWhen(true)] out object? message, out DeadLetterCause unreadable)
+    {
+        unreadable = default;
+        try
+        {
+            message = _serializer.DeserializeMessageObjectRegistered(context, messageType);
+            if (message is not null) return true;
+            unreadable = new DeadLetterCause(DeadLetterReasons.PayloadDeserializationFailed, $"The payload is null, not a {messageType.Name}", null);
+        }
+        catch (Exception ex)
+        {
+            message = null;
+            unreadable = new DeadLetterCause(DeadLetterReasons.PayloadDeserializationFailed,
+                $"The payload could not be read as {messageType.Name}: {ex.Message}", ex);
+        }
+        return false;
+    }
+
+    private Task<ProcessResult> DeadLetterUnreadableAsync(byte[] raw, DeadLetterCause unreadable, ProcessingRun run, CancellationToken ct)
+    {
+        run.RecordFailure(unreadable.Exception);
+        _logger.LogError(unreadable.Exception, "A message from {Source} is dead-lettered: {Description}", run.Source, unreadable.Description);
+        return DeadLetterAsync(raw, run, unreadable, ct);
+    }
+
     /// <summary>Dispatches to the message type's consumer; a failing consumer is settled by <see cref="SettlementFor"/>.</summary>
     private async ValueTask<ProcessResult> DispatchToConsumerAsync(byte[] raw, RawMessageContext context, Type messageType, ProcessingRun run, CancellationToken ct)
     {
@@ -421,8 +386,8 @@ internal sealed partial class NymBrokerImpl
             return ProcessResult.Completed.Instance;
         }
 
-        var message = _serializer.DeserializeMessageObjectRegistered(context, messageType);
-        if (message == null) return ProcessResult.Completed.Instance;
+        if (!TryReadPayload(context, messageType, out var message, out var unreadable))
+            return await DeadLetterUnreadableAsync(raw, unreadable, run, ct);
 
         try
         {
