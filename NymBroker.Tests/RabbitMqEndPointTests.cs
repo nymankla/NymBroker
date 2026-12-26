@@ -2,9 +2,12 @@ using System.Collections.Concurrent;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NymBroker.Core.DI;
 using NymBroker.Core.Endpoint;
+using NymBroker.Core.Outbox;
 using NymBroker.Endpoint.RabbitMq;
+using NymBroker.Outbox.Sqlite;
 using RabbitMQ.Client;
 
 namespace NymBroker.Tests;
@@ -580,6 +583,33 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
 
         Assert.Equal(messages, await GetAllAsync());
         Assert.Single(logger.Entries, e => e.Level >= LogLevel.Warning);
+    }
+
+    /// <summary>The outbox removes a row when its send succeeded, so a send that lost the message lost it for good.</summary>
+    [Fact]
+    public async Task OutboxMessage_AfterTheQueueWasDeleted_Arrives()
+    {
+        RequireRabbitMq();
+        var ct = TestContext.Current.CancellationToken;
+        using var db = new SqliteTestDb.TempFile();
+        await using var services = new ServiceCollection().BuildServiceProvider();
+        await using var store = new SqliteOutboxStore(new SqliteOutboxSettings { ConnectionString = db.ConnectionString }, NullLogger<SqliteOutboxStore>.Instance);
+        var ep = CreateEndPoint(new CapturingLogger<RabbitMqEndPoint>());
+        var broker = TestBroker.Create(services);
+        broker.AddEndpoint("Out", ep);
+        await ep.PostAsync("lost with the queue"u8.ToArray(), ct);
+        await using (var connection = await SqliteTestDb.OpenAsync(db.ConnectionString))
+        await using (var transaction = await connection.BeginTransactionAsync(ct))
+        {
+            await new Core.Outbox.Outbox(broker, store).PostAsync("Out", new OutboxTests.OrderPlaced { OrderId = 272 }, transaction, ct);
+            await transaction.CommitAsync(ct);
+        }
+        await DeleteQueueAsync();
+
+        var dispatcher = new OutboxDispatcher(store, broker, new OutboxOptions(), NullLogger<OutboxDispatcher>.Instance);
+        Assert.Equal(1, await dispatcher.DispatchBatchAsync(ct));
+
+        Assert.Contains("272", Assert.Single(await GetAllAsync()), StringComparison.Ordinal);
     }
 
     // Guard: a post beside the first one must not use the new channel before its queue has been declared.
