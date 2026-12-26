@@ -14,11 +14,12 @@ public sealed class MySqlFailedMessageTests : FailedMessageContractTests<MySqlEn
     protected override void RequireDatabase()
         => Assert.SkipUnless(!string.IsNullOrWhiteSpace(ConnectionString), $"Set {ConnectionStringVariable} to run MySQL integration tests (scripts/setup-mysql.ps1).");
 
-    protected override MySqlEndPoint CreateEndPoint(int maxRetryCount) => new("replay", new MySqlSettings
+    protected override MySqlEndPoint CreateEndPoint(int maxRetryCount, TimeSpan lease) => new("replay", new MySqlSettings
     {
         ConnectionString = ConnectionString!,
         TableName = _table,
         MaxRetryCount = maxRetryCount,
+        LeaseTimeout = lease,
         PollInterval = TimeSpan.FromMilliseconds(20)
     }, NullLogger<MySqlEndPoint>.Instance);
 

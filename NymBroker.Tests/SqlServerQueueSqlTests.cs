@@ -129,6 +129,17 @@ public sealed class SqlServerQueueSqlTests
         Assert.Contains("OUTPUT inserted.queue_id, inserted.message_id, inserted.payload, inserted.attempt_count", sql);
     }
 
+    /// <summary>The statement every batch runs must not write the attempt count: that cost about 10 % of the throughput (#271).</summary>
+    [Fact]
+    public void FinalizeAndClaim_WritesTheAttemptCount_OnlyWhenAsked()
+    {
+        const string takeBack = "attempt_count = target.attempt_count - CASE";
+
+        Assert.DoesNotContain(takeBack, SqlServerQueueSql.FinalizeAndClaim("orders"));
+        Assert.Contains(takeBack, SqlServerQueueSql.FinalizeAndClaim("orders", takeBackAttempts: true));
+        Assert.Contains(takeBack, SqlServerQueueSql.Finalize("orders"));   // only on shutdown
+    }
+
     [Fact]
     public void Finalize_SeeksByQueueId_AndGuardsOnInProgressAndAttempt()
     {

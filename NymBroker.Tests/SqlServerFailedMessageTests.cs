@@ -15,11 +15,12 @@ public sealed class SqlServerFailedMessageTests : FailedMessageContractTests<Sql
     protected override void RequireDatabase()
         => Assert.SkipUnless(!string.IsNullOrWhiteSpace(ConnectionString), $"Set {ConnectionStringVariable} to run SQL Server integration tests.");
 
-    protected override SqlServerEndPoint CreateEndPoint(int maxRetryCount) => new("replay", new SqlServerSettings
+    protected override SqlServerEndPoint CreateEndPoint(int maxRetryCount, TimeSpan lease) => new("replay", new SqlServerSettings
     {
         ConnectionString = ConnectionString!,
         TableName = _table,
         MaxRetryCount = maxRetryCount,
+        LeaseTimeout = lease,
         PollInterval = TimeSpan.FromMilliseconds(20)
     }, NullLogger<SqlServerEndPoint>.Instance);
 

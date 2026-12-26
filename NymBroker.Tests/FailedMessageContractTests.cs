@@ -28,7 +28,7 @@ public abstract class FailedMessageContractTests<TEndPoint> : IAsyncLifetime
     protected abstract void RequireDatabase();
 
     /// <summary>A new endpoint on this test's table, polling fast.</summary>
-    protected abstract TEndPoint CreateEndPoint(int maxRetryCount);
+    protected abstract TEndPoint CreateEndPoint(int maxRetryCount, TimeSpan lease);
 
     /// <summary>Deletes every Failed row, as the retention cleanup does.</summary>
     protected abstract Task DeleteFailedRowsAsync();
@@ -39,9 +39,9 @@ public abstract class FailedMessageContractTests<TEndPoint> : IAsyncLifetime
     /// <summary>Drops the table (or deletes the database file).</summary>
     protected abstract ValueTask DropTableAsync();
 
-    protected TEndPoint EndPoint(int maxRetryCount = 5)
+    protected TEndPoint EndPoint(int maxRetryCount = 5, int leaseSeconds = 300)
     {
-        var endpoint = CreateEndPoint(maxRetryCount);
+        var endpoint = CreateEndPoint(maxRetryCount, TimeSpan.FromSeconds(leaseSeconds));
         _endpoints.Add(endpoint);
         return endpoint;
     }
@@ -63,6 +63,57 @@ public abstract class FailedMessageContractTests<TEndPoint> : IAsyncLifetime
 
         await ep.StopListeningAsync();
         Assert.True((await ep.HealthCheckAsync(Ct)).IsHealthy);
+    }
+
+    /// <summary>
+    /// #271: two instances kept claiming the batch the other was working on, and no message was ever completed. Not about
+    /// failed messages either: it needs every database's claim and finalize statements.
+    /// </summary>
+    [Fact]
+    public async Task ABatchSlowerThanItsLease_OnTwoInstances_HandlesEveryMessageOnce()
+    {
+        RequireDatabase();
+        TEndPoint[] instances = [EndPoint(leaseSeconds: 4), EndPoint(leaseSeconds: 4)];
+        var bodies = Enumerable.Range(0, 10).Select(i => $"m{i}").ToList();
+        foreach (var body in bodies) await instances[0].PostAsync(Encoding.UTF8.GetBytes(body), Ct);
+
+        var handled = new ConcurrentQueue<string>();
+        foreach (var instance in instances)
+            await instance.StartListeningAsync(async (raw, ct) =>
+            {
+                handled.Enqueue(Encoding.UTF8.GetString(raw));
+                await Task.Delay(600, ct);   // all ten take 6 s
+                return ProcessResult.Completed.Instance;
+            }, Ct);
+
+        await TestWait.UntilAsync(async () => (await instances[0].GetCountsAsync(Ct)).Completed == bodies.Count, Timeout);
+        Assert.Equal(bodies, handled.Order());
+    }
+
+    /// <summary>#271: the claim counts an attempt, which must be taken back for a message that was given back unhandled.</summary>
+    [Fact]
+    public async Task AMessageGivenBackUnhandled_HasNotUsedAnAttempt()
+    {
+        RequireDatabase();
+        var ep = EndPoint(maxRetryCount: 2, leaseSeconds: 1);
+        foreach (var body in new[] { "a", "b", "c" }) await ep.PostAsync(Encoding.UTF8.GetBytes(body), Ct);
+
+        // Each message takes more than half the lease, so "c" is given back twice before its first attempt.
+        var handled = new ConcurrentQueue<string>();
+        await ep.StartListeningAsync(async (raw, ct) =>
+        {
+            var body = Encoding.UTF8.GetString(raw);
+            handled.Enqueue(body);
+            await Task.Delay(600, ct);
+            return body == "c" && handled.Count(h => h == "c") == 1
+                ? new ProcessResult.Retry(Description: "try later")
+                : ProcessResult.Completed.Instance;
+        }, Ct);
+
+        await TestWait.UntilAsync(async () => (await ep.GetCountsAsync(Ct)) is { Pending: 0, InProgress: 0 }, Timeout);
+        var counts = await ep.GetCountsAsync(Ct);
+        Assert.Equal((3, 0), (counts.Completed, counts.Failed));
+        Assert.Equal(["a", "b", "c", "c"], handled);
     }
 
     [Fact]

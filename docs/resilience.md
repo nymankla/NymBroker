@@ -154,7 +154,7 @@ Invalid values throw from `AddConsumer`. Registering the same consumer again wit
 Things to know about holding:
 
 - Waiting messages occupy their listener. A SQL queue table with `MaxConcurrentCalls = 1` stops claiming while the circuit is open. That is the point, but other message types on the same endpoint wait too.
-- A held message is still leased or locked by its transport. Keep `BreakDuration` below the lease or lock duration (the SQL queue lease, the Service Bus lock, the SQS visibility timeout, RabbitMQ's `consumer_timeout`), and below the idempotency store's claim lease if you use one. Otherwise the transport may hand the message to another listener while it is held here.
+- A held message is still leased or locked by its transport. Keep `BreakDuration` below the lease or lock duration (half of the SQL queue lease, the Service Bus lock, the SQS visibility timeout, RabbitMQ's `consumer_timeout`), and below the idempotency store's claim lease if you use one. Otherwise the transport may hand the message to another listener while it is held here.
 - Stopping the broker ends the wait at once; the message stays in the transport.
 - The state is in `INymBroker.Describe()` (`ConsumerDescription.CircuitState`, read when called) and on the [dashboard](dashboard.md) topology page. It is not part of the health check: an open circuit means a downstream system is failing, and marking this app unhealthy would only get healthy instances restarted.
 
@@ -231,7 +231,7 @@ Behaviour:
 
 | Transport | What must fit | Roughly |
 |---|---|---|
-| SQLite, PostgreSQL, SQL Server, MySQL | the claimed batch, within `LeaseTimeout` (5 min) | `BatchSize` / rate < `LeaseTimeout` |
+| SQLite, PostgreSQL, SQL Server, MySQL | each message, within half of `LeaseTimeout` (5 min); messages not started by then [go back to the queue](delivery-guarantees.md#slow-batches-on-the-sql-endpoints) | `MaxConcurrentCalls` / rate < `LeaseTimeout` / 2 |
 | RabbitMQ | the unacked prefetch, within the server's `consumer_timeout` (30 min) | `PrefetchCount` / rate < `consumer_timeout` |
 | Azure Service Bus | each message within its lock; handled messages are renewed up to `MaxAutoLockRenewalDuration` (5 min), prefetched ones are not | `MaxConcurrentCalls` / rate < `MaxAutoLockRenewalDuration`; keep `PrefetchCount` low |
 | Amazon SQS | the receive batch, within the visibility timeout | `MaxNumberOfMessages` / rate < visibility timeout |

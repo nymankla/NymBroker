@@ -63,7 +63,7 @@ builder.Services.AddNymBroker()
         TableName        = "orders_queue",
         AutoCreateTable  = true,
         BatchSize        = 20,
-        LeaseTimeout     = TimeSpan.FromMinutes(5)    // longer than the slowest handler
+        LeaseTimeout     = TimeSpan.FromMinutes(5)    // at least twice the slowest handler
     })
     .AddPostgresIdempotency(new PostgresIdempotencySettings
     {
@@ -78,7 +78,7 @@ await builder.Build().RunAsync();
 ```
 
 - The broker starts with the host and listens on every non-`WriteOnly` endpoint. Create consumers with the **nymbroker-consumer** skill.
-- **Leases** (SQL endpoints): a claimed row is locked for `LeaseTimeout`. If a handler can run longer, raise it — otherwise another instance may process the same message concurrently.
+- **Leases** (SQL endpoints): a claimed row is locked for `LeaseTimeout`. Keep it at least twice the slowest handler: once half of it has passed, the rest of the batch goes back to the queue, and a message that outlasts the whole lease may be processed by another instance concurrently (Warning `longer than its lease`).
 - **Scaling**: PostgreSQL/MySQL/SQL Server claim with `SKIP LOCKED` / `READPAST`, so instances share the table safely. Raise `BatchSize` for throughput. SQL endpoints, Service Bus and SQS: `MaxConcurrentCalls` > 1 processes in parallel within one instance (no ordering; consumer singletons must be thread-safe) — the big gain for consumers that wait on I/O. On SQL endpoints raise `BatchSize` with it (at most `BatchSize` run at once) and keep `LeaseTimeout` above `BatchSize` × handler time / `MaxConcurrentCalls`. RabbitMQ: competing consumers on one queue.
 - **Shutdown**: on stop, endpoints finish in-flight messages and settle them; claimed-but-unstarted ones return after the lease/lock expires. Give the host enough `ShutdownTimeout`, and pass the `CancellationToken` through in consumers.
 - **Large messages**: don't use `splitThresholdBytes` with several worker instances — parts are reassembled in memory by one instance and may be claimed by different ones.

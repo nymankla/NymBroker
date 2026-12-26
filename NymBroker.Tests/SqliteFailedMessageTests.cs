@@ -18,8 +18,8 @@ public sealed class SqliteFailedMessageTests : FailedMessageContractTests<Sqlite
 
     protected override void RequireDatabase() { }
 
-    protected override SqliteEndPoint CreateEndPoint(int maxRetryCount) => new("replay",
-        new SqliteSettings { ConnectionString = _db.ConnectionString, TableName = Table, MaxRetryCount = maxRetryCount, PollInterval = TimeSpan.FromMilliseconds(10) },
+    protected override SqliteEndPoint CreateEndPoint(int maxRetryCount, TimeSpan lease) => new("replay",
+        new SqliteSettings { ConnectionString = _db.ConnectionString, TableName = Table, MaxRetryCount = maxRetryCount, LeaseTimeout = lease, PollInterval = TimeSpan.FromMilliseconds(10) },
         NullLogger<SqliteEndPoint>.Instance);
 
     protected override Task DeleteFailedRowsAsync()

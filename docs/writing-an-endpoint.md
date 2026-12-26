@@ -479,7 +479,7 @@ What this sample adds beyond Sample B:
 
   When the loop stops, write the outcomes of messages already handled with a fresh token. Measured gains were 10× to 1 000× over a per-message design; see the `CLAUDE.md` in each SQL endpoint folder.
 
-  **Don't write that loop yourself:** derive from `LeasedQueueListener` (`NymBroker.Core.Endpoint.Queue`), which the four SQL endpoints use. It runs the drain/idle loop, calls the handler, maps each `ProcessResult` to a `QueueMessageOutcome` (a union: `Completed`; `DeadLetter` → `Failed`; `Retry` → `RetryLater`, or `Failed` at `MaxRetryCount`; your SQL reads its `Message`, `Status` and `Error`) with the standard log messages, and writes the handled outcomes on shutdown. You supply the data access; your settings class implements `ILeasedQueueSettings`:
+  **Don't write that loop yourself:** derive from `LeasedQueueListener` (`NymBroker.Core.Endpoint.Queue`), which the four SQL endpoints use. It runs the drain/idle loop, calls the handler, maps each `ProcessResult` to a `QueueMessageOutcome` (a union: `Completed`; `DeadLetter` → `Failed`; `Retry` → `RetryLater`, or `Failed` at `MaxRetryCount`; your SQL reads its `Message`, `Status` and `Error`) with the standard log messages, writes the handled outcomes on shutdown, and stops starting messages when half the lease has passed. You supply the data access; your settings class implements `ILeasedQueueSettings`:
 
   ```csharp
   private sealed class Listener(MyQueueEndPoint owner) : LeasedQueueListener(owner._name, owner._settings, owner._logger)
@@ -508,6 +508,8 @@ What this sample adds beyond Sample B:
 
   // In the endpoint: StartListeningAsync → _listener.Start(handler, ct); StopListeningAsync → _listener.StopAsync().
   ```
+
+  A `RetryLater` without an `Error` is a message that was not handled, because half of the batch's lease had passed. Your claim counted an attempt for it, so lower its attempt count by one when you write it; otherwise it can end up `Failed` without having failed.
 
   A `Failed` outcome's `Message.Payload` is another array than the claimed one when the row held the last part of a [split message](sending-messages.md#large-messages-split-and-compress): it is then the whole message. Write it to the row before you mark it failed; otherwise a replay can't rebuild the message. The broker relies on this for an endpoint that implements `IQueueReplayer`.
 
