@@ -30,12 +30,7 @@ internal sealed partial class NymBrokerImpl : INymBroker
     // Holds messages received while the broker starts. Completed by a successful start; a failed start faults it
     // (the waiting messages get Retry) and replaces it for the next attempt.
     private volatile TaskCompletionSource _startGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    // Scheduled actions: registered start functions, the handles currently running, and whether they run.
-    // All three are guarded by _scheduleLock (never held across an await).
-    private readonly Lock _scheduleLock = new();
-    private ImmutableList<Func<CancellationToken, ScheduledActionHandle>> _scheduledActions = ImmutableList<Func<CancellationToken, ScheduledActionHandle>>.Empty;
-    private ImmutableList<ScheduledActionHandle> _activeScheduledActions = ImmutableList<ScheduledActionHandle>.Empty;
-    private bool _scheduledActionsRunning;
+    private readonly ScheduledActionRunner _schedules;
     private volatile bool _startInitiated;
     private bool _started;
 
@@ -75,6 +70,7 @@ internal sealed partial class NymBrokerImpl : INymBroker
         _consumerDispatcher = consumerDispatcher;
         _subscriberDispatcher = subscriberDispatcher;
         _logger = logger;
+        _schedules = new ScheduledActionRunner(logger);
         // Optional, trailing parameters: keeps existing positional constructor call sites
         // (tests that new-up NymBrokerImpl directly) source-compatible.
         _splitter = splitter ?? new SplitterImpl();

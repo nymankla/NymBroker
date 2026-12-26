@@ -19,7 +19,7 @@ internal sealed partial class NymBrokerImpl
         Routes = [.. _routes.Select(DescribeRoute)],
         Topics = [.. _topics.Select(DescribeTopic)],
         Consumers = [.. _consumerDispatcher.Registrations.Select(DescribeConsumer).OrderBy(c => c.MessageType, StringComparer.Ordinal)],
-        ScheduledActions = DescribeScheduledActions(DateTimeOffset.Now),
+        ScheduledActions = _schedules.Describe(DateTimeOffset.Now),
         Features = DescribeFeatures()
     };
 
@@ -99,20 +99,6 @@ internal sealed partial class NymBrokerImpl
             RateLimit = resilience?.Throttle?.RateLimit?.ToString(),
             ConcurrencyLimit = resilience?.Throttle?.ConcurrencyLimit
         };
-    }
-
-    private List<ScheduledActionDescription> DescribeScheduledActions(DateTimeOffset now)
-    {
-        // Read under the lock, computed outside it: the list is immutable.
-        System.Collections.Immutable.ImmutableList<ScheduledActionInfo> infos;
-        lock (_scheduleLock) infos = _scheduledActionInfos;
-        return [.. infos.Select(info => new ScheduledActionDescription
-        {
-            Name = info.Name,
-            Schedule = info.Schedule,
-            MissedRuns = info.MissedRuns,
-            NextRun = info.Timing?.Next(now)
-        })];
     }
 
     private BrokerFeatures DescribeFeatures() => new()
