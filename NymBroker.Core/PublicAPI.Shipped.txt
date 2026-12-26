@@ -1165,3 +1165,4 @@ const NymBroker.Core.Endpoint.DeadLetterReasons.RouteConditionFailed = "RouteCon
 const NymBroker.Core.Endpoint.DeadLetterReasons.RouteDeliveryFailed = "RouteDeliveryFailed" -> string!
 NymBroker.Core.PubSub.ITopicBuilder<T>.WhenFrom(string! sourceEndpoint) -> NymBroker.Core.PubSub.ITopicBuilder<T!>!
 NymBroker.Core.PubSub.ITopicBuilder<T>.WhenNotFrom(string! sourceEndpoint) -> NymBroker.Core.PubSub.ITopicBuilder<T!>!
+const NymBroker.Core.Endpoint.DeadLetterReasons.PayloadDeserializationFailed = "PayloadDeserializationFailed" -> string!

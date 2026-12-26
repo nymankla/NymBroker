@@ -1,2 +1,1 @@
 #nullable enable
-const NymBroker.Core.Endpoint.DeadLetterReasons.PayloadDeserializationFailed = "PayloadDeserializationFailed" -> string!

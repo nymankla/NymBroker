@@ -4,14 +4,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
-### Added
-
-- `DeadLetterReasons.PayloadDeserializationFailed`: a payload that can't be read as the type a consumer or topic subscriber takes (#256).
-
-### Changed
-
-- **Breaking:** the token given to `StartAsync` now cancels only the start, as with `IHostedService` (#257). Before, cancelling it later, for example when a start timeout ran out, silently stopped the listeners and scheduled actions while the broker still counted as started and healthy. Azure Service Bus endpoints already ignored it. Migration: if you cancelled this token to stop the broker, call `StopAsync`. An app that starts the broker through the .NET host is not affected.
-- **Breaking:** an input transformer on a File endpoint gets the file's bytes unchanged (#258), so a UTF-8 file that starts with a byte order mark, such as a CSV saved by Excel, now starts with one in the transformer too. Before, the endpoint removed it. Migration: add `.TrimStart('\uFEFF')` after `Encoding.UTF8.GetString(…)`. A transformer that reads UTF-16 files must decode them itself, with `Encoding.Unicode`.
+## [0.37.0] - 2026-12-26
 
 ### Security
 
@@ -20,6 +13,15 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
   - only requests for `localhost`, a name under `.localhost` or a loopback address, without a `Via`, `X-Real-IP` or `X-Forwarded-…` header, and not over HTTP/1.0.
 
   Migration: add `.RequireAuthorization(...)` to `MapNymBrokerDashboard()`. If only trusted callers can reach the app, `AllowAnonymousRemoteAccess = true` opens the dashboard to everyone instead.
+
+### Added
+
+- `DeadLetterReasons.PayloadDeserializationFailed`: a payload that can't be read as the type a consumer or topic subscriber takes (#256).
+
+### Changed
+
+- **Breaking:** the token given to `StartAsync` now cancels only the start, as with `IHostedService` (#257). Before, cancelling it later, for example when a start timeout ran out, silently stopped the listeners and scheduled actions while the broker still counted as started and healthy. Azure Service Bus endpoints already ignored it. Migration: if you cancelled this token to stop the broker, call `StopAsync`. An app that starts the broker through the .NET host is not affected.
+- **Breaking:** an input transformer on a File endpoint gets the file's bytes unchanged (#258), so a UTF-8 file that starts with a byte order mark, such as a CSV saved by Excel, now starts with one in the transformer too. Before, the endpoint removed it. Migration: add `.TrimStart('\uFEFF')` after `Encoding.UTF8.GetString(…)`. A transformer that reads UTF-16 files must decode them itself, with `Encoding.Unicode`.
 
 ### Fixed
 
