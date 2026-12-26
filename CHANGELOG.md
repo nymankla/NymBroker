@@ -4,8 +4,16 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- `DeadLetterReasons.PayloadDeserializationFailed`: a payload that can't be read as the type a consumer or topic subscriber takes (#256).
+
 ### Fixed
 
+- A message whose payload doesn't fit the consumer's type is dead-lettered with the new reason `PayloadDeserializationFailed` instead of retried (#256): by the transport on a SQL, RabbitMQ or Service Bus source, otherwise to the broker's dead-letter endpoint. Before, a Memory or File source lost it, and other sources used up their retries on bytes that fail the same way every time. The same now applies to:
+  - a payload of `null`, which was dropped without a log line;
+  - a payload that a matching topic's subscribers can't read. It is checked before anything is sent, so the message is sent nowhere, as when a condition throws;
+  - a split message's part that can't be read or isn't valid Base64.
 - A topic endpoint that fails no longer stops the topic's other endpoints and its `ISubscribe<T>` subscribers from getting the message (#255). Each failure is logged with the endpoint's name, and the message is settled once by the first one, as before. `PublishAsync(topicName, …)` and `PublishBatchAsync(topicName, …)` also deliver to every destination first and then throw the first failure; a batch goes on with its next message when a subscriber fails.
 
 ## [0.36.0] - 2026-12-22

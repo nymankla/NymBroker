@@ -56,7 +56,7 @@ If the post to the dead-letter endpoint itself fails, the broker returns **Retry
 
 ### A message with several destinations
 
-Every route's and topic's condition is checked before the first copy is sent. If one throws, nothing is sent and the message is dead-lettered with reason `RouteConditionFailed`: **DeadLetter** on a native-dead-letter source, otherwise a copy to the dead-letter endpoint. A retry would only throw again.
+Every route's and topic's condition is checked before the first copy is sent. If one throws, nothing is sent and the message is dead-lettered with reason `RouteConditionFailed`: **DeadLetter** on a native-dead-letter source, otherwise a copy to the dead-letter endpoint. A retry would only throw again. The same goes for a payload that can't be read as the type a matching topic's subscribers take, with reason `PayloadDeserializationFailed`.
 
 Then the matching routes are sent one after the other, in the order they were added, and the matching topics after them. A destination that fails doesn't stop the others: every route, and every endpoint and subscriber of a topic, gets its copy. Once all were tried, the message is settled once, by the first failure, as a consumer failure is:
 
@@ -122,7 +122,7 @@ A message posted to the broker's dead-letter endpoint carries the reason inside 
 }
 ```
 
-Read it from a consumer as `context.DeadLetter` (`DeadLetterInfo`). Reasons are the constants in `DeadLetterReasons`: `ConsumerFailed`, `ConsumerTimedOut` (the consumer passed its [timeout](resilience.md#timeout)), `TopicDeliveryFailed`, `RouteDeliveryFailed` (a route's destination failed), `RouteConditionFailed` (a route's or topic's condition threw, so the message was sent nowhere; the description names the route or topic), `DeserializationFailed`, `Expired`, `UnknownCompression`, `MessageTooLarge` (a split message over `LimitSplitMessageSize` after decompression), `DecompressionFailed` (a split message whose reassembled bytes are corrupt; the description names its correlation id and number of parts), `PayloadUnprotectFailed` and `PayloadNotProtected` ([payload protection](security.md#payload-protection)) — plus transport reasons such as Service Bus's `MaxDeliveryCountExceeded`.
+Read it from a consumer as `context.DeadLetter` (`DeadLetterInfo`). Reasons are the constants in `DeadLetterReasons`: `ConsumerFailed`, `ConsumerTimedOut` (the consumer passed its [timeout](resilience.md#timeout)), `TopicDeliveryFailed`, `RouteDeliveryFailed` (a route's destination failed), `RouteConditionFailed` (a route's or topic's condition threw, so the message was sent nowhere; the description names the route or topic), `DeserializationFailed` (the envelope could not be read), `PayloadDeserializationFailed` (the envelope was read, but its payload doesn't fit the type of the consumer or topic subscriber, or is `null`), `Expired`, `UnknownCompression`, `MessageTooLarge` (a split message over `LimitSplitMessageSize` after decompression), `DecompressionFailed` (a split message whose reassembled bytes are corrupt; the description names its correlation id and number of parts), `PayloadUnprotectFailed` and `PayloadNotProtected` ([payload protection](security.md#payload-protection)) — plus transport reasons such as Service Bus's `MaxDeliveryCountExceeded`.
 
 Bytes that were not even JSON are wrapped in an envelope of type `nymbroker.undecodable` (`UndecodableMessage`, with `PayloadBase64` and, for valid UTF-8, `PayloadText`), so they can be inspected with `IConsume<UndecodableMessage>`.
 

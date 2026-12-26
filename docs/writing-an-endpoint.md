@@ -98,7 +98,7 @@ If your transport has its own dead-letter queue (a dead-letter exchange, a DLQ s
 |---|---|---|
 | Handled, filtered, or no consumer | `Completed` | `Completed` |
 | Consumer, route destination or topic delivery throws | `Retry`: your transport redelivers and dead-letters at its delivery limit; `DeadLetter(ConsumerFailed)` (or `ConsumerTimedOut` when it passed its `Timeout`) for a consumer added with `RetryOnFailure = false` | the broker posts the bytes to its dead-letter endpoint (`WithDeadLetterEndpoint`) and returns `Completed` (`Retry` if that post fails) |
-| Undecodable, expired, unknown compression, a route or topic condition throws | `DeadLetter(reason)`: dead-letter it now | the broker posts to its dead-letter endpoint and returns `Completed` (`Retry` if that post fails) |
+| Undecodable, expired, unknown compression, a payload that doesn't fit the consumer's or subscriber's type, a route or topic condition throws | `DeadLetter(reason)`: dead-letter it now | the broker posts to its dead-letter endpoint and returns `Completed` (`Retry` if that post fails) |
 | A filter or input transformer throws, or anything unexpected | `Retry` | `Retry` |
 
 When your endpoint *reads* a native dead-letter queue, call `DeadLetterEnvelope.Annotate(body, new DeadLetterInfo(reason, description, null, sourceEndpoint, deadLetteredAt, deliveryCount))` on each received body before handing it to the broker. The block (`context.DeadLetter`) is then the same whether the message came from the broker's dead-letter endpoint or the transport's own queue.

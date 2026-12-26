@@ -1,0 +1,93 @@
+using System.Buffers.Text;
+using System.Diagnostics.CodeAnalysis;
+using Microsoft.Extensions.Logging;
+using NymBroker.Core.Aggregator;
+using NymBroker.Core.Endpoint;
+using NymBroker.Core.Message;
+using NymBroker.Core.Serialize;
+using NymBroker.Core.Splitter;
+
+namespace NymBroker.Core.Impl;
+
+/// <summary>Receiving a split message: its parts, and the whole once they have all arrived.</summary>
+internal sealed partial class NymBrokerImpl
+{
+    /// <summary><see cref="TryReadPayload"/> for a split message's part, whose body must also be Base64.</summary>
+    private bool TryReadSplitPart(RawMessageContext context, [NotNullWhen(true)] out SplitMessage? part, out DeadLetterCause unreadable)
+    {
+        part = TryReadPayload(context, typeof(SplitMessage), out var payload, out unreadable) ? (SplitMessage)payload : null;
+        if (part is null) return false;
+        if (part.Body is not null && Base64.IsValid(part.Body)) return true;
+
+        unreadable = new DeadLetterCause(DeadLetterReasons.PayloadDeserializationFailed,
+            $"The body of part {part.CorrelationSequence} of split message {part.CorrelationId} is not valid Base64", null);
+        return false;
+    }
+
+    private async Task<ProcessResult> ProcessSplitPartAsync(byte[] raw, SplitMessage split, IMessageContext context, ProcessingRun run, CancellationToken ct)
+    {
+        // Earlier parts are Completed; the part that completes the group carries the reassembled message's result.
+        var reassembled = await _aggregator.AddAsync(split, context, ct);
+        if (reassembled == null) return ProcessResult.Completed.Instance;
+
+        if (DecodeReassembled(split, reassembled, out var decoded) is { } rejected)
+        {
+            _logger.LogError(rejected.Exception, "Reassembled split message {CorrelationId} cannot be processed: {Reason} ({Description})",
+                split.CorrelationId, rejected.Reason, rejected.Description);
+            run.RecordFailure();
+            return await DeadLetterAsync(raw, run, rejected, ct);
+        }
+
+        // Same run: one received message, one processing duration.
+        ProcessResult result;
+        try
+        {
+            result = await ProcessDecodingAsync(decoded, Decode(decoded, run.Source, reassembled: true), run, ct);
+        }
+        catch
+        {
+            _aggregator.KeepForRetry(split.CorrelationId, reassembled);
+            throw;
+        }
+
+        if (result is ProcessResult.Retry)
+            _aggregator.KeepForRetry(split.CorrelationId, reassembled);
+        return result;
+    }
+
+    /// <summary>
+    /// Puts the reassembled bytes, decompressed if the parts say so, in <paramref name="decoded"/>. Returns null, or the
+    /// reason to dead-letter instead: a codec this receiver can't decode, or a message over the split message limit. The
+    /// built-in codecs stop decompressing at the limit, because the bytes come from the transport (a decompression bomb).
+    /// </summary>
+    private DeadLetterCause? DecodeReassembled(SplitMessage split, byte[] reassembled, out byte[] decoded)
+    {
+        decoded = reassembled;
+        if (string.IsNullOrEmpty(split.Compression))
+            return reassembled.Length > _maxSplitMessageBytes ? TooLarge() : null;
+
+        if (BuiltInCompressors.ForDecoding(split.Compression, _compressor) is not { } codec)
+            return new DeadLetterCause(DeadLetterReasons.UnknownCompression, $"Unknown compression '{split.Compression}'", null);
+        try
+        {
+            decoded = codec is IBoundedDecompressor bounded
+                ? bounded.Decompress(reassembled, _maxSplitMessageBytes)
+                : codec.Decompress(reassembled);
+        }
+        catch (DecompressedTooLargeException)
+        {
+            return TooLarge();
+        }
+        catch (Exception ex)
+        {
+            // Corrupt or truncated data does not heal: a Retry would redeliver only this part and lose the group (#186).
+            // Any exception type, since a custom ICompressor throws its own; the caller logs it with the cause.
+            return new DeadLetterCause(DeadLetterReasons.DecompressionFailed,
+                $"Split message {split.CorrelationId} ({split.GroupSize} parts) could not be decompressed with '{split.Compression}': {ex.Message}", ex);
+        }
+        return decoded.Length > _maxSplitMessageBytes ? TooLarge() : null;
+
+        DeadLetterCause TooLarge() => new(DeadLetterReasons.MessageTooLarge,
+            $"Split message is larger than {_maxSplitMessageBytes} bytes (LimitSplitMessageSize)", null);
+    }
+}

@@ -69,6 +69,12 @@ public static class DeadLetterReasons
     /// <summary>The bytes could not be deserialized into a message envelope.</summary>
     public const string DeserializationFailed = "DeserializationFailed";
 
+    /// <summary>
+    /// The envelope was read, but its payload could not be turned into the type a consumer or topic subscriber takes: it
+    /// doesn't fit the type, it is null, or it is a split message's part that is not valid Base64. Retrying can't help.
+    /// </summary>
+    public const string PayloadDeserializationFailed = "PayloadDeserializationFailed";
+
     /// <summary>The message was older than the configured maximum age (<c>DiscardMessagesOlderThan</c>).</summary>
     public const string Expired = "Expired";
 
