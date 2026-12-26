@@ -15,7 +15,7 @@ paths:
   - returns an envelope that already has `protection` unchanged (wire-tap and dead-letter copies of received bytes);
   - throws `InvalidOperationException` for non-envelope bytes.
 - **Associated data** = id + correlationId (16 bytes each, `Guid.TryWriteBytes`) + UTF-8 messageType.
-- **Receive.** `Decode` → `UnprotectReceived`. A `RawMessageContext` with the internal `Protection` set (deserialized from the DTO) is decrypted in place and `Protection` is cleared. Plaintext on a required endpoint throws. Both cases raise the internal `PayloadProtectionException(reason)`, which `DeadLetterUndecodableAsync` maps to its reason. A reassembled split message is decoded with `reassembled: true`, so the requirement is not checked again; its parts were.
+- **Receive.** `Decode` → `EndpointProtection.UnprotectReceived`. A `RawMessageContext` with the internal `Protection` set (deserialized from the DTO) is decrypted in place and `Protection` is cleared. Plaintext on a required endpoint throws. Both cases raise the internal `PayloadProtectionException(reason)`, which `DeadLetterUndecodableAsync` maps to its reason. A reassembled split message is decoded with `reassembled: true`, so the requirement is not checked again; its parts were.
 - **Order.** Compress and split come first, on plaintext, and each part envelope is protected after that.
 - **Plaintext elsewhere.** The outbox stores plaintext and is protected at dispatch. The output transformer's `Transform` sees no decrypted payload, which never happens because the combination is rejected.
 - **`AesGcmPayloadProtector`.** Data = 12-byte nonce | ciphertext | 16-byte tag. A new `AesGcm` per call, because instances are not documented as thread-safe.

@@ -42,11 +42,11 @@ All packages share one `<Version>` in `Directory.Build.props` ([Versioning](vers
 
 Configuration is **builder-only**. `NymBrokerBuilder` collects endpoints, consumers, routes, topics, transformers, filters, scheduled actions and policies, in code or from `queuesettings.json`. `Build()` validates what it can, registers the core services, and snapshots the builder's state into a private `BrokerBlueprint`; the DI factory replays that blueprint onto a new `NymBrokerImpl` in a fixed order.
 
-`StartAsync` (under the lifecycle lock) logs the endpoints, runs `ValidateConfiguration` — every route, topic, dead-letter and wire-tap target must exist and be writable, and an output-transformed endpoint must not be read back without an input transformer — then starts the scheduled actions (`ScheduledActionRunner`) and one listener per event-driven endpoint that is not `WriteOnly` (`StartListenersAsync`). A failure rolls back what started — scheduled actions and the listeners already listening are stopped, and messages they delivered meanwhile get `Retry` — and rethrows, so `StartAsync` can be called again.
+`StartAsync` (under the lifecycle lock) logs the endpoints, runs the `ConfigurationValidator` — every route, topic, dead-letter and wire-tap target must exist and be writable, and an output-transformed endpoint must not be read back without an input transformer — then starts the scheduled actions (`ScheduledActionRunner`) and one listener per event-driven endpoint that is not `WriteOnly` (`EndpointListeners`). A failure rolls back what started — scheduled actions and the listeners already listening are stopped, and messages they delivered meanwhile get `Retry` — and rethrows, so `StartAsync` can be called again.
 
 ## Processing a message
 
-Every listener hands received bytes to `ProcessAsync`, which never throws (except for the broker's own cancellation) and returns a `ProcessResult` telling the transport how to settle the message. The pipeline is one method per stage, in `NymBrokerImpl.Processing.cs`; forwarding to routes and topics is in `NymBrokerImpl.Forwarding.cs`, dead-lettering in `NymBrokerImpl.DeadLetter.cs`, and the send path in `MessageSender`:
+Every listener hands received bytes to `ProcessAsync`, which never throws (except for the broker's own cancellation) and returns a `ProcessResult` telling the transport how to settle the message. The pipeline is one method per stage, in `MessageProcessor`; the other classes it uses are listed [below](#the-classes-behind-the-broker):
 
 ```mermaid
 flowchart LR
@@ -70,6 +70,25 @@ flowchart LR
 `ConsumerInvoker` applies a consumer's optional timeout and circuit breaker ([Resilience](resilience.md#consumer-timeout-and-circuit-breaker)). A consumer without either is called directly. With a breaker, an open circuit **holds** the message on its listener until the break is over, instead of returning `Retry`: a `Retry` is redelivered at once and counts toward the transport's delivery limit. With a timeout, the broker stops waiting when it passes and settles the message as a consumer failure (`ConsumerTimedOut`), even if the consumer ignores its token. Between the breaker and the timeout come the consumer's concurrency and rate limits, which also make the message wait. Neither affects the health check. Every write to an endpoint goes through the `EndpointWriter`, which applies the endpoint's `LimitSendsTo` limits; `ThrottlingTests.OnlyTheThrottlingHelpers_WriteToEndpoints` fails when other code writes to an endpoint directly. Endpoint sends have no timeout or breaker yet.
 
 Which result each situation gets depends on whether the source endpoint dead-letters natively (the SQL tables, RabbitMQ and Service Bus do; Memory, File and SQS don't). The full table is in [Writing an endpoint](writing-an-endpoint.md#native-dead-lettering-usesnativedeadletter). For consumer, route and topic failures it is one rule in code: `SettlementFor` picks a `FailureSettlement` and `SettleFailureAsync` applies it. Routing decides before it acts: `Plan` checks every route and topic without sending anything and returns a `RoutingPlan` union (`Unmatched`, `Matched` or `ConditionFailed`), so a condition that throws sends nothing, and `DeliverAsync` sends to every matched destination before it settles the first failure. Every send — post, route, topic, wire tap, dead letter — goes through `SendAsync` / `SendBatchAsync`, so output transformers and [payload protection](security.md#payload-protection) are never bypassed, and every write through the throttling helpers, so send limits are never bypassed.
+
+## The classes behind the broker
+
+`NymBrokerImpl` is what the application and the builder see: configuration, start and stop. The work is done by internal classes in `NymBroker.Core/Impl`, which `BrokerComponents` puts together once per broker. None of them depends on `NymBrokerImpl`, and they all log with its logger, because applications filter on the category `NymBroker.Core.Impl.NymBrokerImpl`.
+
+| Class | Does |
+|---|---|
+| `MessageProcessor` | The stages of one received message, in order; uses the classes down to `ConsumerInvoker` |
+| `MessageDecoder` | Input transformers, the envelope, the payload as a message type |
+| `SplitMessageReceiver` | The parts of a split message and the reassembled whole |
+| `IdempotencyClaims` | Claims message ids in the idempotency store |
+| `MessageRouter` → `MessageForwarder` | Decides which routes and topics match; delivers to them |
+| `DeadLetterHandler` | How a failure is settled, and the broker's dead-letter endpoint |
+| `ConsumerInvoker` | Calls a consumer through its circuit breaker, limits and timeout |
+| `MessageSender` | Every send: posts, forwards, wire taps, dead letters, the outbox. Uses `MessageSplitter` and `HeldMessages` (deferred messages for endpoints that can't defer) |
+| `EndpointWriter` | The only class that writes to endpoints; applies the send limits |
+| `EndpointProtection`, `MessageTracing`, `WireTaps` | Payload protection, trace context and activities, copies of received messages |
+| `EndpointRegistry`, `EndpointListeners`, `ConfigurationValidator` | The endpoints by name, their listeners, the checks at start |
+| `ScheduledActionRunner`, `BrokerHealthChecker`, `BrokerDescriber` | Scheduled actions, the health check, `Describe()` |
 
 ## Endpoint building blocks
 

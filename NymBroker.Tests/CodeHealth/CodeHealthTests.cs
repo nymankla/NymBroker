@@ -157,7 +157,7 @@ public sealed class CodeHealthTests
         // Guards the gate against passing vacuously, e.g. if the repository root or the file filter goes wrong.
         var methods = ProductionMethods.ToList();
         Assert.True(methods.Count > 500, $"Only {methods.Count} production methods found.");
-        Assert.Contains(methods, m => m is { Type: "NymBrokerImpl", Name: "ProcessMessageAsync" });
+        Assert.Contains(methods, m => m is { Type: "MessageProcessor", Name: "ProcessMessageAsync" });
         Assert.Contains(methods, m => m.Area == "shared");
         Assert.DoesNotContain(Report.Value.Methods, m => m.File.Contains("/obj/", StringComparison.Ordinal));
         Assert.True(Report.Value.ProductionCodeLines > 5000, $"Only {Report.Value.ProductionCodeLines} production code lines found.");

@@ -370,7 +370,7 @@ public sealed partial class ThrottlingTests
     // --- Guard: a write that bypasses the EndpointWriter would bypass the send limit ---
 
     // The broker's own PostAsync etc. call the MessageSender, which writes through the EndpointWriter.
-    [GeneratedRegex(@"(?<!\b_sender)\.(PostAsync|PostBatchAsync|PostDeferredAsync)\(")]
+    [GeneratedRegex(@"(?<!\bSender)\.(PostAsync|PostBatchAsync|PostDeferredAsync)\(")]
     private static partial Regex EndpointWrite();
 
     [Fact]

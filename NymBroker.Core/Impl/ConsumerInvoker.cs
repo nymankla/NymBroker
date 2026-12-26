@@ -16,6 +16,9 @@ internal sealed class ConsumerTimeoutException(string message, Exception innerEx
 /// <param name="logger">The broker's logger: the log category stays the broker's, because applications filter on it.</param>
 internal sealed partial class ConsumerInvoker(ConsumerDispatcher consumers, ILogger logger)
 {
+    // Message types whose consumer was registered with RetryOnFailure = false.
+    private ImmutableHashSet<Type> _noRetryMessageTypes = ImmutableHashSet<Type>.Empty;
+
     // Message types whose consumer has a timeout, a circuit breaker or a limit. Read for every consumed message.
     private ImmutableDictionary<Type, ConsumerResilience> _consumerResilience = ImmutableDictionary<Type, ConsumerResilience>.Empty;
 
@@ -25,11 +28,31 @@ internal sealed partial class ConsumerInvoker(ConsumerDispatcher consumers, ILog
     /// </summary>
     public TimeSpan StopGrace { get; set; } = TimeSpan.FromSeconds(5);
 
+    public IEnumerable<(Type MessageType, string ServiceKey)> Registrations => consumers.Registrations;
+
+    public bool HasConsumer(Type messageType) => consumers.HasConsumer(messageType);
+
+    /// <summary>A message its consumer failed on may be redelivered (<see cref="ConsumerOptions.RetryOnFailure"/>).</summary>
+    public bool RetriesOnFailure(Type messageType) => !_noRetryMessageTypes.Contains(messageType);
+
     /// <summary>The consumer's timeout, breaker and limits for a message type, if it has any.</summary>
     public ConsumerResilience? ResilienceFor(Type messageType) => _consumerResilience.GetValueOrDefault(messageType);
 
-    /// <summary>Gives the consumer of a message type its timeout, breaker and limits (configuration time).</summary>
-    public void Register(Type messageType, string serviceKey, ConsumerSettings settings)
+    /// <summary>Registers the consumer of a message type (configuration time).</summary>
+    /// <param name="dispatcher">Calls the consumer; null = a call built by reflection.</param>
+    public void Register(Type messageType, string serviceKey, ConsumerSettings settings, Func<IMessageConsumer, object, IMessageContext, CancellationToken, Task>? dispatcher)
+    {
+        if (dispatcher is null)
+            consumers.RegisterConsumer(messageType, serviceKey);
+        else
+            consumers.RegisterConsumerWithDispatcher(messageType, serviceKey, dispatcher);
+        if (!settings.RetryOnFailure)
+            ImmutableInterlocked.Update(ref _noRetryMessageTypes, types => types.Add(messageType));
+        RegisterResilience(messageType, serviceKey, settings);
+    }
+
+    /// <summary>Gives the consumer of a message type its timeout, breaker and limits, if it has any.</summary>
+    private void RegisterResilience(Type messageType, string serviceKey, ConsumerSettings settings)
     {
         if (!settings.HasResilience) return;
 

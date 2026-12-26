@@ -1,12 +1,51 @@
 using System.Runtime.ExceptionServices;
+using System.Text;
 using NymBroker.Core.Endpoint;
-using NymBroker.Core.Route;
 using Microsoft.Extensions.Logging;
 
 namespace NymBroker.Core.Impl;
 
+/// <summary>Start and stop, and the messages that arrive while the broker starts.</summary>
 internal sealed partial class NymBrokerImpl
 {
+    private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
+    // Holds messages received while the broker starts. Completed by a successful start; a failed start faults it
+    // (the waiting messages get Retry) and replaces it for the next attempt.
+    private volatile TaskCompletionSource _startGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private volatile bool _startInitiated;
+    private bool _started;
+
+    public Task<ProcessResult> ProcessAsync(string raw, string? sourceEndpoint = null, CancellationToken ct = default)
+        => ProcessAsync(Encoding.UTF8.GetBytes(raw), sourceEndpoint, ct);
+
+    public Task<ProcessResult> ProcessAsync(byte[] raw, string? sourceEndpoint = null, CancellationToken ct = default)
+        => _startInitiated && !_started ? ProcessOnceStartedAsync(raw, sourceEndpoint, ct) : _parts.Processor.ProcessAsync(raw, sourceEndpoint, ct);
+
+    private async Task<ProcessResult> ProcessOnceStartedAsync(byte[] raw, string? sourceEndpoint, CancellationToken ct)
+        => await WaitForStartAsync(sourceEndpoint, ct) ?? await _parts.Processor.ProcessAsync(raw, sourceEndpoint, ct);
+
+    /// <summary>
+    /// Holds a message received while the broker is starting. Returns null once it has started, or Retry if the start
+    /// failed: the listener that delivered the message is being stopped, and the transport redelivers it.
+    /// </summary>
+    private async Task<ProcessResult?> WaitForStartAsync(string? sourceEndpoint, CancellationToken ct)
+    {
+        try
+        {
+            await _startGate.Task.WaitAsync(ct);
+            return null;
+        }
+        catch (BrokerStartFailedException ex)
+        {
+            _logger.LogWarning("A message from {Source} arrived while the broker failed to start; returning Retry to the endpoint", sourceEndpoint);
+            return new ProcessResult.Retry(ex);
+        }
+    }
+
+    /// <summary>Faults the start gate; never leaves the broker.</summary>
+    private sealed class BrokerStartFailedException(Exception inner)
+        : Exception("The broker failed to start, so the message was not processed.", inner);
+
     public async Task StartAsync(CancellationToken ct = default)
     {
         await _lifecycleLock.WaitAsync(ct);
@@ -16,7 +55,7 @@ internal sealed partial class NymBrokerImpl
                 return;
 
             LogRegisteredEndpoints();
-            ValidateConfiguration();
+            new ConfigurationValidator(_parts, _logger).Validate();
 
             OpenStartGate();
             await StartUnderLockAsync(ct);
@@ -35,7 +74,7 @@ internal sealed partial class NymBrokerImpl
     {
         _startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _startInitiated = true;
-        _sender.Held.Start();
+        _parts.Sender.Held.Start();
     }
 
     /// <summary>Starts the scheduled actions and the listeners; rolls everything back and rethrows when one fails.</summary>
@@ -44,7 +83,7 @@ internal sealed partial class NymBrokerImpl
         var listening = new List<(string Name, IEndPointEventDriven Endpoint)>();
         try
         {
-            _wireTaps.Start();   // before the listeners, so the first message's copy is queued
+            _parts.WireTaps.Start();   // before the listeners, so the first message's copy is queued
             await StartReceivingAsync(listening, ct);
 
             _started = true;
@@ -69,8 +108,8 @@ internal sealed partial class NymBrokerImpl
         var starting = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
-            _schedules.Start(starting.Token);
-            await StartListenersAsync(listening, starting.Token);
+            _parts.Schedules.Start(starting.Token);
+            await _parts.Listeners.StartAsync(ProcessAsync, listening, starting.Token);
         }
         finally
         {
@@ -87,27 +126,15 @@ internal sealed partial class NymBrokerImpl
     /// </summary>
     private async Task RollBackStartAsync(List<(string Name, IEndPointEventDriven Endpoint)> listening, Exception startFailure)
     {
-        await _schedules.StopAsync();
+        await _parts.Schedules.StopAsync();
 
         // First release the messages already received (they get Retry), so a listener that waits for its handlers can stop.
         // The faulted gate stays until the next start replaces it, so a message that is just about to wait sees it too.
         _startGate.TrySetException(new BrokerStartFailedException(startFailure));
         _ = _startGate.Task.Exception;   // observed: nobody may be waiting
 
-        foreach (var (name, endpoint) in listening)
-        {
-            try
-            {
-                await endpoint.StopListeningAsync();
-                _logger.LogInformation("Stopped listening on endpoint '{Name}' after the failed start", name);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Endpoint '{Name}' failed to stop listening after the failed start", name);
-            }
-        }
-
-        await _wireTaps.StopAsync();
+        await _parts.Listeners.RollBackAsync(listening);
+        await _parts.WireTaps.StopAsync();
 
         // Last: until the listeners have stopped, what they still deliver must meet the faulted gate (#231).
         _startInitiated = false;
@@ -116,88 +143,8 @@ internal sealed partial class NymBrokerImpl
     private void LogRegisteredEndpoints()
     {
         if (!_logger.IsEnabled(LogLevel.Information)) return;
-        foreach (var (name, endpoint) in _endpoints)
+        foreach (var (name, endpoint) in _parts.Endpoints)
             _logger.LogInformation("Endpoint '{Name}' registered ({Mode})", name, endpoint.Mode.ToString());
-    }
-
-    /// <summary>Checks that every endpoint the configuration names exists and can be used that way; throws otherwise.</summary>
-    private void ValidateConfiguration()
-    {
-        foreach (var route in _routes)
-            ValidateTarget(route.DestinationEndpoint, "Route target");
-
-        foreach (var topic in _topics)
-            foreach (var epName in topic.SubscriberEndpoints)
-                ValidateTarget(epName, $"Topic '{topic.TopicName}' target");
-
-        if (_endpoints.DeadLetterName != null)
-            ValidateTarget(_endpoints.DeadLetterName, "Dead letter endpoint");
-
-        foreach (var tapName in _wireTaps.EndpointNames)
-            ValidateTarget(tapName, "Wire tap endpoint");
-
-        foreach (var outName in _sender.TransformedEndpoints)
-        {
-            ValidateTarget(outName, "Output transformer endpoint");
-            ValidateOutputTransformerNotReadBack(outName);
-        }
-
-        WarnAboutRoutingLoops();
-    }
-
-    /// <summary>The broker starts a listener on the endpoint.</summary>
-    private static bool IsListenedOn(IEndPoint endpoint) => endpoint is IEndPointEventDriven && endpoint.Mode != EndpointMode.WriteOnly;
-
-    /// <summary>
-    /// Warns about a route or topic that sends to an endpoint the broker listens on without excluding messages received
-    /// there: if the endpoint reads back what is sent to it, every copy is routed again, without end (#242). A warning,
-    /// not an error: the broker can't see whether an endpoint reads back (a File endpoint reads another folder by
-    /// default), nor whether a custom condition or <see cref="RouteContext"/> subclass checks the source.
-    /// </summary>
-    private void WarnAboutRoutingLoops()
-    {
-        foreach (var route in _routes.Where(r => ReadsBack(r.DestinationEndpoint) && !r.ExcludesSource(r.DestinationEndpoint)))
-            WarnAboutRoutingLoop("The route", route.DestinationEndpoint);
-
-        foreach (var topic in _topics)
-            foreach (var name in topic.SubscriberEndpoints.Where(n => ReadsBack(n) && !RouteConditions.ExcludesSource(topic.Condition, n)))
-                WarnAboutRoutingLoop($"Topic '{topic.TopicName}'", name);
-
-        bool ReadsBack(string endpoint) => IsListenedOn(_endpoints[endpoint]);
-    }
-
-    private void WarnAboutRoutingLoop(string sender, string endpoint)
-        => _logger.LogWarning(
-            "{Sender} sends to '{Endpoint}', which the broker also listens on, and doesn't exclude messages received there: if the endpoint reads back what is sent to it, each copy is routed again without end. Add WhenFrom with the source endpoint or WhenNotFrom(\"{Endpoint}\"), or make '{Endpoint}' WriteOnly if the broker doesn't need to read it",
-            sender, endpoint, endpoint, endpoint);
-
-    // The broker would read back the transformed bytes and could not decode them.
-    private void ValidateOutputTransformerNotReadBack(string outName)
-    {
-        if (IsListenedOn(_endpoints[outName])
-            && _globalInputTransformer == null && !_endpointTransformers.ContainsKey(outName))
-            throw new InvalidOperationException(
-                $"Endpoint '{outName}' has an output transformer and the broker also listens on it. Make it WriteOnly, or add an input transformer that reads the transformed format.");
-    }
-
-    /// <param name="listening">Receives each endpoint once it listens, for the rollback of a failed start.</param>
-    private async Task StartListenersAsync(List<(string Name, IEndPointEventDriven Endpoint)> listening, CancellationToken ct)
-    {
-        foreach (var (name, endpoint) in _endpoints)
-        {
-            if (endpoint is IEndPointEventDriven ed && endpoint.Mode != EndpointMode.WriteOnly)
-            {
-                await ed.StartListeningAsync(
-                    (raw, token) => ProcessAsync(raw, name, token),
-                    ct);
-                listening.Add((name, ed));
-                _logger.LogInformation("Started listening on endpoint '{Name}'", name);
-            }
-            else if (endpoint.Mode == EndpointMode.WriteOnly)
-            {
-                _logger.LogInformation("Endpoint '{Name}' is write-only — listener not started", name);
-            }
-        }
     }
 
     /// <remarks>
@@ -215,14 +162,14 @@ internal sealed partial class NymBrokerImpl
         try
         {
             // Also for a broker that never started: posting works before the start.
-            await _sender.Held.StopAsync();
+            await _parts.Sender.Held.StopAsync();
 
             if (!_started)
                 return;
 
-            await _schedules.StopAsync();
-            failures = await StopListenersAsync();
-            await _wireTaps.StopAsync();   // after the listeners: no new copies arrive
+            await _parts.Schedules.StopAsync();
+            failures = await _parts.Listeners.StopAsync();
+            await _parts.WireTaps.StopAsync();   // after the listeners: no new copies arrive
 
             _started = false;
             if (failures is null)
@@ -245,38 +192,5 @@ internal sealed partial class NymBrokerImpl
             ExceptionDispatchInfo.Throw(single);
         if (failures is not null)
             throw new AggregateException("One or more endpoints failed to stop listening.", failures);
-    }
-
-    /// <summary>Stops every listener, also after one fails; returns the failures (logged), or null.</summary>
-    private async Task<List<Exception>?> StopListenersAsync()
-    {
-        List<Exception>? failures = null;
-        foreach (var (name, endpoint) in _endpoints)
-        {
-            if (endpoint is not IEndPointEventDriven eventDriven)
-                continue;
-
-            try
-            {
-                await eventDriven.StopListeningAsync();
-                _logger.LogInformation("Stopped listening on endpoint '{Name}'", name);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Endpoint '{Name}' failed to stop listening; stopping the other endpoints", name);
-                (failures ??= []).Add(ex);
-            }
-        }
-        return failures;
-    }
-
-    // A missing target would only show up when the first message is lost, so fail at startup instead.
-    private void ValidateTarget(string name, string what)
-    {
-        if (!_endpoints.TryGetValue(name, out var endpoint))
-            throw new InvalidOperationException($"{what} '{name}' is not a registered endpoint.");
-        if (endpoint.Mode == EndpointMode.ReadOnly)
-            throw new InvalidOperationException(
-                $"{what} '{name}' is read-only and cannot receive messages.");
     }
 }

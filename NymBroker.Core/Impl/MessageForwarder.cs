@@ -6,120 +6,33 @@ using NymBroker.Core.Diagnostics;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Message;
 using NymBroker.Core.PubSub;
-using NymBroker.Core.Route;
 using NymBroker.Core.Serialize;
 
 namespace NymBroker.Core.Impl;
 
-internal sealed partial class NymBrokerImpl
+/// <summary>Delivers messages to the routes and topics they matched, and to a topic the application publishes to.</summary>
+/// <param name="logger">The broker's logger: the log category stays the broker's, because applications filter on it.</param>
+internal sealed partial class MessageForwarder(
+    EndpointRegistry endpoints,
+    MessageSender sender,
+    MessageTracing tracing,
+    SubscriberDispatcher subscribers,
+    DeadLetterHandler deadLetters,
+    ILogger logger)
 {
     /// <summary>
-    /// Where a message goes, decided before anything is sent (#240): exactly one of the cases, so a <c>switch</c> over it
-    /// is checked for completeness. <c>default</c> holds no case and is never produced.
-    /// </summary>
-    private union RoutingPlan(RoutingPlan.Unmatched, RoutingPlan.Matched, RoutingPlan.ConditionFailed, RoutingPlan.PayloadUnreadable)
-    {
-        /// <summary>No route or topic matched: the consumer gets the message.</summary>
-        public sealed record Unmatched
-        {
-            public static readonly Unmatched Instance = new();
-        }
-
-        /// <summary>
-        /// The message, and the routes and topics it matched in the order they were added; a list is null where none of
-        /// its kind matched, never both. <paramref name="Payload"/> is the payload as <paramref name="MessageType"/>, read
-        /// only when a matched topic has subscribers.
-        /// </summary>
-        public sealed record Matched(RawMessageContext Context, Type? MessageType, List<RouteContext>? Routes, List<TopicContext>? Topics, object? Payload);
-
-        /// <summary>A route's or topic's condition threw: nothing is sent, and the message is dead-lettered.</summary>
-        public sealed record ConditionFailed(string Rule, Exception Exception);
-
-        /// <summary>A matched topic's subscribers can't get the payload: nothing is sent, and the message is dead-lettered (#256).</summary>
-        public sealed record PayloadUnreadable(DeadLetterCause Cause);
-    }
-
-    /// <summary>
-    /// Checks every route and topic against the message without sending anything, and reads the payload if a subscriber
-    /// needs it. So a message that can't succeed is sent nowhere, and no destination or subscriber runs before the last
-    /// check. Never throws.
-    /// </summary>
-    private RoutingPlan Plan(RawMessageContext context, Type? messageType)
-    {
-        var type = messageType ?? typeof(IAnyMessage);
-        if (MatchRoutes(type, context, out var routes) is { } routeFailed) return routeFailed;
-        if (MatchTopics(type, context, out var topics) is { } topicFailed) return topicFailed;
-
-        if (routes is null && topics is null) return RoutingPlan.Unmatched.Instance;
-
-        object? payload = null;
-        if (messageType is not null && topics is not null && topics.Exists(static t => t.SubscriberDispatchers.Count > 0)
-            && !TryReadPayload(context, messageType, out payload, out var unreadable))
-            return new RoutingPlan.PayloadUnreadable(unreadable);
-
-        return new RoutingPlan.Matched(context, messageType, routes, topics, payload);
-    }
-
-    /// <summary>The routes the message matches (null if none), or the condition that threw.</summary>
-    private RoutingPlan.ConditionFailed? MatchRoutes(Type type, RawMessageContext context, out List<RouteContext>? matched)
-    {
-        matched = null;
-        foreach (var route in _routes)
-        {
-            try
-            {
-                if (route.Evaluate(type, context, context.RawMessage)) (matched ??= []).Add(route);
-            }
-            catch (Exception ex)
-            {
-                return new RoutingPlan.ConditionFailed($"the route to '{route.DestinationEndpoint}'", ex);
-            }
-        }
-        return null;
-    }
-
-    /// <summary>The topics the message matches (null if none), or the condition that threw.</summary>
-    private RoutingPlan.ConditionFailed? MatchTopics(Type type, RawMessageContext context, out List<TopicContext>? matched)
-    {
-        matched = null;
-        foreach (var topic in _topics)
-        {
-            try
-            {
-                if (topic.Evaluate(type, context, context.RawMessage)) (matched ??= []).Add(topic);
-            }
-            catch (Exception ex)
-            {
-                return new RoutingPlan.ConditionFailed($"topic '{topic.TopicName}'", ex);
-            }
-        }
-        return null;
-    }
-
-    /// <summary>A condition threw: it throws again on a redelivery, so the message is dead-lettered instead of retried.</summary>
-    private Task<ProcessResult> DeadLetterConditionFailedAsync(byte[] raw, RoutingPlan.ConditionFailed failed, ProcessingRun run, CancellationToken ct)
-    {
-        run.RecordFailure(failed.Exception);
-        _logger.LogError(failed.Exception, "The condition of {Rule} threw for a message from {Source}, so it is sent nowhere and dead-lettered",
-            failed.Rule, run.Source);
-        var cause = new DeadLetterCause(DeadLetterReasons.RouteConditionFailed,
-            $"The condition of {failed.Rule} threw: {failed.Exception.Message}", failed.Exception);
-        return DeadLetterAsync(raw, run, cause, ct);
-    }
-
-    /// <summary>
     /// Delivers to every matched route, then every matched topic. A failed destination doesn't stop the others; once all
-    /// were tried, the first failure is settled through <see cref="SettlementFor"/>, as a failed consumer is (#241), so
+    /// were tried, the first failure is settled through <see cref="DeadLetterHandler.SettlementFor"/>, as a failed consumer is (#241), so
     /// one message gives at most one dead-letter copy.
     /// </summary>
-    private async Task<ProcessResult> DeliverAsync(byte[] raw, RoutingPlan.Matched plan, ProcessingRun run, CancellationToken ct)
+    public async Task<ProcessResult> DeliverAsync(byte[] raw, RoutingPlan.Matched plan, ProcessingRun run, CancellationToken ct)
     {
         var routeFailure = await RouteToDestinationsAsync(plan, run, ct);
         var topicFailure = await FanOutToTopicsAsync(plan, run, ct);
         if ((routeFailure ?? topicFailure) is not { } failure) return ProcessResult.Completed.Instance;
 
         run.RecordFailure(failure.Exception);
-        return await SettleFailureAsync(SettlementFor(run, retryOff: false), raw, run, failure, ct) ?? ProcessResult.Completed.Instance;
+        return await deadLetters.SettleFailureAsync(DeadLetterHandler.SettlementFor(run, retryOff: false), raw, run, failure, ct) ?? ProcessResult.Completed.Instance;
     }
 
     /// <summary>Sends a copy to every matched route's destination; returns the first failure (null if none), each one logged.</summary>
@@ -137,8 +50,8 @@ internal sealed partial class NymBrokerImpl
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                _logger.LogError(ex, "Route to '{Destination}' failed to deliver message — {NextStep}",
-                    route.DestinationEndpoint, NextStep(SettlementFor(run, retryOff: false)));
+                logger.LogError(ex, "Route to '{Destination}' failed to deliver message — {NextStep}",
+                    route.DestinationEndpoint, DeadLetterHandler.NextStep(DeadLetterHandler.SettlementFor(run, retryOff: false)));
                 failure ??= DeadLetterCause.Of(DeadLetterReasons.RouteDeliveryFailed, ex);
             }
         }
@@ -170,8 +83,8 @@ internal sealed partial class NymBrokerImpl
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                _logger.LogError(ex, "Topic '{Topic}' failed to deliver message — {NextStep}",
-                    topic.TopicName, NextStep(SettlementFor(run, retryOff: false)));
+                logger.LogError(ex, "Topic '{Topic}' failed to deliver message — {NextStep}",
+                    topic.TopicName, DeadLetterHandler.NextStep(DeadLetterHandler.SettlementFor(run, retryOff: false)));
                 failure ??= DeadLetterCause.Of(DeadLetterReasons.TopicDeliveryFailed, ex);
             }
         }
@@ -189,7 +102,7 @@ internal sealed partial class NymBrokerImpl
     /// is logged, and the first is thrown once all were tried.
     /// </summary>
     /// <param name="source">The endpoint the message was received on; null for a publish.</param>
-    private async Task FanOutTopicAsync(
+    public async Task FanOutTopicAsync(
         TopicContext topic,
         object? message,
         IMessageContext context,
@@ -207,13 +120,27 @@ internal sealed partial class NymBrokerImpl
         failure?.Throw();
     }
 
+    /// <summary>As <see cref="FanOutTopicAsync"/> for a published batch: one batch per endpoint, then the subscribers one message at a time.</summary>
+    /// <param name="contexts">The envelope of each message, in the same order.</param>
+    public async Task FanOutBatchAsync<T>(TopicContext topic, List<T> batch, List<IMessageContext> contexts, CancellationToken ct) where T : class
+    {
+        var failure = await DeliverToTopicEndpointsAsync(topic, contexts, MessageTypeName.Get(typeof(T)), source: null, ct);
+
+        for (var i = 0; i < batch.Count; i++)
+        {
+            var subscriberFailure = await DeliverToTopicSubscribersAsync(topic, batch[i], contexts[i], ct);
+            failure ??= subscriberFailure;
+        }
+        failure?.Throw();
+    }
+
     /// <summary>Calls every subscriber of the topic; returns their failure (null if none), each one logged by the dispatcher.</summary>
     private async Task<ExceptionDispatchInfo?> DeliverToTopicSubscribersAsync(TopicContext topic, object message, IMessageContext context, CancellationToken ct)
     {
         if (topic.SubscriberDispatchers.Count == 0) return null;
         try
         {
-            await _subscriberDispatcher.DispatchAsync(topic.SubscriberDispatchers, topic.MessageType, message, context, ct);
+            await subscribers.DispatchAsync(topic.SubscriberDispatchers, topic.MessageType, message, context, ct);
             return null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -243,7 +170,7 @@ internal sealed partial class NymBrokerImpl
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                _logger.LogError(ex, "Topic '{Topic}' failed to deliver to endpoint '{Endpoint}'", topic.TopicName, endpointName);
+                logger.LogError(ex, "Topic '{Topic}' failed to deliver to endpoint '{Endpoint}'", topic.TopicName, endpointName);
                 failure ??= ExceptionDispatchInfo.Capture(ex);
             }
         }
@@ -267,14 +194,14 @@ internal sealed partial class NymBrokerImpl
     /// <param name="topic">The topic that delivers, or null for a route.</param>
     private bool TryGetForwardTarget(string endpointName, TopicContext? topic, [NotNullWhen(true)] out IEndPoint? endpoint)
     {
-        if (!_endpoints.TryGetValue(endpointName, out endpoint))
+        if (!endpoints.TryGetValue(endpointName, out endpoint))
         {
-            _logger.LogWarning("{Sender} references unknown endpoint '{Endpoint}'", SenderName(topic), endpointName);
+            logger.LogWarning("{Sender} references unknown endpoint '{Endpoint}'", SenderName(topic), endpointName);
             return false;
         }
         if (endpoint.Mode != EndpointMode.ReadOnly) return true;
 
-        _logger.LogWarning("{Sender} cannot deliver to read-only endpoint '{Endpoint}'", SenderName(topic), endpointName);
+        logger.LogWarning("{Sender} cannot deliver to read-only endpoint '{Endpoint}'", SenderName(topic), endpointName);
         endpoint = null;
         return false;
     }
@@ -301,9 +228,9 @@ internal sealed partial class NymBrokerImpl
         try
         {
             if (wire.Count == 1)
-                await _sender.SendAsync(target.Name, target.Endpoint, wire[0], ct);
+                await sender.SendAsync(target.Name, target.Endpoint, wire[0], ct);
             else
-                await _sender.SendBatchAsync(target.Name, target.Endpoint, wire, ct);
+                await sender.SendBatchAsync(target.Name, target.Endpoint, wire, ct);
             RecordRouted(target.Tags, wire.Count, "success");
         }
         catch (Exception ex)
@@ -326,7 +253,7 @@ internal sealed partial class NymBrokerImpl
         context.Address = EndpointAddress.Create(destination, source);
         try
         {
-            return _tracing.SerializeOutgoingKeepingContext(context);   // hop by hop: the current send activity's context
+            return tracing.SerializeOutgoingKeepingContext(context);   // hop by hop: the current send activity's context
         }
         finally
         {
