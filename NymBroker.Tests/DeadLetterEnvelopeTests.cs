@@ -76,6 +76,22 @@ public sealed class DeadLetterEnvelopeTests
     private static readonly DeadLetterInfo SampleInfo = new("ConsumerFailed", "boom", "System.Exception", "In",
         new DateTime(2026, 10, 5, 12, 0, 0, DateTimeKind.Utc));
 
+    /// <summary>A file's bytes reach the dead-letter copy unchanged (#258): the mark must not make an envelope undecodable.</summary>
+    [Theory]
+    [InlineData("utf-8")]
+    [InlineData("utf-16")]
+    [InlineData("utf-16BE")]
+    public void Annotate_EnvelopeWithAByteOrderMark_KeepsTheEnvelope(string encodingName)
+    {
+        var encoding = Encoding.GetEncoding(encodingName);
+        byte[] received = [.. encoding.GetPreamble(), .. encoding.GetBytes(OrderJson(7))];
+
+        var context = new MessageSerializerJson().Deserialize(DeadLetterEnvelope.Annotate(received, SampleInfo).AsSpan());
+
+        Assert.Equal(MessageTypeName.Get(typeof(Order)), context.MessageType);
+        Assert.Equal(SampleInfo, context.DeadLetter);
+    }
+
     // ── Serializer ────────────────────────────────────────────────────────────
 
     [Fact]

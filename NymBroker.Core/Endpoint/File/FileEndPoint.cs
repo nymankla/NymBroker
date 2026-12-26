@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
-using System.Text;
 using System.Threading.Channels;
 using NymBroker.Core.Endpoint.HealthCheck;
 using Microsoft.Extensions.Logging;
@@ -298,8 +297,15 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
             if (ct.IsCancellationRequested) yield break;
             if (!IsDue(file)) continue;
             var content = await ReadAndArchiveAsync(file, ct);
-            if (content != null) yield return content;
+            if (content != null) yield return ToText(content);
         }
+    }
+
+    /// <summary>UTF-8, or the encoding a byte order mark names, which is not part of the text.</summary>
+    private static string ToText(byte[] content)
+    {
+        using var reader = new StreamReader(new MemoryStream(content));
+        return reader.ReadToEnd();
     }
 
     /// <summary>Healthy when both directories exist; the check only reads directory metadata.</summary>
@@ -348,7 +354,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
                 var content = await ReadAndArchiveAsync(file, stopping);
                 if (content == null) continue;
 
-                var result = await EndpointHandler.InvokeAsync(handler, Encoding.UTF8.GetBytes(content), _logger, _name, handlerToken, file.Name);
+                var result = await EndpointHandler.InvokeAsync(handler, content, _logger, _name, handlerToken, file.Name);
                 // The file was already renamed to .processed, so it cannot be redelivered; the broker never
                 // asks this endpoint to dead-letter (UsesNativeDeadLetter is false).
                 if (result is not ProcessResult.Completed)
@@ -360,7 +366,8 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         catch (Exception ex) { _logger.LogCritical(ex, "File processing loop terminated unexpectedly for '{Dir}'", _readDir.FullName); }
     }
 
-    private async Task<string?> ReadAndArchiveAsync(FileInfo file, CancellationToken ct)
+    /// <summary>The file's bytes, unchanged: an input transformer may expect another encoding or a binary format (#258).</summary>
+    private async Task<byte[]?> ReadAndArchiveAsync(FileInfo file, CancellationToken ct)
     {
         try
         {
@@ -368,8 +375,9 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
             {
                 using var fs = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
                     FileShare.ReadWrite | FileShare.Delete, bufferSize: 4096, useAsync: false);
-                using var reader = new StreamReader(fs);
-                var content = await reader.ReadToEndAsync(token);
+                using var buffer = new MemoryStream();
+                await fs.CopyToAsync(buffer, token);
+                var content = buffer.ToArray();
                 // Guard: writer may not have flushed yet when the Created event fires early.
                 // Throw so the retry policy retries; the file is NOT renamed and stays available for re-read.
                 if (content.Length == 0)

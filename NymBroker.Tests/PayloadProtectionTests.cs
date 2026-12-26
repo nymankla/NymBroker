@@ -103,6 +103,21 @@ public sealed class PayloadProtectionTests
         Assert.True(root.GetProperty("id").TryGetGuid(out _));
     }
 
+    /// <summary>A received envelope that is sent on as it is, for example by a wire tap, may start with a byte order mark (#258).</summary>
+    [Fact]
+    public async Task PostRaw_EnvelopeWithAByteOrderMark_IsProtected()
+    {
+        var node = CreateNode(Aes("k1", ("k1", 1)));
+        byte[] received = [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(PlaintextEnvelope())];
+
+        await node.Broker.PostRawAsync("Out", received, Ct);
+
+        var wire = Assert.Single(await DrainAsync(node["Out"]));
+        Assert.DoesNotContain(Secret, wire);
+        using var envelope = JsonDocument.Parse(wire);
+        Assert.Equal("k1", envelope.RootElement.GetProperty("protection").GetProperty("kid").GetString());
+    }
+
     [Fact]
     public async Task Post_ToAnUnprotectedEndpoint_IsUnchanged()
     {

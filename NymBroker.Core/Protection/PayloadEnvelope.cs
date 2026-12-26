@@ -38,7 +38,7 @@ internal static class PayloadEnvelope
     public static byte[] Protect(byte[] envelope, IPayloadProtector protector, string endpointName)
     {
         JsonDocument document;
-        try { document = JsonDocument.Parse(envelope); }
+        try { document = JsonDocument.Parse(EnvelopeText.ToUtf8Array(envelope)); }
         catch (JsonException ex) { throw NotAnEnvelope(endpointName, ex); }
 
         using (document)
