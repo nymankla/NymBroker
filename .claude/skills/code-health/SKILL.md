@@ -26,7 +26,7 @@ The report has every method (`lines`, `cc`, `cognitive`, `nesting`, `parameters`
 Report production code (Core, endpoints, stores, `shared/`) separately from `NymBroker.Tests` and `samples/`; only production drives recommendations.
 
 - **Target bands and the gate** are the `MethodMetrics` table and constants in `CodeHealthTests` (good / acceptable per metric, type size, duplication %); the gate is the top of the acceptable band. Anything above it that is not in `CodeHealthTests.Exceptions` fails the build — name it first.
-- **Exceptions**: each has a reason why splitting would make the code worse (shipped public API parameter lists, single SQL scripts). Check each is still needed and its ceiling still equals the method's value; never propose a new exception where a split works.
+- **Exceptions**: each has a reason why splitting would make the code worse (shipped public API parameter lists, single SQL scripts). Check each is still needed and its ceiling still equals the method's value; never propose a new exception where a split works. `CodeHealthTests.LargeTypes` is the same kind of ratchet for the types that were too large when partial classes began to be added up; `SqliteEndPoint` and `RabbitMqEndPoint` in it are candidates to split.
 - **Upper acceptable band** (close to the gate): the refactoring candidates. Count per metric how many methods are good / acceptable / warning; that shows whether a problem is a few hotspots or spread out. Compare with the baselines below.
 
 | When | Methods | Max lines | Max cc | Max cognitive | Max nesting | Largest type | Duplication |
@@ -35,6 +35,7 @@ Report production code (Core, endpoints, stores, `shared/`) separately from `Nym
 | Hotspot refactor, gate added (Nov 2026) | 781 | 63 | 16 | 20 (`CronSchedule.FindNext`) | 4 | 868 | 5 blocks |
 | Targets of #112 (Nov 2026) | 821 | 47 | 10 | 14 (`CronSchedule.GetNextOccurrence`) | 3 | 437 | 0.95 % |
 | Gate at the acceptable band (Nov 2026) | 1144 | 30 (46 in an SQL exception) | 10 | 10 (`FileEndPoint.ProcessChannelAsync`) | 2 | 466 | 0.74 % |
+| `NymBrokerImpl` split (#259); partial classes added up (Dec 2026) | 1531 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 925 (`NymBrokerBuilder`; `NymBrokerImpl` 446) | 0.35 % |
 
 ## 3. Read before recommending
 

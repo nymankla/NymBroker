@@ -25,7 +25,7 @@ public sealed class CodeHealthTests
         new("Parameters", m => m.Parameters, Good: 3, Acceptable: 4),
     ];
 
-    /// <summary>Lines of one type declaration (each file of a partial class counts on its own).</summary>
+    /// <summary>Lines of one type; the files of a partial class are added up (#259).</summary>
     internal const int TypeGood = 199, TypeAcceptable = 500;
 
     /// <summary>Production code lines in a block duplicated elsewhere, in percent.</summary>
@@ -67,6 +67,25 @@ public sealed class CodeHealthTests
         new("SqlServerScheduleSql.CreateSchema", "Lines", 32, SqlScript),
         new("SqlServerScheduleSql.Claim", "Lines", 36, SqlScript +
             " It is one atomic claim (update, else insert, with the duplicate-key race handled in T-SQL)."),
+    ];
+
+    /// <summary>
+    /// A type that was already above the limit when partial classes began to be added up (#259). A ratchet like
+    /// <see cref="Exceptions"/>: <paramref name="Max"/> is the current size and only goes down, and no type is added.
+    /// </summary>
+    internal sealed record LargeType(string Name, int Max, string Reason);
+
+    internal static readonly LargeType[] LargeTypes =
+    [
+        new("NymBrokerBuilder", 925,
+            ShippedApi + "Every setting is a method of the one fluent builder, most of them a few lines and their " +
+            "documentation; moving them to other types would break each application's configuration code."),
+        new("SqliteEndPoint", 662,
+            "Existing debt: the endpoint also holds its connection, prepared commands and schema migration, which can " +
+            "become a class of their own. Not done with #259, which is about the broker."),
+        new("RabbitMqEndPoint", 551,
+            "Existing debt: the endpoint also holds its publish channel and the acknowledgement batching, which can " +
+            "become classes of their own. Not done with #259, which is about the broker."),
     ];
 
     /// <summary>Set to a file path to write the full JSON report (the code-health skill's summarize.js reads it).</summary>
@@ -131,14 +150,54 @@ public sealed class CodeHealthTests
     [Fact]
     public void ProductionTypes_StayWithinSizeLimit()
     {
-        var violations = ProductionTypes.Where(t => t.Lines > TypeAcceptable)
-            .Select(t => $"  {t.File} {t.Kind} {t.Name}: {t.Lines} lines")
+        var violations = ProductionTypes.Where(t => t.Lines > TypeLimit(t.Name))
+            .Select(t => $"  {t.File} {t.Kind} {t.Name}: {t.Lines} lines in {t.Declarations} declaration(s), limit {TypeLimit(t.Name)}")
             .ToList();
 
         Assert.True(violations.Count == 0,
-            $"{violations.Count} production type declaration(s) exceed {TypeAcceptable} lines. Split the responsibilities " +
-            "into smaller types (or a partial class into files per concern) — see docs/architecture.md#code-health.\n" +
+            $"{violations.Count} production type(s) are too large. Split the responsibilities into smaller types " +
+            "(the files of a partial class are added up, so more files don't help) — see docs/architecture.md#code-health.\n" +
             string.Join("\n", violations));
+    }
+
+    private static int TypeLimit(string name) => LargeTypes.SingleOrDefault(t => t.Name == name)?.Max ?? TypeAcceptable;
+
+    [Fact]
+    public void LargeTypes_AreStillNeeded_AndShrink()
+    {
+        var problems = LargeTypes
+            .Select(large => (large, Lines: ProductionTypes.Where(t => t.Name == large.Name).Select(t => t.Lines).DefaultIfEmpty(0).Max()))
+            .Where(x => x.Lines < x.large.Max)
+            .Select(x => x.Lines <= TypeAcceptable
+                ? $"  {x.large.Name}: {x.Lines} lines is within the limit (or the type is gone); remove the entry."
+                : $"  {x.large.Name}: down to {x.Lines} lines; lower Max from {x.large.Max}.")
+            .ToList();
+
+        Assert.True(problems.Count == 0, "Large types to update:\n" + string.Join("\n", problems));
+    }
+
+    [Fact]
+    public void TypeSize_AddsUpTheFilesOfAPartialClass()
+    {
+        const string part = """
+            namespace N;
+            partial class C
+            {
+                void M() { }
+            }
+            """;
+        const string others = """
+            namespace N;
+            partial class C<T>
+            {
+            }
+            class D { partial class C { } }
+            """;
+
+        var types = CodeMetrics.MeasureTypes(part, part, others);
+
+        Assert.Equal((8, 2, 2), types.Where(t => t.Declarations > 1).Select(t => (t.Lines, t.Methods, t.Declarations)).Single());
+        Assert.Equal(4, types.Count);   // C, C<T>, D and D.C
     }
 
     [Fact]
