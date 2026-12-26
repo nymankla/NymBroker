@@ -36,14 +36,12 @@ Local Docker infrastructure for integration tests (ports, per-service setup scri
 
 | Project | Role |
 |---|---|
-| `NymBroker.Idempotency.Sqlite` / `.Postgres` / `.SqlServer` / `.MySql` | Durable `IExpiringIdempotencyStore`s (`AddSqliteIdempotency` …) registered through Core's `AddIdempotencyStore`; independent of the endpoint packages. SQLite is restart-safe on one host only. The packages share `shared/Idempotency` (`IdempotencyStoreCore`, `IdempotencyDialect`): each adds its SQL, id type and claim |
-| `NymBroker.Scheduling.Sqlite` / `.Postgres` / `.SqlServer` / `.MySql` | Durable `IScheduleStore`s (`AddSqliteScheduleStore` …) registered through Core's `AddScheduleStore`: named scheduled actions run once per cluster and catch up missed runs. One row per action name (`name`, `last_run_utc`), atomic forward-only claim; no cleanup. The packages share `shared/Scheduling` (`ScheduleStoreCore`, `ScheduleDialect`) |
-| `NymBroker.Outbox.Sqlite` / `.Postgres` / `.SqlServer` / `.MySql` | Durable `IOutboxStore`s (`AddSqlServerOutbox` …) registered through Core's `AddOutboxStore`, which adds `IOutbox` and the hosted `OutboxDispatcher`. A row is inserted in the caller's `DbTransaction`, claimed with a lease (`READPAST` / `SKIP LOCKED`), sent through the broker and deleted; failures retry with backoff, then stay as failed. The packages share `shared/Outbox` (`OutboxStoreCore`, `OutboxDialect`): each adds only its SQL and parameter types |
+| `NymBroker.Idempotency.<Db>`, `NymBroker.Scheduling.<Db>`, `NymBroker.Outbox.<Db>` | Durable stores for `Sqlite`, `Postgres`, `SqlServer` and `MySql`, independent of the endpoint packages (SQLite idempotency is restart-safe on one host only). Shared code: [shared/README.md](shared/README.md); behaviour: [NymBroker.Core/CLAUDE.md](NymBroker.Core/CLAUDE.md) |
 | `NymBroker.Dashboard` | Read-only live web dashboard (`AddNymBrokerDashboard` / `MapNymBrokerDashboard`) |
 | `shared/` | Internal source compiled into several packages through `Directory.Build.targets`, so they share code without a shared package or public API ([shared/README.md](shared/README.md)) |
 | `NymBroker.Tests` | xUnit. Unit tests use Memory and SQLite `:memory:`; integration test classes need their `NYMBROKER_*` variable (their unit tests always run; the `*ScheduleStoreTests` share `ScheduleStoreContractTests`, the `*IdempotencyStoreTests` share `IdempotencyStoreContractTests` and the `*OutboxStoreTests` share `OutboxStoreContractTests`; SQLite always runs) |
 | `samples/*` | Runnable apps — table in [docs/samples.md](docs/samples.md). Self-checking: `NymBroker.MediatRSample -- --demo`, `NymBroker.EfCoreTransactionSample` (needs SQL Server), `NymBroker.AwsSqsSample` (needs ElasticMQ), `NymBroker.RabbitSqlServerSample -- --demo` (needs RabbitMQ and SQL Server), `NymBroker.WebhookSample -- --demo`, `NymBroker.ResilienceSample`, `NymBroker.PayloadProtectionSample` |
-| `skills/` | Agent skills for **client** apps (`nymbroker-*`); zipped by `pack.ps1`, attached to each GitHub release. Skills for developing *this* repo are in `.claude/skills/` (`write-endpoint`, `write-idempotency-store`, `add-database`, `work-issue`, `merge-dependabot`, `make-release`, `code-health`, `simpler-design`, `finish-change`); `.claude/settings.json` also enables Microsoft's `dotnet11` (new .NET 11 APIs) and `dotnet-upgrade` (incl. `migrate-dotnet10-to-dotnet11`) plugins from [dotnet/skills](https://github.com/dotnet/skills) |
+| `skills/` | Agent skills for **client** apps (`nymbroker-*`); zipped by `pack.ps1`, attached to each GitHub release. Skills for developing *this* repo are in `.claude/skills/` |
 | `docs/` | User documentation, index in [docs/user-guide.md](docs/user-guide.md) |
 
 ## Key abstractions
@@ -54,21 +52,15 @@ The broker starts a listener on every `IEndPointEventDriven` endpoint that isn't
 
 | Working on | Read |
 |---|---|
-| Broker engine, envelope, routing, topics, consumers, idempotency, scheduling, splitter, health checks, configuration, Memory/File | [NymBroker.Core/CLAUDE.md](NymBroker.Core/CLAUDE.md) |
-| A queue-table endpoint | `NymBroker.Endpoint.Sqlite/`, `.Postgres/`, `.SqlServer/`, `.MySql/` `CLAUDE.md` |
-| HTTP | `NymBroker.Endpoint.Http/CLAUDE.md` |
+| Broker engine, envelope, routing, topics, consumers, idempotency, scheduling, splitter, health checks, configuration, Memory/File | [NymBroker.Core/CLAUDE.md](NymBroker.Core/CLAUDE.md), and `.claude/rules/core-*.md` by area |
 | The dashboard | `NymBroker.Dashboard/CLAUDE.md`, [docs/dashboard.md](docs/dashboard.md) |
-| RabbitMQ / Service Bus / SQS | `NymBroker.Endpoint.RabbitMq/`, `.AzureServiceBus/`, `.AwsSqs/` `CLAUDE.md` |
 | A new endpoint or idempotency store | `.claude/skills/write-endpoint`, `.claude/skills/write-idempotency-store`, [docs/writing-an-endpoint.md](docs/writing-an-endpoint.md) |
 | A new database (endpoint + idempotency, schedule and outbox stores) | `.claude/skills/add-database` |
-| A GitHub issue (plan comment, then implementation) | `.claude/skills/work-issue` |
 | Dependabot updates | `.claude/skills/merge-dependabot` |
 | Architecture overview, quality gates, code-health limits | [docs/architecture.md](docs/architecture.md); measure and rank hotspots with `.claude/skills/code-health`; find simpler shapes (unions, duplicated decisions) with `.claude/skills/simpler-design` |
 | User-facing behaviour | `docs/` — the docs describe the public contract; keep them in step with the code |
 | Production configuration (TLS, secrets, permissions) | [docs/security.md](docs/security.md) |
 | Release history and why things changed | [CHANGELOG.md](CHANGELOG.md), GitHub issues referenced as `#NN` |
-| Checking that a change is done, before a commit, pull request or merge | `.claude/skills/finish-change` |
-| Making a release | `.claude/skills/make-release` |
 
 ## Key design rules
 
