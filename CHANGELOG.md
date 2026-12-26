@@ -4,6 +4,10 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Fixed
+
+- A topic endpoint that fails no longer stops the topic's other endpoints and its `ISubscribe<T>` subscribers from getting the message (#255). Each failure is logged with the endpoint's name, and the message is settled once by the first one, as before. `PublishAsync(topicName, …)` and `PublishBatchAsync(topicName, …)` also deliver to every destination first and then throw the first failure; a batch goes on with its next message when a subscriber fails.
+
 ## [0.36.0] - 2026-12-22
 
 ### Added

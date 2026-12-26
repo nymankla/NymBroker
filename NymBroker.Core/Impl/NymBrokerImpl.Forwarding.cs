@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.Logging;
 using NymBroker.Core.Diagnostics;
 using NymBroker.Core.Endpoint;
@@ -176,6 +177,10 @@ internal sealed partial class NymBrokerImpl
         NymBrokerDiagnostics.MessagesRouted.Add(count, tags);
     }
 
+    /// <summary>
+    /// Delivers to every endpoint of the topic, then to its subscribers. A failure doesn't stop the others (#255): each one
+    /// is logged, and the first is thrown once all were tried.
+    /// </summary>
     /// <param name="source">The endpoint the message was received on; null for a publish.</param>
     private async Task FanOutTopicAsync(
         TopicContext topic,
@@ -184,34 +189,68 @@ internal sealed partial class NymBrokerImpl
         string? source,
         CancellationToken ct)
     {
-        await DeliverToTopicEndpointsAsync(topic, [context],
+        var failure = await DeliverToTopicEndpointsAsync(topic, [context],
             context.MessageType ?? (message != null ? MessageTypeName.Get(message.GetType()) : "unknown"), source, ct);
 
-        if (message != null && topic.SubscriberDispatchers.Count > 0)
+        if (message != null)
+        {
+            var subscriberFailure = await DeliverToTopicSubscribersAsync(topic, message, context, ct);
+            failure ??= subscriberFailure;
+        }
+        failure?.Throw();
+    }
+
+    /// <summary>Calls every subscriber of the topic; returns their failure (null if none), each one logged by the dispatcher.</summary>
+    private async Task<ExceptionDispatchInfo?> DeliverToTopicSubscribersAsync(TopicContext topic, object message, IMessageContext context, CancellationToken ct)
+    {
+        if (topic.SubscriberDispatchers.Count == 0) return null;
+        try
+        {
             await _subscriberDispatcher.DispatchAsync(topic.SubscriberDispatchers, topic.MessageType, message, context, ct);
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return ExceptionDispatchInfo.Capture(ex);
+        }
     }
 
     /// <summary>
     /// Sends a copy of each message to every subscriber endpoint of the topic: one <c>PostAsync</c> for a single message,
-    /// one <see cref="IEndPoint.PostBatchAsync"/> per endpoint for several. The routed counter is recorded per message.
+    /// one <see cref="IEndPoint.PostBatchAsync"/> per endpoint for several. Returns the first failure (null if none), each one logged.
     /// </summary>
-    private async Task DeliverToTopicEndpointsAsync(TopicContext topic, IReadOnlyList<IMessageContext> contexts,
+    private async Task<ExceptionDispatchInfo?> DeliverToTopicEndpointsAsync(TopicContext topic, IReadOnlyList<IMessageContext> contexts,
         string messageType, string? source, CancellationToken ct)
     {
+        ExceptionDispatchInfo? failure = null;
         foreach (var endpointName in topic.SubscriberEndpoints)
         {
             if (!TryGetForwardTarget(endpointName, topic, out var endpoint)) continue;
 
-            using var activity = StartSendActivity(endpointName, contexts.Count == 1 ? contexts[0] : null, contexts.Count);
-            var wire = new List<byte[]>(contexts.Count);
-            foreach (var context in contexts)
-                wire.Add(SerializeForwarded(context, endpointName, source));
-
             var tags = RoutedTags(source, endpointName, messageType, "topic");
             tags.Add("topic", topic.TopicName);
-            await ForwardAsync(new ForwardTarget(endpointName, endpoint, tags), wire, activity, ct);
-            LogTopicDelivered(topic.TopicName, wire.Count, endpointName);
+            try
+            {
+                await DeliverToTopicEndpointAsync(new ForwardTarget(endpointName, endpoint, tags), contexts, source, ct);
+                LogTopicDelivered(topic.TopicName, contexts.Count, endpointName);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogError(ex, "Topic '{Topic}' failed to deliver to endpoint '{Endpoint}'", topic.TopicName, endpointName);
+                failure ??= ExceptionDispatchInfo.Capture(ex);
+            }
         }
+        return failure;
+    }
+
+    /// <summary>Sends a copy of each message to one of the topic's endpoints. The routed counter is recorded per message.</summary>
+    private async Task DeliverToTopicEndpointAsync(ForwardTarget target, IReadOnlyList<IMessageContext> contexts, string? source, CancellationToken ct)
+    {
+        using var activity = StartSendActivity(target.Name, contexts.Count == 1 ? contexts[0] : null, contexts.Count);
+        var wire = new List<byte[]>(contexts.Count);
+        foreach (var context in contexts)
+            wire.Add(SerializeForwarded(context, target.Name, source));
+        await ForwardAsync(target, wire, activity, ct);
     }
 
     /// <summary>

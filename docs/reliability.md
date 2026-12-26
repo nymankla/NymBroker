@@ -58,12 +58,12 @@ If the post to the dead-letter endpoint itself fails, the broker returns **Retry
 
 Every route's and topic's condition is checked before the first copy is sent. If one throws, nothing is sent and the message is dead-lettered with reason `RouteConditionFailed`: **DeadLetter** on a native-dead-letter source, otherwise a copy to the dead-letter endpoint. A retry would only throw again.
 
-Then the matching routes are sent one after the other, in the order they were added, and the matching topics after them. A destination that fails doesn't stop the others: every route and topic gets its copy. Once all were tried, the message is settled once, by the first failure, as a consumer failure is:
+Then the matching routes are sent one after the other, in the order they were added, and the matching topics after them. A destination that fails doesn't stop the others: every route, and every endpoint and subscriber of a topic, gets its copy. Once all were tried, the message is settled once, by the first failure, as a consumer failure is:
 
 - On a native-dead-letter source the result is **Retry**. The redelivery sends to every matching route and topic again, so a destination that already received the message receives it again.
 - On any other source, one copy goes to the dead-letter endpoint, with reason `RouteDeliveryFailed` or `TopicDeliveryFailed`, however many destinations failed.
 
-Before 0.36 the first failed route stopped the message: the remaining routes, the topics and the consumer were skipped, and every source got **Retry**, which Memory and File can't redeliver. Each failed topic also posted its own dead-letter copy.
+Before 0.36 the first failed route stopped the message: the remaining routes, the topics and the consumer were skipped, and every source got **Retry**, which Memory and File can't redeliver. Each failed topic also posted its own dead-letter copy. Up to 0.36.0 a topic endpoint that failed stopped that topic's later endpoints and its subscribers.
 
 Either way delivery is at least once, so destinations that can receive a message more than once should deduplicate on the message id, for example with an [idempotent receiver](#duplicate-detection).
 
