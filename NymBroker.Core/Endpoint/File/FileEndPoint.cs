@@ -48,7 +48,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         _fileReadyPolicy = CreateFileReadyPolicy();
     }
 
-    /// <summary>Retries a read while another process still holds the file (an <see cref="IOException"/>).</summary>
+    /// <summary>Retries a read while another process still holds the file (an <see cref="IOException"/>). A file that is gone does not come back.</summary>
     private RetryPolicy CreateFileReadyPolicy()
         => new(new RetryOptions
         {
@@ -56,7 +56,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
             Delay = TimeSpan.FromMilliseconds(25),
             BackoffType = RetryBackoffType.Exponential,
             UseJitter = true,
-            ShouldHandle = static ex => ex is IOException,
+            ShouldHandle = static ex => ex is IOException and not FileNotFoundException,
             OnRetry = args =>
             {
                 _logger.LogDebug(
@@ -114,7 +114,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
             try
             {
                 await WaitUntilDueAsync(listener, file, deliverAt);
-                listener.Files.Writer.TryWrite(file);
+                listener.Queue(file);
             }
             catch (OperationCanceledException) when (listener.Stopping.IsCancellationRequested) { }   // read again at the next start
             catch (Exception ex) { _logger.LogError(ex, "Error waiting for deferred file '{File}'", file.Name); }
@@ -146,8 +146,8 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         var listener = _listener = new Listener(ct);
 
         // Single reader loop — only this task reads from the channel, so files are processed one at
-        // a time. Duplicate entries (from watcher + poll scan racing for the same file) are harmless:
-        // ReadAndArchiveAsync returns null on the second attempt and no handler call is made.
+        // a time. A file can still be queued again just after it was taken (watcher and poll scan race for it):
+        // ReadAndArchiveAsync then finds it gone and returns null at once, and no handler call is made.
         listener.Loop = Task.Run(() => ProcessFilesAsync(listener, handler), CancellationToken.None);
 
         try
@@ -176,7 +176,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
             InternalBufferSize = 65536,
             EnableRaisingEvents = true
         };
-        watcher.Created += (_, e) => listener.Files.Writer.TryWrite(new FileInfo(e.FullPath));
+        watcher.Created += (_, e) => listener.Queue(new FileInfo(e.FullPath));
         watcher.Error   += (_, e) => OnWatcherError(listener, e);
 
         // Queue any files already present when listening starts.
@@ -202,7 +202,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
     private void QueueExistingFiles(Listener listener)
     {
         foreach (var file in _readDir.GetFiles(_settings.SearchPattern))
-            listener.Files.Writer.TryWrite(file);
+            listener.Queue(file);
     }
 
     /// <summary>
@@ -234,6 +234,16 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         private readonly CancellationTokenSource _stopping;
         private readonly CancellationTokenSource _handler;
 
+        /// <summary>
+        /// All file events (watcher + poll + startup scan) feed into this channel. Its single reader ensures only one
+        /// task processes a given file at a time, eliminating the concurrent-rename race that caused lost signals.
+        /// </summary>
+        private readonly Channel<FileInfo> _files = Channel.CreateUnbounded<FileInfo>(
+            new UnboundedChannelOptions { SingleReader = true, AllowSynchronousContinuations = false });
+
+        /// <summary>The files in the channel: every poll sees a backlog again and must not add it once more (#275).</summary>
+        private readonly ConcurrentDictionary<string, byte> _queued = new(StringComparer.Ordinal);
+
         /// <param name="ct">The broker's startup token. Linked, because stopping does not cancel it.</param>
         public Listener(CancellationToken ct)
         {
@@ -250,12 +260,22 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         /// <summary>Ends only a handler that outlasts the drain timeout of <see cref="StopTimeouts"/>.</summary>
         public CancellationToken HandlerStopping { get; }
 
-        /// <summary>
-        /// All file events (watcher + poll + startup scan) feed into this channel. Its single reader ensures only one
-        /// task processes a given file at a time, eliminating the concurrent-rename race that caused lost signals.
-        /// </summary>
-        public Channel<FileInfo> Files { get; } = Channel.CreateUnbounded<FileInfo>(
-            new UnboundedChannelOptions { SingleReader = true, AllowSynchronousContinuations = false });
+        /// <summary>Queues the file for the reader, unless it is waiting there already.</summary>
+        public void Queue(FileInfo file)
+        {
+            if (_queued.TryAdd(file.FullName, 0))
+                _files.Writer.TryWrite(file);
+        }
+
+        /// <summary>The queued files, until the stop. From here on, a file can be queued again: a new one may get the same name.</summary>
+        public async IAsyncEnumerable<FileInfo> TakeFilesAsync()
+        {
+            await foreach (var file in _files.Reader.ReadUntilCancelledAsync(Stopping))
+            {
+                _queued.TryRemove(file.FullName, out _);
+                yield return file;
+            }
+        }
 
         /// <summary>Files waiting for their time, each with one wake-up: the poll loop sees them again and must not add more.</summary>
         public ConcurrentDictionary<string, byte> WaitingFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -276,7 +296,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
                 Watcher.EnableRaisingEvents = false;
                 Watcher.Dispose();
             }
-            Files.Writer.TryComplete();
+            _files.Writer.TryComplete();
         }
 
         public Task StopReadingAsync() => _stopping.CancelAsync();
@@ -344,7 +364,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         var handlerToken = listener.HandlerStopping;
         try
         {
-            await foreach (var file in listener.Files.Reader.ReadUntilCancelledAsync(stopping))
+            await foreach (var file in listener.TakeFilesAsync())
             {
                 if (GetDeliverAt(file) is { } deliverAt && deliverAt > DateTimeOffset.UtcNow)
                 {
@@ -366,28 +386,34 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         catch (Exception ex) { _logger.LogCritical(ex, "File processing loop terminated unexpectedly for '{Dir}'", _readDir.FullName); }
     }
 
+    private static async ValueTask<byte[]> ReadAndRenameAsync(string path, CancellationToken ct)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete, bufferSize: 4096, useAsync: false);
+        using var buffer = new MemoryStream();
+        await fs.CopyToAsync(buffer, ct);
+        var content = buffer.ToArray();
+        // Guard: writer may not have flushed yet when the Created event fires early.
+        // Throw so the retry policy retries; the file is NOT renamed and stays available for re-read.
+        if (content.Length == 0)
+            throw new IOException("File has no content yet.");
+        ct.ThrowIfCancellationRequested();   // stopped (or given up on) while reading: leave the file for the next start
+        // Rename to .processed so it is not picked up again.
+        System.IO.File.Move(path, Path.ChangeExtension(path, ".processed"), overwrite: true);
+        return content;
+    }
+
     /// <summary>The file's bytes, unchanged: an input transformer may expect another encoding or a binary format (#258).</summary>
     private async Task<byte[]?> ReadAndArchiveAsync(FileInfo file, CancellationToken ct)
     {
         try
         {
-            return await _fileReadyPolicy.ExecuteAsync(async token =>
-            {
-                using var fs = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
-                    FileShare.ReadWrite | FileShare.Delete, bufferSize: 4096, useAsync: false);
-                using var buffer = new MemoryStream();
-                await fs.CopyToAsync(buffer, token);
-                var content = buffer.ToArray();
-                // Guard: writer may not have flushed yet when the Created event fires early.
-                // Throw so the retry policy retries; the file is NOT renamed and stays available for re-read.
-                if (content.Length == 0)
-                    throw new IOException("File has no content yet.");
-                token.ThrowIfCancellationRequested();   // stopped (or given up on) while reading: leave the file for the next start
-                // Rename to .processed so it is not picked up again.
-                var processed = Path.ChangeExtension(file.FullName, ".processed");
-                System.IO.File.Move(file.FullName, processed, overwrite: true);
-                return content;
-            }, ct);
+            return await _fileReadyPolicy.ExecuteAsync(token => ReadAndRenameAsync(file.FullName, token), ct);
+        }
+        catch (FileNotFoundException)
+        {
+            _logger.LogDebug("'{File}' is gone: it was taken already, here or by another reader of the folder", file.Name);
+            return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
