@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.IO.Enumeration;
 using System.Runtime.ExceptionServices;
 using System.Threading.Channels;
 using NymBroker.Core.Endpoint.HealthCheck;
@@ -12,6 +13,8 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
 {
     private const string DeferredFilePrefix = "deferred-";
     private const string DeferredTimeFormat = "yyyyMMddHHmmssfffffff";   // whole ticks, so rounding can never make a file due early
+    private const string ProcessedExtension = ".processed";
+    private const string UnfinishedExtension = ".nymbroker-tmp";
     // Task.Delay rejects longer waits (about 49 days); the reader checks a file again after each step.
     private static readonly TimeSpan MaxDelayStep = TimeSpan.FromDays(1);
 
@@ -68,10 +71,38 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         });
 
     public Task PostAsync(byte[] message, CancellationToken ct = default)
+        => WriteFileAsync($"{DateTime.UtcNow:yyyyMMddHHmmss}_{Guid.NewGuid():N}.json", message, ct);
+
+    /// <summary>
+    /// Writes under a temporary name and then renames, so a reader never sees part of a message, also when the write is
+    /// interrupted (#273). On Linux nothing else stops a reader from taking a file that is still open.
+    /// </summary>
+    private async Task WriteFileAsync(string name, byte[] message, CancellationToken ct)
     {
-        var fileName = $"{DateTime.UtcNow:yyyyMMddHHmmss}_{Guid.NewGuid():N}.json";
-        var path = Path.Combine(_postDir.FullName, fileName);
-        return System.IO.File.WriteAllBytesAsync(path, message, ct);
+        var path = Path.Combine(_postDir.FullName, name);
+        var unfinished = path + UnfinishedExtension;
+        try
+        {
+            await System.IO.File.WriteAllBytesAsync(unfinished, message, ct);
+            System.IO.File.Move(unfinished, path);
+        }
+        catch
+        {
+            DeleteUnfinished(unfinished);
+            throw;
+        }
+    }
+
+    private void DeleteUnfinished(string path)
+    {
+        try
+        {
+            if (System.IO.File.Exists(path)) System.IO.File.Delete(path);   // Delete throws when the folder is gone
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Could not delete '{File}' after its write failed. No reader takes it; it can be deleted by hand", path);
+        }
     }
 
     /// <summary>
@@ -84,8 +115,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         if (deliverAt <= DateTimeOffset.UtcNow) return PostAsync(message, ct);
 
         var time = deliverAt.UtcDateTime.ToString(DeferredTimeFormat, CultureInfo.InvariantCulture);
-        var path = Path.Combine(_postDir.FullName, $"{DeferredFilePrefix}{time}_{Guid.NewGuid():N}.json");
-        return System.IO.File.WriteAllBytesAsync(path, message, ct);
+        return WriteFileAsync($"{DeferredFilePrefix}{time}_{Guid.NewGuid():N}.json", message, ct);
     }
 
     /// <summary>The time in a deferred file's name; null for any other file, which is due at once.</summary>
@@ -176,7 +206,8 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
             InternalBufferSize = 65536,
             EnableRaisingEvents = true
         };
-        watcher.Created += (_, e) => listener.Queue(new FileInfo(e.FullPath));
+        watcher.Created += (_, e) => QueueIfForReader(listener, e);
+        watcher.Renamed += (_, e) => QueueIfForReader(listener, e);   // how a file gets its name once it is complete
         watcher.Error   += (_, e) => OnWatcherError(listener, e);
 
         // Queue any files already present when listening starts.
@@ -201,9 +232,28 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
 
     private void QueueExistingFiles(Listener listener)
     {
-        foreach (var file in _readDir.GetFiles(_settings.SearchPattern))
+        foreach (var file in FindFiles())
             listener.Queue(file);
     }
+
+    // A rename is reported when either name matches the pattern, such as the endpoint's own rename to .processed.
+    private void QueueIfForReader(Listener listener, FileSystemEventArgs e)
+    {
+        var file = new FileInfo(e.FullPath);
+        if (MatchesSearchPattern(file.Name) && !IsOwnName(file.Name)) listener.Queue(file);
+    }
+
+    private IEnumerable<FileInfo> FindFiles()
+        => _readDir.GetFiles(_settings.SearchPattern).Where(static file => !IsOwnName(file.Name));
+
+    /// <summary>The same rules as <see cref="DirectoryInfo.GetFiles(string)"/>.</summary>
+    private bool MatchesSearchPattern(string name)
+        => FileSystemName.MatchesWin32Expression(FileSystemName.TranslateWin32Expression(_settings.SearchPattern), name,
+            ignoreCase: OperatingSystem.IsWindows() || OperatingSystem.IsMacOS());
+
+    /// <summary>A file already handled or not complete yet, which a wide pattern such as <c>*</c> matches too.</summary>
+    private static bool IsOwnName(string name)
+        => name.EndsWith(ProcessedExtension, StringComparison.OrdinalIgnoreCase) || name.EndsWith(UnfinishedExtension, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Waits for the file being handled, so no handler runs after this returns. Files not read yet stay in the folder for
@@ -312,7 +362,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
 
     public async IAsyncEnumerable<string> ReadAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
-        foreach (var file in _readDir.GetFiles(_settings.SearchPattern))
+        foreach (var file in FindFiles())
         {
             if (ct.IsCancellationRequested) yield break;
             if (!IsDue(file)) continue;
@@ -399,7 +449,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
             throw new IOException("File has no content yet.");
         ct.ThrowIfCancellationRequested();   // stopped (or given up on) while reading: leave the file for the next start
         // Rename to .processed so it is not picked up again.
-        System.IO.File.Move(path, Path.ChangeExtension(path, ".processed"), overwrite: true);
+        System.IO.File.Move(path, Path.ChangeExtension(path, ProcessedExtension), overwrite: true);
         return content;
     }
 
