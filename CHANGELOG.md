@@ -27,6 +27,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
   - a payload that a matching topic's subscribers can't read. It is checked before anything is sent, so the message is sent nowhere, as when a condition throws;
   - a split message's part that can't be read or isn't valid Base64.
 - An exception that a SQLite, PostgreSQL, SQL Server or MySQL listener gets while it is being stopped is logged at Debug (#274). Before, it was dropped without a trace, also when it was a real failure rather than the database driver's way to report the cancellation.
+- A File endpoint stalled after a backlog that took longer than `PollInterval` (#275). Every poll queued the waiting files again, and each duplicate was then retried for about 0.4 seconds and logged as a Warning, although its file had been handled. After a backlog of 19 seconds, a new file could wait over a minute. A waiting file is now queued once, and a file that is already gone is skipped at once.
 - A topic endpoint that fails no longer stops the topic's other endpoints and its `ISubscribe<T>` subscribers from getting the message (#255). Each failure is logged with the endpoint's name, and the message is settled once by the first one, as before. `PublishAsync(topicName, …)` and `PublishBatchAsync(topicName, …)` also deliver to every destination first and then throw the first failure; a batch goes on with its next message when a subscriber fails.
 
 ## [0.36.0] - 2026-12-22
