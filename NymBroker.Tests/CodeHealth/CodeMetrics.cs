@@ -24,6 +24,7 @@ internal sealed record MethodMetrics(
     public string Location => $"{File}:{Line}";
 }
 
+/// <summary>One type; the declarations of a partial type are added up, and <see cref="File"/> is the longest one's.</summary>
 internal sealed record TypeMetrics(
     [property: JsonPropertyName("file")] string File,
     [property: JsonPropertyName("area")] string Area,
@@ -33,7 +34,8 @@ internal sealed record TypeMetrics(
     [property: JsonPropertyName("members")] int Members,
     [property: JsonPropertyName("methods")] int Methods,
     [property: JsonPropertyName("fields")] int Fields,
-    [property: JsonPropertyName("ctorParams")] int CtorParams);
+    [property: JsonPropertyName("ctorParams")] int CtorParams,
+    [property: JsonPropertyName("declarations")] int Declarations);
 
 internal sealed record FileMetrics(
     [property: JsonPropertyName("file")] string File,
@@ -86,7 +88,7 @@ internal static class CodeMetrics
     public static CodeHealthReport Analyze(string root)
     {
         var methods = new List<MethodMetrics>();
-        var types = new List<TypeMetrics>();
+        var types = new List<TypeDeclaration>();
         var files = new List<FileMetrics>();
         var windows = new Dictionary<string, List<Window>>();
 
@@ -103,13 +105,13 @@ internal static class CodeMetrics
                 AddWindows(windows, rel, lines);
 
             var syntaxRoot = CSharpSyntaxTree.ParseText(text).GetRoot();
-            types.AddRange(MeasureTypes(syntaxRoot, rel, area));
+            types.AddRange(MeasureDeclarations(syntaxRoot, rel, area));
             methods.AddRange(MeasureMethods(syntaxRoot, rel, area));
         }
 
         var duplicated = windows.Values.Where(v => v.Count > 1).SelectMany(v => v)
             .SelectMany(w => w.Lines.Select(line => (w.File, line))).Distinct().Count();
-        return new CodeHealthReport(methods, types, files, GroupDuplicates(windows), duplicated);
+        return new CodeHealthReport(methods, AddUpPartials(types), files, GroupDuplicates(windows), duplicated);
     }
 
     /// <summary>A run of <see cref="DuplicateWindow"/> code lines in one file, by their line numbers.</summary>
@@ -119,6 +121,10 @@ internal static class CodeMetrics
     public static IReadOnlyList<MethodMetrics> MeasureMethods(string source, string file = "Test.cs")
         => MeasureMethods(CSharpSyntaxTree.ParseText(source).GetRoot(), file, "test").ToList();
 
+    /// <summary>Measures the types in several source texts of one project (used by the analyzer's own tests).</summary>
+    public static IReadOnlyList<TypeMetrics> MeasureTypes(params string[] sources)
+        => AddUpPartials(sources.SelectMany((source, i) => MeasureDeclarations(CSharpSyntaxTree.ParseText(source).GetRoot(), $"Test{i}.cs", "test")));
+
     private static IEnumerable<string> SourceFiles(string root)
         => Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
             // Matched on the path below root, so a root inside .claude/worktrees still works.
@@ -126,17 +132,46 @@ internal static class CodeMetrics
                 .SkipLast(1).All(d => d is not ("bin" or "obj" or ".claude" or ".git")))
             .Order(StringComparer.Ordinal);
 
-    private static IEnumerable<TypeMetrics> MeasureTypes(SyntaxNode root, string file, string area)
+    /// <summary>One declaration of a type. <paramref name="Type"/> is the same for the parts of a partial type, and only for them.</summary>
+    private sealed record TypeDeclaration(string Type, TypeMetrics Metrics);
+
+    private static List<TypeMetrics> AddUpPartials(IEnumerable<TypeDeclaration> declarations)
+        => declarations.GroupBy(d => d.Type, d => d.Metrics, StringComparer.Ordinal)
+            .Select(parts => parts.MaxBy(p => p.Lines)! with
+            {
+                Lines = parts.Sum(p => p.Lines),
+                Members = parts.Sum(p => p.Members),
+                Methods = parts.Sum(p => p.Methods),
+                Fields = parts.Sum(p => p.Fields),
+                CtorParams = parts.Max(p => p.CtorParams),
+                Declarations = parts.Count()
+            })
+            .ToList();
+
+    /// <summary>The type's project, namespace, enclosing types and arity; for a type that isn't partial also its place.</summary>
+    private static string Identity(TypeDeclarationSyntax type, string file, string area)
+    {
+        var names = type.AncestorsAndSelf().Reverse().Select(n => n switch
+        {
+            BaseNamespaceDeclarationSyntax ns => ns.Name.ToString(),
+            TypeDeclarationSyntax t => $"{t.Identifier.Text}`{t.TypeParameterList?.Parameters.Count ?? 0}",
+            _ => null
+        }).OfType<string>();
+        var place = type.Modifiers.Any(m => m.IsKind(SyntaxKind.PartialKeyword)) ? "" : $"@{file}:{type.SpanStart}";
+        return $"{area}/{string.Join('.', names)}{place}";
+    }
+
+    private static IEnumerable<TypeDeclaration> MeasureDeclarations(SyntaxNode root, string file, string area)
     {
         foreach (var t in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
         {
             var primaryCtor = t.ParameterList?.Parameters.Count ?? 0;
-            yield return new TypeMetrics(file, area, t.Identifier.Text, t.Keyword.Text, LineCount(t),
+            yield return new TypeDeclaration(Identity(t, file, area), new TypeMetrics(file, area, t.Identifier.Text, t.Keyword.Text, LineCount(t),
                 t.Members.Count,
                 t.Members.OfType<BaseMethodDeclarationSyntax>().Count(),
                 t.Members.OfType<FieldDeclarationSyntax>().Sum(f => f.Declaration.Variables.Count),
                 t.Members.OfType<ConstructorDeclarationSyntax>().Select(c => c.ParameterList.Parameters.Count)
-                    .DefaultIfEmpty(primaryCtor).Max());
+                    .DefaultIfEmpty(primaryCtor).Max(), Declarations: 1));
         }
     }
 
