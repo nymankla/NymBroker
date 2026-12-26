@@ -7,13 +7,13 @@ namespace NymBroker.Core.Outbox;
 internal sealed class Outbox(NymBrokerImpl broker, IOutboxStore store) : IOutbox
 {
     public Task PostAsync<T>(string endpointName, T message, DbTransaction transaction, CancellationToken ct = default) where T : class
-        => AddAsync(transaction, broker.CreateOutboxMessage(endpointName, message, deliverAt: null), ct);
+        => AddAsync(transaction, broker.Sender.CreateOutboxMessage(endpointName, message, deliverAt: null), ct);
 
     public Task PostDeferredAsync<T>(string endpointName, T message, DateTimeOffset deliverAt, DbTransaction transaction, CancellationToken ct = default) where T : class
-        => AddAsync(transaction, broker.CreateOutboxMessage(endpointName, message, deliverAt), ct);
+        => AddAsync(transaction, broker.Sender.CreateOutboxMessage(endpointName, message, deliverAt), ct);
 
     public Task PostRawAsync(string endpointName, ReadOnlyMemory<byte> message, DbTransaction transaction, CancellationToken ct = default)
-        => AddAsync(transaction, broker.CreateRawOutboxMessage(endpointName, message), ct);
+        => AddAsync(transaction, broker.Sender.CreateRawOutboxMessage(endpointName, message), ct);
 
     private Task AddAsync(DbTransaction transaction, OutboxMessage message, CancellationToken ct)
     {

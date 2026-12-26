@@ -171,7 +171,7 @@ public sealed class OutboxTests : IAsyncDisposable
         // A dispatcher claims the row, sends it, and dies before it can remove the row.
         var store = NewStore();
         var claimed = Assert.Single(await store.ClaimAsync(Guid.NewGuid(), 10, TimeSpan.FromSeconds(1), Ct));
-        await broker.SendFromOutboxAsync(claimed, Ct);
+        await broker.Sender.SendFromOutboxAsync(claimed, Ct);
         await Task.Delay(TimeSpan.FromSeconds(1.5), Ct);
 
         // The next dispatcher finds the expired lease and sends the message again.

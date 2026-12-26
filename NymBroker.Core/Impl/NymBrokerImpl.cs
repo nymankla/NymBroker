@@ -4,6 +4,7 @@ using NymBroker.Core.Aggregator;
 using NymBroker.Core.Consume;
 using NymBroker.Core.Diagnostics;
 using NymBroker.Core.Endpoint;
+using NymBroker.Core.Factory;
 using NymBroker.Core.Filter;
 using NymBroker.Core.Message;
 using NymBroker.Core.Transform;
@@ -21,7 +22,6 @@ internal sealed partial class NymBrokerImpl : INymBroker
 {
     private readonly MessageSerializerJson _serializer;
     private readonly IAggregator _aggregator;
-    private readonly ISplitter _splitter;
     private readonly ICompressor _compressor;
     private readonly MessageTypeRegistry _messageTypeRegistry;
     private readonly ConsumerDispatcher _consumerDispatcher;
@@ -46,7 +46,6 @@ internal sealed partial class NymBrokerImpl : INymBroker
     private ImmutableHashSet<Type> _noRetryMessageTypes = ImmutableHashSet<Type>.Empty;
     private FrozenDictionary<string, IInputTransformer> _endpointTransformers = Registry.Empty<IInputTransformer>();
     private IInputTransformer? _globalInputTransformer;
-    private FrozenDictionary<string, IOutputTransformer> _outputTransformers = Registry.Empty<IOutputTransformer>();
     private TimeSpan? _maxMessageAge;
 
     /// <summary>Default for <see cref="SetMaxSplitMessageSize"/>: 64 MiB.</summary>
@@ -59,6 +58,8 @@ internal sealed partial class NymBrokerImpl : INymBroker
     private readonly EndpointProtection _protection = new();
     private readonly MessageTracing _tracing;
     private readonly ConsumerInvoker _consumers;
+    private readonly MessageSender _sender;
+    private readonly WireTaps _wireTaps;
 
     public NymBrokerImpl(
         MessageSerializerJson serializer,
@@ -83,10 +84,15 @@ internal sealed partial class NymBrokerImpl : INymBroker
         _consumers = new ConsumerInvoker(consumerDispatcher, logger);
         // Optional, trailing parameters: keeps existing positional constructor call sites
         // (tests that new-up NymBrokerImpl directly) source-compatible.
-        _splitter = splitter ?? new SplitterImpl();
         _compressor = compressor ?? new ZstandardCompressor();
         _time = timeProvider ?? TimeProvider.System;
+        _sender = new MessageSender(_endpoints, _writer, _protection, _tracing,
+            new MessageSplitter(_protection, _tracing, splitter ?? new SplitterImpl(), _compressor, _time, logger), serializer, _time, logger);
+        _wireTaps = new WireTaps(_endpoints, _sender, logger);
     }
+
+    /// <summary>Sends to endpoints; the outbox makes and sends its messages with it.</summary>
+    internal MessageSender Sender => _sender;
 
     // --- Configuration (called during startup before StartAsync) ---
 
@@ -138,12 +144,15 @@ internal sealed partial class NymBrokerImpl : INymBroker
         return this;
     }
 
-    /// <summary>Transforms every message sent to <paramref name="endpoint"/> into the destination's format (#83).</summary>
     public INymBroker AddOutputTransformer(IOutputTransformer transformer, string endpoint)
     {
-        ArgumentNullException.ThrowIfNull(transformer);
-        ArgumentException.ThrowIfNullOrEmpty(endpoint);
-        _outputTransformers = Registry.With(_outputTransformers, endpoint, transformer);
+        _sender.AddOutputTransformer(transformer, endpoint);
+        return this;
+    }
+
+    public INymBroker AddWireTap(string endpointName, WireTapOptions? options = null)
+    {
+        _wireTaps.Add(endpointName, options);
         return this;
     }
 

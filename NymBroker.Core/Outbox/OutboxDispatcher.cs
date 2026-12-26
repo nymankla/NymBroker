@@ -83,7 +83,7 @@ internal sealed partial class OutboxDispatcher(
     {
         if (ct.IsCancellationRequested) return false;
 
-        if (!broker.CanSendTo(message.EndpointName))
+        if (!broker.Sender.CanSendTo(message.EndpointName))
         {
             var error = $"No writable endpoint named '{message.EndpointName}' is registered.";
             logger.LogError("Outbox message {Id} cannot be sent and stays in the outbox as failed: {Error}", message.Id, error);
@@ -93,7 +93,7 @@ internal sealed partial class OutboxDispatcher(
 
         try
         {
-            await broker.SendFromOutboxAsync(message, ct);
+            await broker.Sender.SendFromOutboxAsync(message, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

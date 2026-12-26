@@ -135,7 +135,7 @@ internal sealed partial class NymBrokerImpl
 
     private async Task<ProcessResult> ProcessMessageAsync(byte[] raw, Decoding decoding, ProcessingRun run, CancellationToken ct)
     {
-        await WireTapAsync(raw, ct);
+        await _wireTaps.SendAsync(raw, ct);
         return await ProcessDecodingAsync(raw, decoding, run, ct);
     }
 

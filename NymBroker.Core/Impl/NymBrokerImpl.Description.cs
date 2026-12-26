@@ -38,7 +38,7 @@ internal sealed partial class NymBrokerImpl
         FailedRemovable = endpoint is Endpoint.Queue.IQueueFailedRemover,
         IsCritical = _health.Options.IsCritical(name),
         HasInputTransformer = _endpointTransformers.ContainsKey(name),
-        HasOutputTransformer = _outputTransformers.ContainsKey(name)
+        HasOutputTransformer = _sender.HasOutputTransformer(name)
     };
 
     /// <summary><c>SqliteEndPoint</c> → <c>Sqlite</c>, <c>MemoryQueueEndPoint</c> → <c>Memory</c>; other names are kept.</summary>
@@ -104,7 +104,7 @@ internal sealed partial class NymBrokerImpl
     private BrokerFeatures DescribeFeatures() => new()
     {
         DeadLetterEndpoint = _endpoints.DeadLetterName,
-        WireTaps = [.. WireTapEndpoints],
+        WireTaps = [.. _wireTaps.EndpointNames],
         MaxMessageAge = _maxMessageAge,
         IdempotencyStore = _idempotencyStore?.GetType().Name,
         Compressor = _compressor.Name,

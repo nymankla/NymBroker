@@ -35,7 +35,7 @@ internal sealed partial class NymBrokerImpl
     {
         _startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _startInitiated = true;
-        StartHoldingMessages();
+        _sender.Held.Start();
     }
 
     /// <summary>Starts the scheduled actions and the listeners; rolls everything back and rethrows when one fails.</summary>
@@ -44,7 +44,7 @@ internal sealed partial class NymBrokerImpl
         var listening = new List<(string Name, IEndPointEventDriven Endpoint)>();
         try
         {
-            StartBackgroundWireTaps();   // before the listeners, so the first message's copy is queued
+            _wireTaps.Start();   // before the listeners, so the first message's copy is queued
             await StartReceivingAsync(listening, ct);
 
             _started = true;
@@ -107,7 +107,7 @@ internal sealed partial class NymBrokerImpl
             }
         }
 
-        await StopBackgroundWireTapsAsync();
+        await _wireTaps.StopAsync();
 
         // Last: until the listeners have stopped, what they still deliver must meet the faulted gate (#231).
         _startInitiated = false;
@@ -133,10 +133,10 @@ internal sealed partial class NymBrokerImpl
         if (_endpoints.DeadLetterName != null)
             ValidateTarget(_endpoints.DeadLetterName, "Dead letter endpoint");
 
-        foreach (var tapName in WireTapEndpoints)
+        foreach (var tapName in _wireTaps.EndpointNames)
             ValidateTarget(tapName, "Wire tap endpoint");
 
-        foreach (var outName in _outputTransformers.Keys)
+        foreach (var outName in _sender.TransformedEndpoints)
         {
             ValidateTarget(outName, "Output transformer endpoint");
             ValidateOutputTransformerNotReadBack(outName);
@@ -215,14 +215,14 @@ internal sealed partial class NymBrokerImpl
         try
         {
             // Also for a broker that never started: posting works before the start.
-            await StopHoldingMessagesAsync();
+            await _sender.Held.StopAsync();
 
             if (!_started)
                 return;
 
             await _schedules.StopAsync();
             failures = await StopListenersAsync();
-            await StopBackgroundWireTapsAsync();   // after the listeners: no new copies arrive
+            await _wireTaps.StopAsync();   // after the listeners: no new copies arrive
 
             _started = false;
             if (failures is null)
