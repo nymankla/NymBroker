@@ -1,11 +1,11 @@
 ---
 paths:
   - "NymBroker.Core/Protection/**"
-  - "NymBroker.Core/Impl/NymBrokerImpl.Protection.cs"
+  - "NymBroker.Core/Impl/EndpointProtection.cs"
   - "NymBroker.Core/Factory/NymBrokerBuilder.Protection.cs"
 ---
 
-## Payload protection (`Protection/`, `NymBrokerImpl.Protection.cs`, #135)
+## Payload protection (`Protection/`, `EndpointProtection`, #135)
 
 `ProtectPayloads(protector | factory, o => o.ForEndpoints(…).RequireOnReceive(…))` registers one `IPayloadProtector` singleton. `Build()` validates (`ValidatePayloadProtection`): the names must be registered endpoints, a protected endpoint can't have an output transformer, and a required one can't have an input transformer. The blueprint replays it as `SetPayloadProtection`.
 

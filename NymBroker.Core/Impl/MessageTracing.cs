@@ -1,26 +1,31 @@
 using System.Diagnostics;
 using NymBroker.Core.Diagnostics;
 using NymBroker.Core.Message;
+using NymBroker.Core.Serialize;
 
 namespace NymBroker.Core.Impl;
 
-// Distributed tracing across message boundaries (#116): a send activity per post, route or topic delivery whose
-// W3C context goes into the envelope, and a process activity that continues the context a received envelope carries.
-internal sealed partial class NymBrokerImpl
+/// <summary>
+/// Distributed tracing across message boundaries (#116): a send activity per post, route or topic delivery whose
+/// W3C context goes into the envelope, and a process activity that continues the context a received envelope carries.
+/// </summary>
+internal sealed class MessageTracing(MessageSerializerJson serializer)
 {
     private const string ProcessActivityName = "nymbroker.process";
     private const string SendActivityName = "nymbroker.send";
 
-    private TracingOptions _tracing = new();
+    /// <summary>What is propagated and how a received context is continued (configuration time).</summary>
+    public TracingOptions Options { get; set; } = new();
 
-    internal void ConfigureTracing(TracingOptions options) => _tracing = options;
+    /// <summary>The current trace context as an outgoing envelope carries it; null when there is none or it is not propagated.</summary>
+    public TraceStamp? Outgoing => TraceContext.Outgoing(Options.PropagateTraceContext);
 
     /// <summary>
     /// The consumer activity for one received message: a child of the envelope's context, or with
     /// <see cref="TraceContinuation.Link"/> the root of a new trace linked to it. Without a valid context it is a child
     /// of the current activity, as before trace propagation.
     /// </summary>
-    private Activity? StartProcessActivity(string? source, IMessageContext? received)
+    public Activity? StartProcessActivity(string? source, IMessageContext? received)
     {
         var activity = TraceContext.TryGetRemote(received?.TraceParent, received?.TraceState, out var remote)
             ? StartContinuedActivity(remote)
@@ -35,7 +40,7 @@ internal sealed partial class NymBrokerImpl
 
     private Activity? StartContinuedActivity(ActivityContext remote)
     {
-        if (_tracing.Continuation == TraceContinuation.Parent)
+        if (Options.Continuation == TraceContinuation.Parent)
             return NymBrokerActivitySource.Source.StartActivity(ProcessActivityName, ActivityKind.Consumer, remote);
 
         // A new trace: no parent at all, not even the listener loop's ambient activity. ProcessAsync is async, so
@@ -52,7 +57,7 @@ internal sealed partial class NymBrokerImpl
     /// The producer activity for sending <paramref name="count"/> message(s) to <paramref name="destination"/>; the
     /// envelopes serialized while it is current carry its context.
     /// </summary>
-    private static Activity? StartSendActivity(string destination, IMessageContext? context, int count = 1)
+    public static Activity? StartSendActivity(string destination, IMessageContext? context, int count = 1)
     {
         var activity = NymBrokerActivitySource.Source.StartActivity(SendActivityName, ActivityKind.Producer);
         if (activity is null) return null;
@@ -73,27 +78,27 @@ internal sealed partial class NymBrokerImpl
         return activity;
     }
 
-    private static void RecordSendFailure(Activity? activity, Exception exception)
+    public static void RecordSendFailure(Activity? activity, Exception exception)
     {
         activity?.SetTag("error.type", exception.GetType().FullName);
         activity?.SetStatus(ActivityStatusCode.Error);
     }
 
     /// <summary>Serializes a new envelope with the current trace context (see <see cref="TraceContext.Outgoing"/>).</summary>
-    private byte[] SerializeOutgoing(IMessageContext context)
+    public byte[] SerializeOutgoing(IMessageContext context)
     {
-        if (TraceContext.Outgoing(_tracing.PropagateTraceContext) is { } stamp && context is ITraceCarrier carrier)
+        if (Outgoing is { } stamp && context is ITraceCarrier carrier)
         {
             carrier.TraceParent = stamp.TraceParent;
             carrier.TraceState = stamp.TraceState;
         }
-        return _serializer.SerializeRegistered(context);
+        return serializer.SerializeRegistered(context);
     }
 
     /// <summary>As <see cref="SerializeOutgoing"/> for a received context, whose own trace fields are restored afterwards.</summary>
-    private byte[] SerializeOutgoingKeepingContext(IMessageContext context)
+    public byte[] SerializeOutgoingKeepingContext(IMessageContext context)
     {
-        if (context is not ITraceCarrier carrier) return _serializer.SerializeRegistered(context);
+        if (context is not ITraceCarrier carrier) return serializer.SerializeRegistered(context);
 
         var (parent, state) = (carrier.TraceParent, carrier.TraceState);
         try

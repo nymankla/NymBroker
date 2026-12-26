@@ -2,11 +2,14 @@ using System.Collections.Frozen;
 using System.Collections.Immutable;
 using NymBroker.Core.Aggregator;
 using NymBroker.Core.Consume;
+using NymBroker.Core.Diagnostics;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Filter;
 using NymBroker.Core.Message;
 using NymBroker.Core.Transform;
 using NymBroker.Core.PubSub;
+using NymBroker.Core.Protection;
+using NymBroker.Core.Resilience;
 using NymBroker.Core.Route;
 using NymBroker.Core.Serialize;
 using NymBroker.Core.Splitter;
@@ -52,6 +55,10 @@ internal sealed partial class NymBrokerImpl : INymBroker
 
     private readonly EndpointRegistry _endpoints = new();
     private readonly BrokerHealthChecker _health;
+    private readonly EndpointWriter _writer = new();
+    private readonly EndpointProtection _protection = new();
+    private readonly MessageTracing _tracing;
+    private readonly ConsumerInvoker _consumers;
 
     public NymBrokerImpl(
         MessageSerializerJson serializer,
@@ -72,6 +79,8 @@ internal sealed partial class NymBrokerImpl : INymBroker
         _logger = logger;
         _schedules = new ScheduledActionRunner(logger);
         _health = new BrokerHealthChecker(_endpoints, logger);
+        _tracing = new MessageTracing(serializer);
+        _consumers = new ConsumerInvoker(consumerDispatcher, logger);
         // Optional, trailing parameters: keeps existing positional constructor call sites
         // (tests that new-up NymBrokerImpl directly) source-compatible.
         _splitter = splitter ?? new SplitterImpl();
@@ -105,7 +114,7 @@ internal sealed partial class NymBrokerImpl : INymBroker
             _consumerDispatcher.RegisterConsumerWithDispatcher(messageType, serviceKey, dispatcher);
         if (!settings.RetryOnFailure)
             ImmutableInterlocked.Update(ref _noRetryMessageTypes, types => types.Add(messageType));
-        RegisterConsumerResilience(messageType, serviceKey, settings);
+        _consumers.Register(messageType, serviceKey, settings);
     }
 
     public void AddTopic(TopicContext topic)
@@ -156,4 +165,16 @@ internal sealed partial class NymBrokerImpl : INymBroker
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
         _maxSplitMessageBytes = maxBytes;
     }
+
+    /// <summary>Limits what the broker sends to <paramref name="endpointName"/>.</summary>
+    internal void LimitSends(string endpointName, RateLimitOptions? rateLimit, int? concurrencyLimit)
+        => _writer.LimitSends(endpointName, rateLimit, concurrencyLimit);
+
+    public void SetPayloadProtection(IPayloadProtector protector, IEnumerable<string> protectedEndpoints, IEnumerable<string> requiredOnReceive)
+        => _protection.Configure(protector, protectedEndpoints, requiredOnReceive);
+
+    internal void ConfigureTracing(TracingOptions options) => _tracing.Options = options;
+
+    /// <summary>See <see cref="ConsumerInvoker.StopGrace"/>. Settable for the tests.</summary>
+    internal TimeSpan ConsumerStopGrace { get => _consumers.StopGrace; set => _consumers.StopGrace = value; }
 }

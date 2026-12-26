@@ -150,7 +150,7 @@ internal sealed partial class NymBrokerImpl
     {
         if (!TryGetForwardTarget(destination, topic: null, out var endpoint)) return;
 
-        using var activity = StartSendActivity(destination, context);
+        using var activity = MessageTracing.StartSendActivity(destination, context);
         var target = new ForwardTarget(destination, endpoint, RoutedTags(source, destination, messageTypeName, "route"));
         await ForwardAsync(target, [SerializeForwarded(context, destination, source)], activity, ct);
         LogRouted(messageTypeName, source, destination);
@@ -253,7 +253,7 @@ internal sealed partial class NymBrokerImpl
     /// <summary>Sends a copy of each message to one of the topic's endpoints. The routed counter is recorded per message.</summary>
     private async Task DeliverToTopicEndpointAsync(ForwardTarget target, IReadOnlyList<IMessageContext> contexts, string? source, CancellationToken ct)
     {
-        using var activity = StartSendActivity(target.Name, contexts.Count == 1 ? contexts[0] : null, contexts.Count);
+        using var activity = MessageTracing.StartSendActivity(target.Name, contexts.Count == 1 ? contexts[0] : null, contexts.Count);
         var wire = new List<byte[]>(contexts.Count);
         foreach (var context in contexts)
             wire.Add(SerializeForwarded(context, target.Name, source));
@@ -309,7 +309,7 @@ internal sealed partial class NymBrokerImpl
         catch (Exception ex)
         {
             RecordRouted(target.Tags, wire.Count, "failure");
-            RecordSendFailure(activity, ex);
+            MessageTracing.RecordSendFailure(activity, ex);
             throw;
         }
     }
@@ -326,7 +326,7 @@ internal sealed partial class NymBrokerImpl
         context.Address = EndpointAddress.Create(destination, source);
         try
         {
-            return SerializeOutgoingKeepingContext(context);   // hop by hop: the current send activity's context
+            return _tracing.SerializeOutgoingKeepingContext(context);   // hop by hop: the current send activity's context
         }
         finally
         {

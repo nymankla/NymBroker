@@ -21,7 +21,7 @@ Copy the fix that already exists in this repo rather than inventing another.
 | The same decision made at several places from the same inputs | Decide once, name the result, apply it in one place | `SettlementFor` → `FailureSettlement` → `SettleFailureAsync` (`NymBrokerImpl.DeadLetter.cs`) |
 | Values that always travel together as separate parameters or a tuple | A small private or internal record | `DeadLetterCause` (`NymBrokerImpl.DeadLetter.cs`), `TraceStamp` (`TraceContext.cs`) |
 | Flags or nullable fields that are only valid together (`_listeningCts` + `_loop`, started + stopping) | One nullable object, or a union of the states; check the threading first | `FileEndPoint.Listener`, `RabbitMqSubscription` |
-| `!` silencing the compiler after a check made elsewhere | Bind the value where it is checked and pass it on | `resilience.Throttle is not { } throttle` in `DispatchThrottledAsync` (`NymBrokerImpl.Resilience.cs`) |
+| `!` silencing the compiler after a check made elsewhere | Bind the value where it is checked and pass it on | `resilience.Throttle is not { } throttle` in `DispatchThrottledAsync` (`ConsumerInvoker.cs`) |
 | `_ =>` or `default:` standing for a known case, so a new case is handled wrongly without a warning | A switch expression that names every union case; for an enum, name every value and let the discard arm throw | `LeasedQueueListener.ToOutcome` |
 | A repeated string literal with a fixed set of values | A constants class if it is written to the wire, logs or metrics; otherwise an enum | `DeadLetterReasons` |
 | `object` where a few types are meant | A union or overloads, so other types fail the build | The two `PostRawAsync` overloads |

@@ -367,25 +367,25 @@ public sealed partial class ThrottlingTests
         }));
     }
 
-    // --- Guard: a write that bypasses the helpers would bypass the send limit ---
+    // --- Guard: a write that bypasses the EndpointWriter would bypass the send limit ---
 
     [GeneratedRegex(@"\.(PostAsync|PostBatchAsync|PostDeferredAsync)\(")]
     private static partial Regex EndpointWrite();
 
     [Fact]
-    public void OnlyTheThrottlingHelpers_WriteToEndpoints()
+    public void OnlyTheEndpointWriter_WritesToEndpoints()
     {
         var root = CodeMetrics.FindRepoRoot();
         var offenders = new[] { "Impl", "Outbox" }
             .SelectMany(dir => Directory.EnumerateFiles(Path.Combine(root, "NymBroker.Core", dir), "*.cs"))
-            .Where(f => Path.GetFileName(f) != "NymBrokerImpl.Throttling.cs")
+            .Where(f => Path.GetFileName(f) != "EndpointWriter.cs")
             .SelectMany(f => File.ReadLines(f).Select((line, i) => (File: Path.GetFileName(f), Line: i + 1, Text: line)))
             .Where(l => EndpointWrite().IsMatch(l.Text) && !l.Text.TrimStart().StartsWith("//", StringComparison.Ordinal))
             .Select(l => $"{l.File}:{l.Line}: {l.Text.Trim()}")
             .ToList();
 
         Assert.True(offenders.Count == 0,
-            "Write to endpoints through WriteAsync / WriteBatchAsync / WriteDeferredAsync (NymBrokerImpl.Throttling.cs), " +
+            "Write to endpoints through the EndpointWriter, " +
             "or LimitSendsTo is bypassed:\n" + string.Join("\n", offenders));
     }
 }

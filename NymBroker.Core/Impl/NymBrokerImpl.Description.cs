@@ -25,8 +25,8 @@ internal sealed partial class NymBrokerImpl
 
     private EndpointDescription DescribeEndpoint(string name, IEndPoint endpoint) => new()
     {
-        SendRateLimit = SendThrottleFor(name)?.RateLimit?.ToString(),
-        SendConcurrencyLimit = SendThrottleFor(name)?.ConcurrencyLimit,
+        SendRateLimit = _writer.ThrottleFor(name)?.RateLimit?.ToString(),
+        SendConcurrencyLimit = _writer.ThrottleFor(name)?.ConcurrencyLimit,
         Name = name,
         Kind = EndpointKind(endpoint.GetType()),
         Mode = endpoint.Mode,
@@ -88,7 +88,7 @@ internal sealed partial class NymBrokerImpl
 
     private ConsumerDescription DescribeConsumer((Type MessageType, string ServiceKey) registration)
     {
-        var resilience = ResilienceFor(registration.MessageType);
+        var resilience = _consumers.ResilienceFor(registration.MessageType);
         return new()
         {
             MessageType = TypeName(registration.MessageType),

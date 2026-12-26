@@ -27,7 +27,7 @@ internal sealed partial class NymBrokerImpl
         var startedAt = Stopwatch.GetTimestamp();
         // Decoded first, so the activity can continue the trace context the envelope carries.
         var decoding = Decode(raw, sourceEndpoint);
-        using var activity = StartProcessActivity(sourceEndpoint, decoding.Context);
+        using var activity = _tracing.StartProcessActivity(sourceEndpoint, decoding.Context);
         var run = new ProcessingRun(sourceEndpoint, UsesNativeDeadLetter(sourceEndpoint), activity, tags);
 
         ProcessResult? result = null;   // stays null when cancelled
@@ -254,7 +254,7 @@ internal sealed partial class NymBrokerImpl
         try
         {
             var context = _serializer.DeserializeRaw(raw.AsSpan());
-            UnprotectReceived(context, sourceEndpoint, reassembled);
+            _protection.UnprotectReceived(context, sourceEndpoint, reassembled);
             return new Decoding.Decoded(context);
         }
         catch (Exception ex) { return new Decoding.Undecodable(ex); }
@@ -403,7 +403,7 @@ internal sealed partial class NymBrokerImpl
 
         try
         {
-            await InvokeConsumerAsync(messageType, message, context, ct);
+            await _consumers.InvokeAsync(messageType, message, context, ct);
             return ProcessResult.Completed.Instance;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
