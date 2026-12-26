@@ -355,7 +355,7 @@ public sealed class ProcessResultTests
     public async Task DecompressionBomb_OverTheDefaultLimit_IsDeadLettered()
     {
         var h = Build(b => b.AddConsumer<OkConsumer>());
-        var bomb = new ZstandardCompressor().Compress(new byte[NymBrokerImpl.DefaultMaxSplitMessageBytes + 1]);
+        var bomb = new ZstandardCompressor().Compress(new byte[SplitMessageReceiver.DefaultMaxBytes + 1]);
 
         var result = await h.Broker.ProcessAsync(SplitPart(h.Serializer, bomb, "zstd"), Native, TestContext.Current.CancellationToken);
 

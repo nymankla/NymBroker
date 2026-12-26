@@ -8,23 +8,23 @@ namespace NymBroker.Core.Impl;
 internal sealed partial class NymBrokerImpl
 {
     /// <summary>Samples the queue endpoints (<c>MonitorQueues</c>, #133); null when monitoring is off.</summary>
-    internal QueueMonitor? QueueMonitor => _health.QueueMonitor;
+    internal QueueMonitor? QueueMonitor => _parts.Health.QueueMonitor;
 
     /// <summary>Sets the options used by <see cref="CheckHealthAsync"/> (configuration time).</summary>
     public void ConfigureHealthCheck(BrokerHealthCheckOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _health.Options = options;
+        _parts.Health.Options = options;
     }
 
     /// <summary>Creates the queue monitor; its hosted service runs the samples (configuration time).</summary>
     public void EnableQueueMonitoring(QueueMonitoringOptions options, TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _health.EnableQueueMonitoring(options, timeProvider);
+        _parts.Health.EnableQueueMonitoring(options, timeProvider);
     }
 
-    public Task<BrokerHealthReport> CheckHealthAsync(CancellationToken ct = default) => _health.CheckAsync(Volatile.Read(ref _started), ct);
+    public Task<BrokerHealthReport> CheckHealthAsync(CancellationToken ct = default) => _parts.Health.CheckAsync(Volatile.Read(ref _started), ct);
 
     public IQueueInspector? GetQueueInspector(string endpointName)
         => RegisteredEndpoint(endpointName) as IQueueInspector;
@@ -42,7 +42,7 @@ internal sealed partial class NymBrokerImpl
     private IEndPoint RegisteredEndpoint(string endpointName)
     {
         ArgumentException.ThrowIfNullOrEmpty(endpointName);
-        return _endpoints.TryGetValue(endpointName, out var endpoint)
+        return _parts.Endpoints.TryGetValue(endpointName, out var endpoint)
             ? endpoint
             : throw new InvalidOperationException($"No endpoint registered with name '{endpointName}'.");
     }

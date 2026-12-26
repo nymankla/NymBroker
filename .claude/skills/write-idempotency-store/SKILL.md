@@ -8,7 +8,7 @@ description: Implement a durable, database-backed NymBroker IIdempotencyStore (i
 The reference implementation is **`NymBroker.Idempotency.SqlServer`** (#55). Copy its structure file for file; only the SQL and connection handling change per database. **Read these before writing code:**
 
 - `NymBroker.Core/Idempotency/IIdempotencyStore.cs`: the contract.
-- `NymBroker.Core/Impl/NymBrokerImpl.Idempotency.cs`: how the broker calls the store.
+- `NymBroker.Core/Impl/IdempotencyClaims.cs`: how the broker calls the store.
 - `NymBroker.Idempotency.SqlServer/*.cs` and `NymBroker.Tests/SqlServerIdempotencyStoreTests.cs`.
 - `docs/reliability.md#duplicate-detection`: the user-facing semantics.
 

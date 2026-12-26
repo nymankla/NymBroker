@@ -191,7 +191,7 @@ public sealed class BrokerDescriptionTests
     [InlineData(typeof(BrokerDescriptionTests), "BrokerDescriptionTests")]
     public void EndpointKind_DropsTheEndPointSuffix(Type type, string expected)
     {
-        Assert.Equal(expected, NymBrokerImpl.EndpointKind(type));
+        Assert.Equal(expected, BrokerDescriber.EndpointKind(type));
     }
 
     [Fact]

@@ -6,39 +6,40 @@ using NymBroker.Core.Route;
 
 namespace NymBroker.Core.Impl;
 
-internal sealed partial class NymBrokerImpl
+/// <summary>Builds the snapshot <see cref="INymBroker.Describe"/> returns.</summary>
+internal sealed class BrokerDescriber(BrokerComponents parts)
 {
     /// <summary>
     /// Builds the snapshot from the registries as they are now. Every registry is an immutable collection replaced on
     /// write, so this needs no lock and never sees a half-made change.
     /// </summary>
-    public BrokerDescription Describe() => new()
+    public BrokerDescription Describe(bool started) => new()
     {
-        Started = _started,
-        Endpoints = [.. _endpoints.OrderBy(e => e.Key, StringComparer.OrdinalIgnoreCase).Select(e => DescribeEndpoint(e.Key, e.Value))],
-        Routes = [.. _routes.Select(DescribeRoute)],
-        Topics = [.. _topics.Select(DescribeTopic)],
-        Consumers = [.. _consumerDispatcher.Registrations.Select(DescribeConsumer).OrderBy(c => c.MessageType, StringComparer.Ordinal)],
-        ScheduledActions = _schedules.Describe(DateTimeOffset.Now),
+        Started = started,
+        Endpoints = [.. parts.Endpoints.OrderBy(e => e.Key, StringComparer.OrdinalIgnoreCase).Select(e => DescribeEndpoint(e.Key, e.Value))],
+        Routes = [.. parts.Router.Routes.Select(DescribeRoute)],
+        Topics = [.. parts.Router.Topics.Select(DescribeTopic)],
+        Consumers = [.. parts.Consumers.Registrations.Select(DescribeConsumer).OrderBy(c => c.MessageType, StringComparer.Ordinal)],
+        ScheduledActions = parts.Schedules.Describe(DateTimeOffset.Now),
         Features = DescribeFeatures()
     };
 
     private EndpointDescription DescribeEndpoint(string name, IEndPoint endpoint) => new()
     {
-        SendRateLimit = _writer.ThrottleFor(name)?.RateLimit?.ToString(),
-        SendConcurrencyLimit = _writer.ThrottleFor(name)?.ConcurrencyLimit,
+        SendRateLimit = parts.Writer.ThrottleFor(name)?.RateLimit?.ToString(),
+        SendConcurrencyLimit = parts.Writer.ThrottleFor(name)?.ConcurrencyLimit,
         Name = name,
         Kind = EndpointKind(endpoint.GetType()),
         Mode = endpoint.Mode,
-        Listens = IsListenedOn(endpoint),
+        Listens = EndpointListeners.IsListenedOn(endpoint),
         UsesNativeDeadLetter = endpoint is IEndPointEventDriven { UsesNativeDeadLetter: true },
         CanDefer = endpoint is IDeferredEndPoint,
         Inspectable = endpoint is Endpoint.Queue.IQueueInspector,
         Replayable = endpoint is Endpoint.Queue.IQueueReplayer,
         FailedRemovable = endpoint is Endpoint.Queue.IQueueFailedRemover,
-        IsCritical = _health.Options.IsCritical(name),
-        HasInputTransformer = _endpointTransformers.ContainsKey(name),
-        HasOutputTransformer = _sender.HasOutputTransformer(name)
+        IsCritical = parts.Health.Options.IsCritical(name),
+        HasInputTransformer = parts.Decoder.HasTransformer(name),
+        HasOutputTransformer = parts.Sender.HasOutputTransformer(name)
     };
 
     /// <summary><c>SqliteEndPoint</c> → <c>Sqlite</c>, <c>MemoryQueueEndPoint</c> → <c>Memory</c>; other names are kept.</summary>
@@ -88,12 +89,12 @@ internal sealed partial class NymBrokerImpl
 
     private ConsumerDescription DescribeConsumer((Type MessageType, string ServiceKey) registration)
     {
-        var resilience = _consumers.ResilienceFor(registration.MessageType);
+        var resilience = parts.Consumers.ResilienceFor(registration.MessageType);
         return new()
         {
             MessageType = TypeName(registration.MessageType),
             Consumer = registration.ServiceKey,
-            RetryOnFailure = !_noRetryMessageTypes.Contains(registration.MessageType),
+            RetryOnFailure = parts.Consumers.RetriesOnFailure(registration.MessageType),
             Timeout = resilience?.Timeout,
             CircuitState = resilience?.Breaker?.State,
             RateLimit = resilience?.Throttle?.RateLimit?.ToString(),
@@ -103,13 +104,13 @@ internal sealed partial class NymBrokerImpl
 
     private BrokerFeatures DescribeFeatures() => new()
     {
-        DeadLetterEndpoint = _endpoints.DeadLetterName,
-        WireTaps = [.. _wireTaps.EndpointNames],
-        MaxMessageAge = _maxMessageAge,
-        IdempotencyStore = _idempotencyStore?.GetType().Name,
-        Compressor = _compressor.Name,
-        Filters = _filters.Length,
-        HasGlobalInputTransformer = _globalInputTransformer is not null
+        DeadLetterEndpoint = parts.Endpoints.DeadLetterName,
+        WireTaps = [.. parts.WireTaps.EndpointNames],
+        MaxMessageAge = parts.Processor.MaxMessageAge,
+        IdempotencyStore = parts.Claims.StoreName,
+        Compressor = parts.Compressor.Name,
+        Filters = parts.Processor.FilterCount,
+        HasGlobalInputTransformer = parts.Decoder.HasGlobalTransformer
     };
 
     private static string TypeName(Type messageType) => messageType == typeof(IAnyMessage) ? "*" : MessageTypeName.Get(messageType);

@@ -17,9 +17,9 @@ Copy the fix that already exists in this repo rather than inventing another.
 
 | Smell | Simpler shape | Example in the repo |
 |---|---|---|
-| A value that is one of a few cases, each with its own data, held in an enum plus nullable fields or a tuple | A C# 15 `union` of nested records, read with patterns | `ProcessResult`, `QueueMessageOutcome` (`LeasedQueue.cs`), the private `Decoding` (`NymBrokerImpl.Processing.cs`) |
-| The same decision made at several places from the same inputs | Decide once, name the result, apply it in one place | `SettlementFor` → `FailureSettlement` → `SettleFailureAsync` (`NymBrokerImpl.DeadLetter.cs`) |
-| Values that always travel together as separate parameters or a tuple | A small private or internal record | `DeadLetterCause` (`NymBrokerImpl.DeadLetter.cs`), `TraceStamp` (`TraceContext.cs`) |
+| A value that is one of a few cases, each with its own data, held in an enum plus nullable fields or a tuple | A C# 15 `union` of nested records, read with patterns | `ProcessResult`, `QueueMessageOutcome` (`LeasedQueue.cs`), `Decoding` (`MessageDecoder.cs`) |
+| The same decision made at several places from the same inputs | Decide once, name the result, apply it in one place | `SettlementFor` → `FailureSettlement` → `SettleFailureAsync` (`DeadLetterHandler.cs`) |
+| Values that always travel together as separate parameters or a tuple | A small private or internal record | `DeadLetterCause` (`ProcessingRun.cs`), `TraceStamp` (`TraceContext.cs`) |
 | Flags or nullable fields that are only valid together (`_listeningCts` + `_loop`, started + stopping) | One nullable object, or a union of the states; check the threading first | `FileEndPoint.Listener`, `RabbitMqSubscription` |
 | `!` silencing the compiler after a check made elsewhere | Bind the value where it is checked and pass it on | `resilience.Throttle is not { } throttle` in `DispatchThrottledAsync` (`ConsumerInvoker.cs`) |
 | `_ =>` or `default:` standing for a known case, so a new case is handled wrongly without a warning | A switch expression that names every union case; for an enum, name every value and let the discard arm throw | `LeasedQueueListener.ToOutcome` |

@@ -40,7 +40,7 @@ Report production code (Core, endpoints, stores, `shared/`) separately from `Nym
 
 Open every method in the top ~6 by cognitive complexity and length; never recommend from numbers alone. For each, name a concrete, behaviour-preserving change:
 
-- Separate stages into methods named after what they do (as the pipeline in `NymBrokerImpl.Processing.cs` now is).
+- Separate stages into methods named after what they do (as the pipeline in `MessageProcessor` now is).
 - Repeated decision logic → one helper (e.g. `SettlementFor` / `SettleFailureAsync` for the settlement rule).
 - Parameter groups that travel together → a small private record (e.g. `CronField`).
 - High score from flat loops is lower risk — say so and rank it lower.
