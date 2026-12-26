@@ -39,7 +39,7 @@ app.MapNymBrokerDashboard("/nymbroker").RequireAuthorization("Operations");
 ```
 
 - Call `AddNymBrokerDashboard` once; `MapNymBrokerDashboard` throws if it is missing.
-- Without `.RequireAuthorization(...)` the dashboard answers only requests from the local machine (a request through a reverse proxy counts as remote). That is fine for local development; in production always add a policy. `AllowAnonymousRemoteAccess = true` opens it to anyone — only on a closed network.
+- Without `.RequireAuthorization(...)` the dashboard answers only requests from the local machine (for `localhost`, a name under `.localhost` or a loopback address; a request that shows signs of a reverse proxy counts as remote). A proxy on the same machine that adds no header and sends `Host: localhost`, like a minimal nginx, can't be detected, so behind a proxy always add a policy. That is fine for local development; in production always add a policy. `AllowAnonymousRemoteAccess = true` opens it to anyone — only on a closed network.
 - The page is at `/nymbroker/` (with the trailing slash; `/nymbroker` redirects).
 
 ## 3. What the user gets

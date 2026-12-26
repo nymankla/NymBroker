@@ -14,11 +14,13 @@ public sealed class DashboardUnitTests
 {
     // ── Access ────────────────────────────────────────────────────────────────
 
-    private static DefaultHttpContext Request(string? remote, bool withPolicy = false, string? forwardedFor = null)
+    private static DefaultHttpContext Request(string? remote, bool withPolicy = false, string host = "localhost:5000", string? header = null)
     {
         var http = new DefaultHttpContext();
         http.Connection.RemoteIpAddress = remote is null ? null : IPAddress.Parse(remote);
-        if (forwardedFor is not null) http.Request.Headers["X-Forwarded-For"] = forwardedFor;
+        http.Request.Host = new HostString(host);
+        http.Request.Protocol = HttpProtocol.Http11;
+        if (header is not null) http.Request.Headers[header] = "203.0.113.7";
         var metadata = withPolicy ? new EndpointMetadataCollection(new AuthorizeAttribute("Ops")) : EndpointMetadataCollection.Empty;
         http.SetEndpoint(new Microsoft.AspNetCore.Http.Endpoint(_ => Task.CompletedTask, metadata, "dashboard"));
         http.RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider();
@@ -36,10 +38,47 @@ public sealed class DashboardUnitTests
         Assert.Equal(allowed, DashboardAccess.IsAllowed(Request(remote), new NymBrokerDashboardOptions()));
     }
 
-    [Fact]
-    public void ARequestThroughAProxy_CountsAsRemote_EvenFromLoopback()
+    [Theory]
+    [InlineData("X-Forwarded-For")]
+    [InlineData("x-forwarded-host")]
+    [InlineData("X-Forwarded-Proto")]
+    [InlineData("Forwarded")]
+    [InlineData("X-Real-IP")]
+    [InlineData("Via")]
+    public void ARequestThroughAProxy_CountsAsRemote_EvenFromLoopback(string header)
     {
-        Assert.False(DashboardAccess.IsAllowed(Request("127.0.0.1", forwardedFor: "203.0.113.7"), new NymBrokerDashboardOptions()));
+        Assert.False(DashboardAccess.IsAllowed(Request("127.0.0.1", header: header), new NymBrokerDashboardOptions()));
+        Assert.True(DashboardAccess.IsAllowed(Request("127.0.0.1", withPolicy: true, header: header), new NymBrokerDashboardOptions()));
+    }
+
+    /// <summary>What nginx 1.28 and older send by default, without any header that gives them away.</summary>
+    [Fact]
+    public void AnHttp10Request_CountsAsRemote()
+    {
+        var http = Request("127.0.0.1");
+        http.Request.Protocol = HttpProtocol.Http10;
+
+        Assert.False(DashboardAccess.IsAllowed(http, new NymBrokerDashboardOptions()));
+    }
+
+    /// <summary>With DNS rebinding, a page on any other name could read the dashboard through a local user's browser.</summary>
+    [Theory]
+    [InlineData("localhost", true)]
+    [InlineData("LOCALHOST:5000", true)]
+    [InlineData("myapp.dev.localhost:5001", true)]
+    [InlineData("127.0.0.1:5000", true)]
+    [InlineData("127.0.0.2", true)]
+    [InlineData("[::1]:5000", true)]
+    [InlineData("attacker.example", false)]
+    [InlineData("localhost.attacker.example:5000", false)]
+    [InlineData("127.0.0.1.attacker.example", false)]
+    [InlineData("notlocalhost", false)]
+    [InlineData("10.1.2.3:5000", false)]
+    [InlineData("", false)]
+    public void ALocalCaller_MustAskForALocalHostName(string host, bool allowed)
+    {
+        Assert.Equal(allowed, DashboardAccess.IsAllowed(Request("127.0.0.1", host: host), new NymBrokerDashboardOptions()));
+        Assert.True(DashboardAccess.IsAllowed(Request("127.0.0.1", withPolicy: true, host: host), new NymBrokerDashboardOptions()));
     }
 
     [Fact]

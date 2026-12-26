@@ -13,6 +13,10 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 - **Breaking:** the token given to `StartAsync` now cancels only the start, as with `IHostedService` (#257). Before, cancelling it later, for example when a start timeout ran out, silently stopped the listeners and scheduled actions while the broker still counted as started and healthy. Azure Service Bus endpoints already ignored it. Migration: if you cancelled this token to stop the broker, call `StopAsync`. An app that starts the broker through the .NET host is not affected.
 - **Breaking:** an input transformer on a File endpoint gets the file's bytes unchanged (#258), so a UTF-8 file that starts with a byte order mark, such as a CSV saved by Excel, now starts with one in the transformer too. Before, the endpoint removed it. Migration: add `.TrimStart('\uFEFF')` after `Encoding.UTF8.GetString(…)`. A transformer that reads UTF-16 files must decode them itself, with `Encoding.Unicode`.
 
+### Security
+
+- The dashboard without an authorization policy could answer remote requests as local ones (GHSA-67mv-3wwp-c4fh): through a reverse proxy on the same machine that sends neither `X-Forwarded-For` nor `Forwarded`, or through a web page that reaches it under a host name of its own (DNS rebinding). It now answers only requests for `localhost`, a name under `.localhost` or a loopback address, and refuses any with a `Via`, `X-Real-IP` or `X-Forwarded-…` header, or over HTTP/1.0. If you open the dashboard under another name that points to your machine, use `localhost` instead or add an authorization policy. **A proxy that adds no header and sends `Host: localhost` still can't be detected: behind a proxy, always add `.RequireAuthorization(...)`.** A dashboard with a policy was not affected.
+
 ### Fixed
 
 - Replaying a failed split message lost it (#254). Only its last part was marked failed, because the others were completed by then, so the replay completed that part without calling the consumer.

@@ -16,7 +16,7 @@ Read-only live web dashboard, served from the app's ASP.NET Core pipeline. User 
 
 ## Security
 
-`DashboardAccess`: allowed when the endpoint has `IAuthorizeData` metadata (an authorization policy on the group), or `AllowAnonymousRemoteAccess`, or the caller is loopback (IPv4-mapped too) **and** the request has no `X-Forwarded-For` / `Forwarded` header. One warning per process when there is no policy. Headers on every response: CSP (`default-src 'none'`, scripts/styles/connect only `'self'`), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`; API responses `no-store`, assets `no-cache` + ETag. Read-only on purpose: actions (replay, delete) wait for #115 and then need antiforgery and their own policy.
+`DashboardAccess`: allowed when the endpoint has `IAuthorizeData` metadata (an authorization policy on the group), or `AllowAnonymousRemoteAccess`, or the caller is loopback (IPv4-mapped too), **and** the `Host` is `localhost`, `*.localhost` or a loopback address (DNS rebinding), **and** nothing shows a proxy (`Forwarded`, `Via`, `X-Real-IP`, any `X-Forwarded-*`, HTTP/1.0). A local proxy that adds nothing and rewrites `Host` can't be detected (checked with nginx 1.30); the docs say to use a policy. One warning per process when there is no policy. Headers on every response: CSP (`default-src 'none'`, scripts/styles/connect only `'self'`), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`; API responses `no-store`, assets `no-cache` + ETag. Read-only on purpose: actions (replay, delete) wait for #115 and then need antiforgery and their own policy.
 
 ## UI (`Ui/`, embedded as `NymBroker.Dashboard.Ui.<file>`)
 

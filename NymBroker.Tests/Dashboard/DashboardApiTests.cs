@@ -226,11 +226,14 @@ public sealed class DashboardApiTests : IAsyncLifetime
         Assert.All(dashboard, e => Assert.Null(e.Metadata.GetMetadata<IAcceptsMetadata>()));
     }
 
-    [Fact]
-    public async Task ARequestThroughAProxy_IsRefused_UnlessRemoteAccessIsAllowed()
+    [Theory]
+    [InlineData("X-Forwarded-For", "203.0.113.7")]
+    [InlineData("X-Real-IP", "203.0.113.7")]
+    [InlineData("Host", "attacker.example")]
+    public async Task ARequestThatIsNotLocal_IsRefused_UnlessRemoteAccessIsAllowed(string header, string value)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "api/overview");
-        request.Headers.Add("X-Forwarded-For", "203.0.113.7");
+        request.Headers.Add(header, value);
         using var refused = await _client.SendAsync(request, Ct);
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
 
@@ -238,7 +241,7 @@ public sealed class DashboardApiTests : IAsyncLifetime
         await using var _ = app;
         using var __ = client;
         using var allowedRequest = new HttpRequestMessage(HttpMethod.Get, "api/overview");
-        allowedRequest.Headers.Add("X-Forwarded-For", "203.0.113.7");
+        allowedRequest.Headers.Add(header, value);
         using var allowed = await client.SendAsync(allowedRequest, Ct);
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
     }

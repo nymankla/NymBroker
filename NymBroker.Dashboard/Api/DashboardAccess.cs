@@ -27,8 +27,8 @@ internal static class DashboardAccess
         var http = context.HttpContext;
         var options = http.RequestServices.GetRequiredService<NymBrokerDashboardOptions>();
         if (!IsAllowed(http, options))
-            return Results.Text("The NymBroker dashboard answers only local requests unless it has an authorization policy. " +
-                "Add .RequireAuthorization(...) to MapNymBrokerDashboard.", statusCode: StatusCodes.Status403Forbidden);
+            return Results.Text("The NymBroker dashboard answers only local requests, sent to localhost or a loopback address and not " +
+                "through a proxy, unless it has an authorization policy. Add .RequireAuthorization(...) to MapNymBrokerDashboard.", statusCode: StatusCodes.Status403Forbidden);
 
         AddSecurityHeaders(http.Response);
         return await next(context);
@@ -45,16 +45,40 @@ internal static class DashboardAccess
         => http.GetEndpoint()?.Metadata.GetMetadata<IAuthorizeData>() is not null;
 
     /// <summary>
-    /// A loopback caller, or none (an in-process test server). A request with forwarding headers came through a proxy,
-    /// which may itself run on this machine, so it counts as remote.
+    /// A loopback caller, or none (an in-process test server), that asked for a local host name and didn't come through a
+    /// proxy. A proxy on this machine that adds no header and rewrites <c>Host</c> to a local name can't be told from a
+    /// local caller: only an authorization policy helps there.
     /// </summary>
     internal static bool IsLocal(HttpRequest request, IPAddress? remote)
+        => (remote is null || IsLoopback(remote)) && IsLocalHost(request.Host.Host) && !CameThroughProxy(request);
+
+    /// <summary>
+    /// Any other name may be one that an attacker's DNS server points at 127.0.0.1 (DNS rebinding), so that a page in the
+    /// browser of someone on this machine can read the dashboard. Names under <c>.localhost</c> are reserved (RFC 6761), so
+    /// nobody can register one; the .NET templates use them.
+    /// </summary>
+    private static bool IsLocalHost(string host)
+        => host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+            || (IPAddress.TryParse(host, out var address) && IsLoopback(address));
+
+    /// <summary>Browsers and current tools don't send HTTP/1.0, but nginx 1.28 and older do by default, without any header that shows a proxy.</summary>
+    private static bool CameThroughProxy(HttpRequest request)
     {
-        if (request.Headers.ContainsKey("X-Forwarded-For") || request.Headers.ContainsKey("Forwarded")) return false;
-        if (remote is null) return true;
-        if (remote.IsIPv4MappedToIPv6) remote = remote.MapToIPv4();
-        return IPAddress.IsLoopback(remote);
+        if (HttpProtocol.IsHttp10(request.Protocol)) return true;
+        foreach (var name in request.Headers.Keys)
+        {
+            if (name.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("Forwarded", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("X-Real-IP", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("Via", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
+
+    private static bool IsLoopback(IPAddress address)
+        => IPAddress.IsLoopback(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address);
 
     private static void WarnOnce(HttpContext http)
     {
