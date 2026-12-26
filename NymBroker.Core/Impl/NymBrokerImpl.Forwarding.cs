@@ -301,9 +301,9 @@ internal sealed partial class NymBrokerImpl
         try
         {
             if (wire.Count == 1)
-                await SendAsync(target.Name, target.Endpoint, wire[0], ct);
+                await _sender.SendAsync(target.Name, target.Endpoint, wire[0], ct);
             else
-                await SendBatchAsync(target.Name, target.Endpoint, wire, ct);
+                await _sender.SendBatchAsync(target.Name, target.Endpoint, wire, ct);
             RecordRouted(target.Tags, wire.Count, "success");
         }
         catch (Exception ex)

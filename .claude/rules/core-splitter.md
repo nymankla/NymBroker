@@ -3,7 +3,7 @@ paths:
   - "NymBroker.Core/Splitter/**"
   - "NymBroker.Core/Aggregator/**"
   - "NymBroker.Core/Impl/NymBrokerImpl.Reassembly.cs"
-  - "NymBroker.Core/Impl/NymBrokerImpl.Sending.cs"
+  - "NymBroker.Core/Impl/MessageSplitter.cs"
 ---
 
 ## Splitter, aggregator, compression

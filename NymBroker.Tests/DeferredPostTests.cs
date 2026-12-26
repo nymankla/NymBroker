@@ -349,8 +349,8 @@ public sealed class DeferredPostTests : IAsyncDisposable
     private NymBrokerImpl CreateRetryingBroker(IEndPoint endpoint, ILogger<NymBrokerImpl> logger, int retries)
     {
         var broker = TestBroker.Create(_services, logger);
-        broker.HeldSendRetries = retries;
-        broker.HeldSendRetryDelay = TimeSpan.FromMilliseconds(1);
+        broker.Sender.Held.SendRetries = retries;
+        broker.Sender.Held.SendRetryDelay = TimeSpan.FromMilliseconds(1);
         broker.AddEndpoint("Plain", endpoint);
         return broker;
     }

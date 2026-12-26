@@ -130,7 +130,7 @@ internal sealed partial class NymBrokerImpl
         using var activity = MessageTracing.StartSendActivity(_endpoints.DeadLetterName, context: null);
         try
         {
-            await SendAsync(_endpoints.DeadLetterName, dlq, CreateDeadLetter(raw, run, cause), ct);
+            await _sender.SendAsync(_endpoints.DeadLetterName, dlq, CreateDeadLetter(raw, run, cause), ct);
             RecordDeadLettered(cause.Reason, sourceEndpoint, "broker");
             _logger.LogWarning("Message dead-lettered to endpoint '{Endpoint}' ({Reason}: {Description})", _endpoints.DeadLetterName, cause.Reason, cause.Description);
             return null;

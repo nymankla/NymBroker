@@ -46,12 +46,12 @@ Configuration is **builder-only**. `NymBrokerBuilder` collects endpoints, consum
 
 ## Processing a message
 
-Every listener hands received bytes to `ProcessAsync`, which never throws (except for the broker's own cancellation) and returns a `ProcessResult` telling the transport how to settle the message. The pipeline is one method per stage, in `NymBrokerImpl.Processing.cs`; forwarding to routes and topics is in `NymBrokerImpl.Forwarding.cs`, dead-lettering in `NymBrokerImpl.DeadLetter.cs`, and the send path in `NymBrokerImpl.Sending.cs`:
+Every listener hands received bytes to `ProcessAsync`, which never throws (except for the broker's own cancellation) and returns a `ProcessResult` telling the transport how to settle the message. The pipeline is one method per stage, in `NymBrokerImpl.Processing.cs`; forwarding to routes and topics is in `NymBrokerImpl.Forwarding.cs`, dead-lettering in `NymBrokerImpl.DeadLetter.cs`, and the send path in `MessageSender`:
 
 ```mermaid
 flowchart LR
     R[received bytes] --> D[Decode<br/>input transformer or JSON,<br/>then decrypt a protected payload]
-    D --> WT[WireTapAsync<br/>raw bytes]
+    D --> WT[WireTaps.SendAsync<br/>raw bytes]
     WT --> X[CheckExpired<br/>TTL]
     X --> F[ApplyFilters]
     F --> SP{split part?}

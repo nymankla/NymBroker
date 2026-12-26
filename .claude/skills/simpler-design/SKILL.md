@@ -26,7 +26,7 @@ Copy the fix that already exists in this repo rather than inventing another.
 | A repeated string literal with a fixed set of values | A constants class if it is written to the wire, logs or metrics; otherwise an enum | `DeadLetterReasons` |
 | `object` where a few types are meant | A union or overloads, so other types fail the build | The two `PostRawAsync` overloads |
 | Identical blocks in several endpoint or store packages | `shared/` (see `shared/README.md`) or a Core base class, only when the copies must change together | `OutboxStoreCore` + `OutboxDialect`, `LeasedQueueListener` |
-| Logic in the wrong layer: an endpoint that decides how a failure is settled or runs its own poll loop; a send that bypasses the pipeline | Core decides, endpoints only settle by `ProcessResult`; sends go through `SendAsync` / `SendBatchAsync` | `EndpointHandler.InvokeAsync`, `NymBrokerImpl.Sending.cs` |
+| Logic in the wrong layer: an endpoint that decides how a failure is settled or runs its own poll loop; a send that bypasses the pipeline | Core decides, endpoints only settle by `ProcessResult`; sends go through `SendAsync` / `SendBatchAsync` | `EndpointHandler.InvokeAsync`, `MessageSender` |
 | Comments that restate the code | Delete, or replace with the reason | Keep "why" comments such as "a shutdown says nothing about the downstream" in `DispatchThroughBreakerAsync` |
 | Dead code | Delete it and its tests. The build already reports unused private members (IDE0051, IDE0052), so look for `internal` members used only by tests | |
 
