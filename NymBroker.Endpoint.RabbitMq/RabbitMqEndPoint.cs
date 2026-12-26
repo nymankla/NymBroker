@@ -7,11 +7,8 @@ using RabbitMQ.Client.Events;
 
 namespace NymBroker.Endpoint.RabbitMq;
 
-public sealed partial class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
+public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
 {
-    private static readonly BasicProperties PersistentMessage = new() { Persistent = true };
-    private static readonly BasicProperties TransientMessage = new();
-
     private readonly RabbitMqSettings _settings;
     private readonly ILogger<RabbitMqEndPoint> _logger;
     private readonly RetryPolicy _reconnectPolicy;
@@ -20,14 +17,12 @@ public sealed partial class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDispo
     // The connections: the builder's shared ones (one publishing, one consuming per broker), or the endpoint's own (#138).
     private readonly RabbitMqConnections _connections;
     private readonly bool _ownsConnections;
-    private readonly SemaphoreSlim _publishChannelLock = new(1, 1);
+    private readonly RabbitMqPublisher _publisher;
     // Held while a delivery is handled and settled, so StopListeningAsync can wait for it and flush the ack batch.
     private readonly SemaphoreSlim _deliveryLock = new(1, 1);
 
-    // The connections this endpoint's channels were last opened on.
-    private IConnection? _publishConnection;
+    /// <summary>The connection the consume channel was last opened on.</summary>
     private IConnection? _consumeConnection;
-    private IChannel? _publishChannel;
 
     // Listener state.
     private CancellationTokenSource? _listeningCts;
@@ -63,6 +58,7 @@ public sealed partial class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDispo
         Mode = mode;
         _settings = settings;
         _logger = logger;
+        _publisher = new RabbitMqPublisher(name, settings, connections, logger);
 
         _reconnectPolicy = new RetryPolicy(new RetryOptions
         {
@@ -353,6 +349,14 @@ public sealed partial class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDispo
         await subscription.Channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false, cancellationToken: CancellationToken.None);
     }
 
+    public Task PostAsync(byte[] message, CancellationToken ct = default) => _publisher.PostAsync(message, ct);
+
+    /// <summary>
+    /// Publishes all messages, in order, then waits for all their confirmations, so a batch costs far less than one
+    /// <see cref="PostAsync"/> each. Not atomic: if it throws, some messages may have been published.
+    /// </summary>
+    public Task PostBatchAsync(IReadOnlyList<byte[]> messages, CancellationToken ct = default) => _publisher.PostBatchAsync(messages, ct);
+
     /// <summary>Healthy while the connection is open; reads the connection state only, without a round trip.</summary>
     public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult(CheckConnection());
 
@@ -362,7 +366,7 @@ public sealed partial class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDispo
     /// <summary>Healthy when the endpoint has opened a connection and every connection it uses is open.</summary>
     private IHealthCheckResult CheckConnection()
     {
-        IConnection?[] used = [_publishConnection, _consumeConnection];
+        IConnection?[] used = [_publisher.Connection, _consumeConnection];
         return used.Any(static c => c is not null) && used.All(static c => c is null || c.IsOpen)
             ? HealthCheckResult.Healthy()
             : HealthCheckResult.Unhealthy($"RabbitMQ [{_name}] not connected");
@@ -371,9 +375,8 @@ public sealed partial class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDispo
     public async ValueTask DisposeAsync()
     {
         await StopListeningAsync();
-        if (_publishChannel != null) await _publishChannel.DisposeAsync();
+        await _publisher.DisposeAsync();
         if (_ownsConnections) await _connections.DisposeAsync();
-        _publishChannelLock.Dispose();
         _deliveryLock.Dispose();
     }
 
@@ -444,9 +447,9 @@ public sealed partial class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDispo
     internal RabbitMqConnections Connections => _connections;
 
     /// <summary>The connection the publish channel was opened on (tests).</summary>
-    internal IConnection? PublishConnection => _publishConnection;
+    internal IConnection? PublishConnection => _publisher.Connection;
 
-    internal IChannel? PublishChannel => _publishChannel;
+    internal IChannel? PublishChannel => _publisher.Channel;
 
     /// <summary>
     /// Throws for settings the endpoint can't work with. An empty queue name would make RabbitMQ declare a new
