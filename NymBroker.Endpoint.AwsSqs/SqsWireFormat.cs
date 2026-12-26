@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Unicode;
@@ -24,10 +25,9 @@ internal static class SqsWireFormat
 
     internal static (string Body, bool IsBase64) Encode(byte[] bytes)
     {
-        if (Utf8.IsValid(bytes))
+        if (Utf8.IsValid(bytes) && IsAllowedInSqs(bytes))
         {
-            var text = Encoding.UTF8.GetString(bytes);
-            if (IsAllowedInSqs(text)) return (text, false);
+            return (Encoding.UTF8.GetString(bytes), false);
         }
         return (Convert.ToBase64String(bytes), true);
     }
@@ -40,15 +40,30 @@ internal static class SqsWireFormat
             : Encoding.UTF8.GetBytes(message.Body);
 
     /// <summary>SQS accepts #x9 | #xA | #xD | #x20–#xD7FF | #xE000–#xFFFD | #x10000–#x10FFFF.</summary>
-    internal static bool IsAllowedInSqs(string text)
+    internal static bool IsAllowedInSqs(ReadOnlySpan<byte> utf8)
     {
-        foreach (var c in text)
+        while (!utf8.IsEmpty)
         {
-            if (c < 0x20 && c is not ('\t' or '\n' or '\r')) return false;
-            if (c is '￾' or '￿') return false;
-            // Surrogates only occur as valid pairs here (the input was valid UTF-8), i.e. #x10000–#x10FFFF.
+            var status = Rune.DecodeFromUtf8(utf8, out var rune, out var consumed);
+            if (status != OperationStatus.Done)
+                return false;
+
+            if (!IsAllowedInSqs(rune))
+                return false;
+
+            utf8 = utf8[consumed..];
         }
+
         return true;
+    }
+
+    private static bool IsAllowedInSqs(Rune rune)
+    {
+        var value = rune.Value;
+        return value is 0x9 or 0xA or 0xD
+               || (value >= 0x20 && value <= 0xD7FF)
+               || (value >= 0xE000 && value <= 0xFFFD)
+               || (value >= 0x10000 && value <= 0x10FFFF);
     }
 
     internal static Dictionary<string, MessageAttributeValue>? Attributes(bool isBase64)
