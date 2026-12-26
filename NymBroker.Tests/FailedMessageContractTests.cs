@@ -40,6 +40,25 @@ public abstract class FailedMessageContractTests<TEndPoint> : IAsyncLifetime
         return endpoint;
     }
 
+    /// <summary>Not about failed messages: it is here because this contract runs against every SQL queue endpoint.</summary>
+    [Fact]
+    public async Task HealthCheck_WhenTheListenerEndedWithoutAStop_IsUnhealthy()
+    {
+        RequireDatabase();
+        var ep = EndPoint();
+        using var listening = new CancellationTokenSource();
+        await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), listening.Token);
+        Assert.True((await ep.HealthCheckAsync(Ct)).IsHealthy);
+
+        await listening.CancelAsync();
+        var deadline = DateTime.UtcNow + Timeout;
+        while ((await ep.HealthCheckAsync(Ct)).IsHealthy && DateTime.UtcNow < deadline) await Task.Delay(20, Ct);
+        Assert.False((await ep.HealthCheckAsync(Ct)).IsHealthy);
+
+        await ep.StopListeningAsync();
+        Assert.True((await ep.HealthCheckAsync(Ct)).IsHealthy);
+    }
+
     [Fact]
     public async Task Replay_MovesOnlyTheSelectedRowsBackToPending_AndKeepsTheirEnvelope()
     {

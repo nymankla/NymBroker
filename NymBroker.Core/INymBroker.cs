@@ -60,7 +60,14 @@ public interface INymBroker
     Task PostRawDeferredAsync(string endpointName, ReadOnlyMemory<byte> message, DateTimeOffset deliverAt, CancellationToken ct = default);
 #pragma warning restore RS0026
 
+    /// <summary>Starts the listeners and the scheduled actions. If one fails to start, everything is stopped again and the exception is rethrown.</summary>
+    /// <param name="ct">
+    /// Cancels the start itself. It has no effect once the broker has started: stop it with <see cref="StopAsync"/>.
+    /// </param>
     Task StartAsync(CancellationToken ct = default);
+
+    /// <summary>Stops the scheduled actions and the listeners, and waits for the messages being processed.</summary>
+    /// <param name="ct">Not used: the broker always stops, even when the token is already cancelled.</param>
     Task StopAsync(CancellationToken ct = default);
 
     /// <summary>

@@ -65,7 +65,7 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
     }
 
     /// <summary>Stops polling and waits for the loop to finish, so no handler runs after this returns.</summary>
-    public Task StopListeningAsync() => _listener.StopAsync();
+    public Task StopListeningAsync() => _listener.StopListeningAsync();
 
     public async Task PostAsync(byte[] message, CancellationToken ct = default)
     {
@@ -129,7 +129,7 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
     public IHealthCheckResult HealthCheck() => HealthCheckAsync().GetAwaiter().GetResult();
 
     public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken cancellationToken = default)
-        => QueueHealth.SelectOneAsync("MySQL", _name, _logger, async ct => await OpenConnectionAsync(ct), cancellationToken);
+        => _listener.SelectOneAsync("MySQL", async ct => await OpenConnectionAsync(ct), cancellationToken);
 
     public async ValueTask DisposeAsync() => await StopListeningAsync();
 

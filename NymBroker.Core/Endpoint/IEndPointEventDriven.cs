@@ -6,6 +6,11 @@ public interface IEndPointEventDriven : IEndPoint
     /// Starts receiving in the background. The broker's handler returns a <see cref="ProcessResult"/> telling the
     /// endpoint how to settle each message (complete, let the transport redeliver, or dead-letter natively).
     /// </summary>
+    /// <param name="handler">Called once per received message.</param>
+    /// <param name="ct">
+    /// Cancels the start. It may be linked into the listener's own token: the broker passes one that is no longer cancelled
+    /// once the broker has started. After that, only <see cref="StopListeningAsync"/> stops the listener.
+    /// </param>
     Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct);
 
     Task StopListeningAsync();

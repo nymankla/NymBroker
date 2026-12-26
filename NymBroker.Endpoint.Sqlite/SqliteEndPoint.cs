@@ -22,7 +22,6 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
 
     private readonly SqliteSettings _settings;
     private readonly ILogger<SqliteEndPoint> _logger;
-    private readonly string _name;
     // Serializes all DB operations — ensures single-connection SQLite is never accessed concurrently.
     private readonly SemaphoreSlim _dbLock = new(1, 1);
     private SqliteConnection? _connection;
@@ -36,7 +35,6 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
     {
         QueueConnectionString.Require("SQLite", name, settings.ConnectionString);
         SqliteQueueSql.ValidateTableName(settings.TableName);
-        _name = name;
         Mode = mode;
         _settings = settings;
         _logger = logger;
@@ -58,7 +56,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
     }
 
     /// <summary>Stops polling and waits for the loop to finish, so no handler runs after this returns.</summary>
-    public Task StopListeningAsync() => _listener.StopAsync();
+    public Task StopListeningAsync() => _listener.StopListeningAsync();
 
     /// <summary>
     /// Claims one batch and yields its payloads (UTF-8 decoded). An item is completed when the caller moves past it.
@@ -158,7 +156,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
     public IHealthCheckResult HealthCheck() => HealthCheckAsync().GetAwaiter().GetResult();
 
     public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken cancellationToken = default)
-        => HealthCheckResult.FromProbeAsync("SQLite", _name, _logger, async ct =>
+        => _listener.CheckHealthAsync("SQLite", async ct =>
         {
             if (_connection?.State == System.Data.ConnectionState.Open)
                 return;
@@ -168,7 +166,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
             await using var command = probe.CreateCommand();
             command.CommandText = "SELECT 1";
             await command.ExecuteScalarAsync(ct);
-        }, cancellationToken: cancellationToken);
+        }, cancellationToken);
 
     // ── IAsyncDisposable ────────────────────────────────────────────────────
 
