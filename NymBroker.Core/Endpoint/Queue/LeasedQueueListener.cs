@@ -155,7 +155,10 @@ public abstract class LeasedQueueListener
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception) when (token.IsCancellationRequested) { }
+        catch (Exception ex) when (token.IsCancellationRequested)
+        {
+            LogFailureWhileStopping(ex);
+        }
         catch (Exception ex)
         {
             Logger.LogCritical(ex, "Listener loop for endpoint '{Name}' terminated unexpectedly", EndpointName);
@@ -188,9 +191,10 @@ public abstract class LeasedQueueListener
         {
             return null;   // stopping mid-batch: unhandled messages are left to lease expiry
         }
-        catch (Exception) when (token.IsCancellationRequested)
+        catch (Exception ex) when (token.IsCancellationRequested)
         {
-            return null;   // a provider may report cancellation as a different exception type
+            LogFailureWhileStopping(ex);
+            return null;
         }
         catch (Exception ex)
         {
@@ -295,11 +299,18 @@ public abstract class LeasedQueueListener
         {
             // Stopping.
         }
-        catch (Exception) when (token.IsCancellationRequested)
+        catch (Exception ex) when (token.IsCancellationRequested)
         {
-            // A database provider may report command cancellation as another exception type.
+            LogFailureWhileStopping(ex);
         }
     }
+
+    /// <summary>
+    /// Debug, because it is most often the stop itself: a database provider may report a cancelled command as another
+    /// exception type (#111). It can also be a real failure, so it must leave a trace (#274).
+    /// </summary>
+    private void LogFailureWhileStopping(Exception ex)
+        => Logger.LogDebug(ex, "Endpoint '{Name}' got an exception while its listener was stopping; usually this is the database driver reporting the cancelled command", EndpointName);
 
     private async Task DeleteAllFinishedAsync(QueueMessageStatus status, TimeSpan retention, CancellationToken token)
     {
