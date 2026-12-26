@@ -11,13 +11,13 @@ namespace NymBroker.Core.Impl;
 /// </summary>
 internal sealed partial class NymBrokerImpl
 {
-    private FrozenDictionary<string, ThrottleGate> _sendThrottles = EmptyRegistry<ThrottleGate>();
+    private FrozenDictionary<string, ThrottleGate> _sendThrottles = Registry.Empty<ThrottleGate>();
 
     /// <summary>Limits what the broker sends to <paramref name="endpointName"/> (configuration time).</summary>
     internal void LimitSends(string endpointName, RateLimitOptions? rateLimit, int? concurrencyLimit)
     {
         if (ThrottleGate.For("endpoint", endpointName, rateLimit, concurrencyLimit) is { } gate)
-            _sendThrottles = WithItem(_sendThrottles, endpointName, gate);
+            _sendThrottles = Registry.With(_sendThrottles, endpointName, gate);
     }
 
     /// <summary>The send limit of an endpoint, if it has one.</summary>

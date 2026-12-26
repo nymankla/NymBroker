@@ -110,36 +110,36 @@ internal sealed partial class NymBrokerImpl
         var info = new DeadLetterInfo(cause.Reason, cause.Description, cause.Exception?.GetType().FullName, run.Source, _time.GetUtcNow().UtcDateTime);
         var envelope = DeadLetterEnvelope.AnnotateWithTrace(raw, info, TraceContext.Outgoing(_tracing.PropagateTraceContext));
         // Annotated first: bytes that are not an envelope are wrapped in one, which can be protected.
-        return run.PartsWereProtected ? PayloadEnvelope.Protect(envelope, _payloadProtector!, _deadLetterEndpoint!) : envelope;
+        return run.PartsWereProtected ? PayloadEnvelope.Protect(envelope, _payloadProtector!, _endpoints.DeadLetterName!) : envelope;
     }
 
     /// <summary>Posts to the broker's dead-letter endpoint, or drops when none is configured: null. Otherwise the Retry that keeps it.</summary>
     private async Task<ProcessResult?> PostToDeadLetterEndpointAsync(byte[] raw, ProcessingRun run, DeadLetterCause cause, CancellationToken ct)
     {
         var sourceEndpoint = run.Source;
-        if (_deadLetterEndpoint == null)
+        if (_endpoints.DeadLetterName == null)
         {
             _logger.LogWarning("A message from {Source} is dropped, because no dead-letter endpoint is configured ({Reason}: {Description})",
                 sourceEndpoint, cause.Reason, cause.Description);
             return null;
         }
-        if (!_endpoints.TryGetValue(_deadLetterEndpoint, out var dlq))
+        if (!_endpoints.TryGetValue(_endpoints.DeadLetterName, out var dlq))
         {
-            _logger.LogError("Dead letter endpoint '{Endpoint}' not found", _deadLetterEndpoint);
-            return new ProcessResult.Retry(Description: $"Dead letter endpoint '{_deadLetterEndpoint}' not found.");
+            _logger.LogError("Dead letter endpoint '{Endpoint}' not found", _endpoints.DeadLetterName);
+            return new ProcessResult.Retry(Description: $"Dead letter endpoint '{_endpoints.DeadLetterName}' not found.");
         }
-        using var activity = StartSendActivity(_deadLetterEndpoint, context: null);
+        using var activity = StartSendActivity(_endpoints.DeadLetterName, context: null);
         try
         {
-            await SendAsync(_deadLetterEndpoint, dlq, CreateDeadLetter(raw, run, cause), ct);
+            await SendAsync(_endpoints.DeadLetterName, dlq, CreateDeadLetter(raw, run, cause), ct);
             RecordDeadLettered(cause.Reason, sourceEndpoint, "broker");
-            _logger.LogWarning("Message dead-lettered to endpoint '{Endpoint}' ({Reason}: {Description})", _deadLetterEndpoint, cause.Reason, cause.Description);
+            _logger.LogWarning("Message dead-lettered to endpoint '{Endpoint}' ({Reason}: {Description})", _endpoints.DeadLetterName, cause.Reason, cause.Description);
             return null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             RecordSendFailure(activity, ex);
-            _logger.LogError(ex, "Failed to post message to dead letter endpoint '{Endpoint}'; returning Retry to the source endpoint", _deadLetterEndpoint);
+            _logger.LogError(ex, "Failed to post message to dead letter endpoint '{Endpoint}'; returning Retry to the source endpoint", _endpoints.DeadLetterName);
             return new ProcessResult.Retry(ex);
         }
     }

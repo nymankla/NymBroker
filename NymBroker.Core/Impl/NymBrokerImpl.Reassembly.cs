@@ -50,7 +50,7 @@ internal sealed partial class NymBrokerImpl
     private async Task<ProcessResult> ProcessReassembledAsync(Guid correlationId, byte[] reassembled, byte[] decoded, ProcessingRun run, CancellationToken ct)
     {
         var sourceKeepsWhole = KeepsWholeMessage(run);
-        run.BrokerKeepsDeadLetter = !sourceKeepsWhole && _deadLetterEndpoint is not null;
+        run.BrokerKeepsDeadLetter = !sourceKeepsWhole && _endpoints.DeadLetterName is not null;
 
         ProcessResult result;
         try
@@ -77,7 +77,7 @@ internal sealed partial class NymBrokerImpl
     /// table does; RabbitMQ and Service Bus dead-letter the received bytes and can't change them.
     /// </summary>
     private bool KeepsWholeMessage(ProcessingRun run)
-        => run is { NativeDeadLetter: true, Source: { } source } && _endpoints.GetValueOrDefault(source) is IQueueReplayer;
+        => run is { NativeDeadLetter: true, Source: { } source } && _endpoints.TryGetValue(source, out var endpoint) && endpoint is IQueueReplayer;
 
     /// <summary>
     /// The failure with the whole message: the received bytes are only its last part, and the other parts are already
