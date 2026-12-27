@@ -45,6 +45,7 @@ Configuration is **builder-only**. `NymBrokerBuilder` collects endpoints, consum
 | Class | Does |
 |---|---|
 | `BrokerRegistrations` | Holds what the builder has collected |
+| `ConsumerRegistrations` | One consumer per message type, one class per class name |
 | `SubscriberRegistrations` | One subscriber class per class name |
 | `BuildValidator` | The checks in `Build()`. `ConfigurationValidator` does the ones that need the endpoints, at start |
 | `BrokerBlueprint` | The copy taken in `Build()`; creates and configures the broker from it |
