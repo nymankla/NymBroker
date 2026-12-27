@@ -7,7 +7,6 @@ using NymBroker.Core.Endpoint.HealthCheck;
 using NymBroker.Core.Endpoint.Memory;
 using NymBroker.Core.Factory.Configuration;
 using NymBroker.Core.Filter;
-using NymBroker.Core.Impl;
 using NymBroker.Core.Message;
 using NymBroker.Core.PubSub;
 using NymBroker.Core.Route;
@@ -21,33 +20,8 @@ namespace NymBroker.Core.Factory;
 public sealed partial class NymBrokerBuilder
 {
     private readonly IServiceCollection _services;
-    private readonly List<JsonSerializerContext> _jsonContexts = [];
-    private readonly List<string> _endpoints = [];
-    private readonly Dictionary<string, (Resilience.RateLimitOptions? RateLimit, int? ConcurrencyLimit)> _sendLimits = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<ConsumerRegistration> _consumers = [];
-    private readonly List<TopicContext> _topicContexts = [];
-    private readonly List<TopicConfiguration> _configTopics = [];
-    private readonly List<(Type TransformerType, string? Endpoint)> _transformers = [];
-    private readonly List<(Type TransformerType, string Endpoint)> _outputTransformers = [];
-    private readonly List<RouteContext> _routes = [];
-    private readonly List<IMessageFilter> _filterInstances = [];
-    private readonly List<Action<NymBrokerImpl, IServiceProvider>> _scheduledActions = [];
-    private readonly HashSet<string> _scheduledActionNames = new(StringComparer.OrdinalIgnoreCase);
-    private bool _scheduleStore;
-    private readonly List<Type> _builderFilterTypes = [];
-    private readonly List<(string Endpoint, WireTapOptions? Options)> _wireTaps = [];
-    private string? _deadLetterEndpoint;
-    private TimeSpan? _maxMessageAge;
-    private int? _maxSplitMessageBytes;
-    private readonly BrokerHealthCheckOptions _healthCheckOptions = new();
-    private readonly Diagnostics.TracingOptions _tracingOptions = new();
-    private bool _idempotentReceiver;
+    private readonly BrokerRegistrations _registrations = new();
     private bool _built;
-
-    /// <summary>One message type of a registered consumer.</summary>
-    /// <param name="Dispatcher">Calls the consumer without reflection; null for one registered through discovery of its <c>IConsume&lt;T&gt;</c> interfaces.</param>
-    private sealed record ConsumerRegistration(Type ConsumerType, Type MessageType, ConsumerSettings Settings,
-        Func<IMessageConsumer, object, IMessageContext, CancellationToken, Task>? Dispatcher);
 
     /// <summary>Exposes the DI container for endpoint extension packages (e.g. NymBroker.Endpoint.RabbitMq).</summary>
     public IServiceCollection Services => _services;
@@ -56,7 +30,7 @@ public sealed partial class NymBrokerBuilder
     public NymBrokerBuilder AddJsonSerializerContext(JsonSerializerContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (!_jsonContexts.Contains(context)) _jsonContexts.Add(context);
+        if (!_registrations.JsonContexts.Contains(context)) _registrations.JsonContexts.Add(context);
         return this;
     }
 
@@ -71,19 +45,19 @@ public sealed partial class NymBrokerBuilder
     {
         var s = settings ?? new FileSettings();
         _services.AddKeyedSingleton<IEndPoint>(name, (sp, _) => new FileEndPoint(name, s, sp.GetRequiredService<ILogger<FileEndPoint>>(), mode));
-        _endpoints.Add(name);
+        _registrations.Endpoints.Add(name);
         return this;
     }
 
     public NymBrokerBuilder AddMemoryEndPoint(string name, int capacity = 1000, EndpointMode mode = EndpointMode.ReadWrite)
     {
         _services.AddKeyedSingleton<IEndPoint>(name, (sp, _) => new MemoryQueueEndPoint(name, capacity, sp.GetRequiredService<ILogger<MemoryQueueEndPoint>>(), mode));
-        _endpoints.Add(name);
+        _registrations.Endpoints.Add(name);
         return this;
     }
 
     /// <summary>Registers an endpoint name that was added externally (e.g. by an extension package).</summary>
-    public void RegisterEndpoint(string name) => _endpoints.Add(name);
+    public void RegisterEndpoint(string name) => _registrations.Endpoints.Add(name);
 
     // --- Consumer registration ---
 
@@ -140,7 +114,7 @@ public sealed partial class NymBrokerBuilder
             EnsureNoConsumerFor(messageType, typeof(TConsumer));
 
         foreach (var messageType in messageTypes)
-            _consumers.Add(new ConsumerRegistration(typeof(TConsumer), messageType, options.ToSettings(), Dispatcher: null));
+            _registrations.Consumers.Add(new ConsumerRegistration(typeof(TConsumer), messageType, options.ToSettings(), Dispatcher: null));
 
         _services.AddKeyedTransient<IMessageConsumer, TConsumer>(typeof(TConsumer).Name);
         return this;
@@ -149,7 +123,7 @@ public sealed partial class NymBrokerBuilder
     /// <summary>True when the consumer is registered already; throws when it was registered with other options.</summary>
     private bool IsRegistered(Type consumerType, ConsumerOptions options)
     {
-        var registered = _consumers.FirstOrDefault(c => c.ConsumerType == consumerType);
+        var registered = _registrations.Consumers.FirstOrDefault(c => c.ConsumerType == consumerType);
         if (registered is null) return false;
         if (!registered.Settings.SameAs(options.ToSettings()))
             throw new InvalidOperationException(
@@ -161,7 +135,7 @@ public sealed partial class NymBrokerBuilder
     /// <summary>Consumers are keyed services by class name, so two different classes with the same name would collide.</summary>
     private void EnsureUniqueConsumerName(Type consumerType)
     {
-        var sameName = _consumers.FirstOrDefault(c => c.ConsumerType.Name == consumerType.Name);
+        var sameName = _registrations.Consumers.FirstOrDefault(c => c.ConsumerType.Name == consumerType.Name);
         if (sameName is not null)
             throw new InvalidOperationException(
                 $"Consumers '{sameName.ConsumerType.FullName}' and '{consumerType.FullName}' have the same class name; " +
@@ -171,7 +145,7 @@ public sealed partial class NymBrokerBuilder
     /// <summary>A message type has exactly one consumer: a second one would silently replace the first.</summary>
     private void EnsureNoConsumerFor(Type messageType, Type consumerType)
     {
-        var existing = _consumers.FirstOrDefault(c => c.MessageType == messageType);
+        var existing = _registrations.Consumers.FirstOrDefault(c => c.MessageType == messageType);
         if (existing is not null)
             throw DuplicateConsumer(messageType, existing.ConsumerType.Name, consumerType.Name);
     }
@@ -184,15 +158,15 @@ public sealed partial class NymBrokerBuilder
         var known = IsRegistered(typeof(TConsumer), options);
         if (known)
         {
-            if (_consumers.Any(c => c.ConsumerType == typeof(TConsumer) && c.Dispatcher is null))
+            if (_registrations.Consumers.Any(c => c.ConsumerType == typeof(TConsumer) && c.Dispatcher is null))
                 throw new InvalidOperationException($"Consumer '{typeof(TConsumer).Name}' was registered through reflection-based discovery; use either registration style, not both.");
-            if (_consumers.Any(c => c.ConsumerType == typeof(TConsumer) && c.MessageType == typeof(TMessage))) return this;
+            if (_registrations.Consumers.Any(c => c.ConsumerType == typeof(TConsumer) && c.MessageType == typeof(TMessage))) return this;
         }
         else
             EnsureUniqueConsumerName(typeof(TConsumer));
 
         EnsureNoConsumerFor(typeof(TMessage), typeof(TConsumer));
-        _consumers.Add(new ConsumerRegistration(typeof(TConsumer), typeof(TMessage), options.ToSettings(), DispatchTyped<TMessage>));
+        _registrations.Consumers.Add(new ConsumerRegistration(typeof(TConsumer), typeof(TMessage), options.ToSettings(), DispatchTyped<TMessage>));
         if (!known) _services.AddKeyedTransient<IMessageConsumer, TConsumer>(typeof(TConsumer).Name);
         return this;
     }
@@ -210,7 +184,7 @@ public sealed partial class NymBrokerBuilder
 
     /// <summary>Begins a fluent topic definition for message type T.</summary>
     public ITopicBuilder<T> AddTopic<T>(string topicName) where T : class
-        => new TopicBuilder<T>(topicName, ctx => _topicContexts.Add(ctx), this);
+        => new TopicBuilder<T>(topicName, ctx => _registrations.Topics.Add(ctx), this);
 
     /// <summary>Registers an <see cref="ISubscribe{T}"/> implementation as a keyed DI service.</summary>
     public NymBrokerBuilder AddSubscriber<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TSubscriber>() where TSubscriber : class, IMessageSubscriber
@@ -225,7 +199,7 @@ public sealed partial class NymBrokerBuilder
         where TTransformer : class, IInputTransformer
     {
         _services.TryAddTransient<TTransformer>();
-        _transformers.Add((typeof(TTransformer), endpoint));
+        _registrations.InputTransformers.Add((typeof(TTransformer), endpoint));
         return this;
     }
 
@@ -235,7 +209,7 @@ public sealed partial class NymBrokerBuilder
     {
         ArgumentException.ThrowIfNullOrEmpty(endpoint);
         _services.TryAddTransient<TTransformer>();
-        _outputTransformers.Add((typeof(TTransformer), endpoint));
+        _registrations.OutputTransformers.Add((typeof(TTransformer), endpoint));
         return this;
     }
 
@@ -263,7 +237,7 @@ public sealed partial class NymBrokerBuilder
     {
         ArgumentNullException.ThrowIfNull(configure);
         configure(route);
-        _routes.Add(route.Build());   // throws now if To(...) is missing
+        _registrations.Routes.Add(route.Build());   // throws now if To(...) is missing
         return this;
     }
 
@@ -271,7 +245,7 @@ public sealed partial class NymBrokerBuilder
     public NymBrokerBuilder AddFilter(IMessageFilter filter)
     {
         ArgumentNullException.ThrowIfNull(filter);
-        _filterInstances.Add(filter);
+        _registrations.Filters.Add(filter);
         return this;
     }
 
@@ -279,7 +253,7 @@ public sealed partial class NymBrokerBuilder
     public NymBrokerBuilder AddFilter<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TFilter>() where TFilter : class, IMessageFilter
     {
         _services.TryAddSingleton<TFilter>();
-        _builderFilterTypes.Add(typeof(TFilter));
+        _registrations.FilterTypes.Add(typeof(TFilter));
         return this;
     }
 
@@ -290,7 +264,7 @@ public sealed partial class NymBrokerBuilder
     public NymBrokerBuilder ConfigureHealthCheck(Action<BrokerHealthCheckOptions> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
-        configure(_healthCheckOptions);
+        configure(_registrations.HealthCheck);
         return this;
     }
 
@@ -302,9 +276,9 @@ public sealed partial class NymBrokerBuilder
     public NymBrokerBuilder ConfigureTracing(Action<Diagnostics.TracingOptions> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
-        configure(_tracingOptions);
-        if (!Enum.IsDefined(_tracingOptions.Continuation))
-            throw new ArgumentOutOfRangeException(nameof(configure), _tracingOptions.Continuation, "Unknown TraceContinuation.");
+        configure(_registrations.Tracing);
+        if (!Enum.IsDefined(_registrations.Tracing.Continuation))
+            throw new ArgumentOutOfRangeException(nameof(configure), _registrations.Tracing.Continuation, "Unknown TraceContinuation.");
         return this;
     }
 
@@ -329,7 +303,7 @@ public sealed partial class NymBrokerBuilder
         }
 
         foreach (var topic in config.Topics)
-            _configTopics.Add(topic);
+            _registrations.ConfiguredTopics.Add(topic);
 
         return this;
     }
@@ -351,6 +325,4 @@ public sealed partial class NymBrokerBuilder
         }
         return this;
     }
-
-    // --- Build ---
 }

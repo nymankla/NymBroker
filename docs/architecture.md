@@ -40,7 +40,12 @@ All packages share one `<Version>` in `Directory.Build.props` ([Versioning](vers
 
 ## Configuration and start-up
 
-Configuration is **builder-only**. `NymBrokerBuilder` collects endpoints, consumers, routes, topics, transformers, filters, scheduled actions and policies, in code or from `queuesettings.json`. `Build()` validates what it can, registers the core services, and snapshots the builder's state into a private `BrokerBlueprint`; the DI factory replays that blueprint onto a new `NymBrokerImpl` in a fixed order.
+Configuration is **builder-only**. `NymBrokerBuilder` collects endpoints, consumers, routes, topics, transformers, filters, scheduled actions and policies, in code or from `queuesettings.json`. `Build()` validates what it can, registers the core services, and copies what the builder has collected into a `BrokerBlueprint`; the DI factory replays that blueprint onto a new `NymBrokerImpl` in a fixed order, so calls on the builder after `Build()` don't change the broker. The builder is the public API; the work is done by internal classes in `NymBroker.Core/Factory`, none of which depends on it:
+
+| Class | Does |
+|---|---|
+| `BrokerRegistrations` | Holds what the builder has collected |
+| `BrokerBlueprint` | The copy taken in `Build()`; creates and configures the broker from it |
 
 `StartAsync` (under the lifecycle lock) logs the endpoints, runs the `ConfigurationValidator` — every route, topic, dead-letter and wire-tap target must exist and be writable, and an output-transformed endpoint must not be read back without an input transformer — then starts the scheduled actions (`ScheduledActionRunner`) and one listener per event-driven endpoint that is not `WriteOnly` (`EndpointListeners`). A failure rolls back what started — scheduled actions and the listeners already listening are stopped, and messages they delivered meanwhile get `Retry` — and rethrows, so `StartAsync` can be called again.
 

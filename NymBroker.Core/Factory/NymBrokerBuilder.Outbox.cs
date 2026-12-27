@@ -6,8 +6,6 @@ namespace NymBroker.Core.Factory;
 
 public sealed partial class NymBrokerBuilder
 {
-    private bool _outbox;
-
     /// <summary>
     /// Adds a transactional outbox backed by the store <paramref name="factory"/> creates (what the <c>NymBroker.Outbox.*</c>
     /// packages call): registers <see cref="IOutbox"/>, and a hosted dispatcher that sends committed rows, started after
@@ -29,7 +27,7 @@ public sealed partial class NymBrokerBuilder
         _services.RemoveAll<OutboxOptions>();
         _services.AddSingleton(options);
         _services.TryAddSingleton<IOutbox, Outbox.Outbox>();
-        _outbox = true;
+        _registrations.Outbox = true;
         return this;
     }
 }

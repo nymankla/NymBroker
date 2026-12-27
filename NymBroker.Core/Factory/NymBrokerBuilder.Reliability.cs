@@ -12,7 +12,7 @@ public sealed partial class NymBrokerBuilder
     /// <summary>Forward failed and expired messages to this endpoint.</summary>
     public NymBrokerBuilder WithDeadLetterEndpoint(string endpointName)
     {
-        _deadLetterEndpoint = endpointName;
+        _registrations.DeadLetterEndpoint = endpointName;
         return this;
     }
 
@@ -29,7 +29,7 @@ public sealed partial class NymBrokerBuilder
         var options = new Resilience.SendLimitOptions();
         configure(options);
         options.Validate();
-        if (!_sendLimits.TryAdd(endpointName, (options.RateLimit, options.ConcurrencyLimit)))
+        if (!_registrations.SendLimits.TryAdd(endpointName, new SendLimits(options.RateLimit, options.ConcurrencyLimit)))
             throw new InvalidOperationException($"Sends to endpoint '{endpointName}' are limited already; call LimitSendsTo once per endpoint.");
         return this;
     }
@@ -41,7 +41,7 @@ public sealed partial class NymBrokerBuilder
     public NymBrokerBuilder AddWireTap(string endpointName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(endpointName);
-        _wireTaps.Add((endpointName, null));
+        _registrations.WireTaps.Add((endpointName, null));
         return this;
     }
 
@@ -56,14 +56,14 @@ public sealed partial class NymBrokerBuilder
         var options = new WireTapOptions();
         configure(options);
         options.Validate();
-        _wireTaps.Add((endpointName, options));
+        _registrations.WireTaps.Add((endpointName, options));
         return this;
     }
 
     /// <summary>Discard (and dead-letter if configured) messages older than maxAge.</summary>
     public NymBrokerBuilder DiscardMessagesOlderThan(TimeSpan maxAge)
     {
-        _maxMessageAge = maxAge;
+        _registrations.MaxMessageAge = maxAge;
         return this;
     }
 
@@ -77,7 +77,7 @@ public sealed partial class NymBrokerBuilder
     public NymBrokerBuilder LimitSplitMessageSize(int maxBytes)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
-        _maxSplitMessageBytes = maxBytes;
+        _registrations.MaxSplitMessageBytes = maxBytes;
         return this;
     }
 
@@ -85,7 +85,7 @@ public sealed partial class NymBrokerBuilder
     public NymBrokerBuilder AddMessageLoggingFilter()
     {
         _services.AddSingleton<LoggingFilter>();
-        _builderFilterTypes.Add(typeof(LoggingFilter));
+        _registrations.FilterTypes.Add(typeof(LoggingFilter));
         return this;
     }
 
@@ -117,7 +117,7 @@ public sealed partial class NymBrokerBuilder
         ArgumentNullException.ThrowIfNull(factory);
         _services.RemoveAll<IIdempotencyStore>();
         _services.AddSingleton(factory);
-        _idempotentReceiver = true;
+        _registrations.IdempotentReceiver = true;
         return this;
     }
 
@@ -153,6 +153,4 @@ public sealed partial class NymBrokerBuilder
         }
         return this;
     }
-
-    // --- Health check ---
 }
