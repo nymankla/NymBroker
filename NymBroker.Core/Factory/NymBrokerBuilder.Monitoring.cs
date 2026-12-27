@@ -4,8 +4,6 @@ namespace NymBroker.Core.Factory;
 
 public sealed partial class NymBrokerBuilder
 {
-    private QueueMonitoringOptions? _queueMonitoring;
-
     /// <summary>
     /// Samples every endpoint that has an <see cref="IQueueInspector"/> (the SQL queue tables) in the background, at start
     /// and then every <see cref="QueueMonitoringOptions.Interval"/>, and publishes the counts and oldest ages as the gauges
@@ -18,15 +16,15 @@ public sealed partial class NymBrokerBuilder
     {
         var options = new QueueMonitoringOptions();
         configure?.Invoke(options);
-        _queueMonitoring = options;
+        _registrations.QueueMonitoring = options;
         return this;
     }
 
     private void ValidateQueueMonitoring()
     {
-        if (_queueMonitoring is null) return;
-        var unknown = _queueMonitoring.DeadLetterThresholds.Keys
-            .Where(n => !_endpoints.Contains(n, StringComparer.OrdinalIgnoreCase))
+        if (_registrations.QueueMonitoring is null) return;
+        var unknown = _registrations.QueueMonitoring.DeadLetterThresholds.Keys
+            .Where(n => !_registrations.Endpoints.Contains(n, StringComparer.OrdinalIgnoreCase))
             .ToList();
         if (unknown.Count > 0)
             throw new InvalidOperationException(

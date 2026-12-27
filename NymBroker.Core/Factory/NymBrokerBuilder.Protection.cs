@@ -6,8 +6,6 @@ namespace NymBroker.Core.Factory;
 
 public sealed partial class NymBrokerBuilder
 {
-    private PayloadProtectionOptions? _payloadProtection;
-
     /// <summary>
     /// Protects the payload of envelopes sent to the endpoints named in <see cref="PayloadProtectionOptions.ForEndpoints(string[])"/>
     /// with <paramref name="protector"/>, e.g. an <see cref="AesGcmPayloadProtector"/>, and decrypts protected payloads on
@@ -33,16 +31,16 @@ public sealed partial class NymBrokerBuilder
 
         _services.RemoveAll<IPayloadProtector>();
         _services.AddSingleton(factory);
-        _payloadProtection = options;
+        _registrations.PayloadProtection = options;
         return this;
     }
 
     private void ValidatePayloadProtection()
     {
-        if (_payloadProtection is null) return;
+        if (_registrations.PayloadProtection is null) return;
 
-        var unknown = _payloadProtection.ProtectedEndpoints.Concat(_payloadProtection.RequiredOnReceive)
-            .Where(n => !_endpoints.Contains(n, StringComparer.OrdinalIgnoreCase))
+        var unknown = _registrations.PayloadProtection.ProtectedEndpoints.Concat(_registrations.PayloadProtection.RequiredOnReceive)
+            .Where(n => !_registrations.Endpoints.Contains(n, StringComparer.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         if (unknown.Count > 0)
@@ -50,17 +48,17 @@ public sealed partial class NymBrokerBuilder
                 $"ProtectPayloads names unknown endpoint(s): {string.Join(", ", unknown)}. Register the endpoint, or remove it from the protection options.");
 
         // An output transformer's bytes are not an envelope, so there is no payload field to protect.
-        var transformed = _payloadProtection.ProtectedEndpoints
-            .Where(n => _outputTransformers.Any(t => string.Equals(t.Endpoint, n, StringComparison.OrdinalIgnoreCase)))
+        var transformed = _registrations.PayloadProtection.ProtectedEndpoints
+            .Where(n => _registrations.OutputTransformers.Any(t => string.Equals(t.Endpoint, n, StringComparison.OrdinalIgnoreCase)))
             .ToList();
         if (transformed.Count > 0)
             throw new InvalidOperationException(
                 $"Endpoint(s) {string.Join(", ", transformed)} have an output transformer and cannot protect payloads: the transformed bytes are not a NymBroker envelope.");
 
         // An input transformer reads a foreign format that never carries a protected NymBroker payload.
-        var hasGlobalInputTransformer = _transformers.Any(t => t.Endpoint is null);
-        var inputTransformed = _payloadProtection.RequiredOnReceive
-            .Where(n => hasGlobalInputTransformer || _transformers.Any(t => string.Equals(t.Endpoint, n, StringComparison.OrdinalIgnoreCase)))
+        var hasGlobalInputTransformer = _registrations.InputTransformers.Any(t => t.Endpoint is null);
+        var inputTransformed = _registrations.PayloadProtection.RequiredOnReceive
+            .Where(n => hasGlobalInputTransformer || _registrations.InputTransformers.Any(t => string.Equals(t.Endpoint, n, StringComparison.OrdinalIgnoreCase)))
             .ToList();
         if (inputTransformed.Count > 0)
             throw new InvalidOperationException(

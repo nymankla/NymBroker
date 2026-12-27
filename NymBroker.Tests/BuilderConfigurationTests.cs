@@ -47,6 +47,41 @@ public sealed class BuilderConfigurationTests
         Assert.Throws<InvalidOperationException>(() => builder.Build());
     }
 
+    private sealed class LateMessage;
+
+    private sealed class LateConsumer : IConsume<LateMessage>
+    {
+        public Task ConsumeAsync(LateMessage message, IMessageContext context, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    // The broker is created when the container first resolves it, but from what the builder held at Build() (#282).
+    [Fact]
+    public async Task CallsAfterBuild_DoNotChangeTheBroker()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        var builder = services.AddNymBroker().AddMemoryEndPoint("In").AddMemoryEndPoint("Out");
+        builder.Build();
+
+        builder.AddMemoryEndPoint("Late")
+            .AddConsumer<LateConsumer>()
+            .AddRoute(r => r.To("Out").WhenFrom("In"))
+            .AddTopic<LateMessage>("late").SubscribeTo("Out").Build()
+            .WithDeadLetterEndpoint("Out")
+            .AddWireTap("Out")
+            .AddScheduledAction(TimeSpan.FromHours(1), (_, _) => Task.CompletedTask);
+
+        await using var provider = services.BuildServiceProvider();
+        var broker = provider.GetRequiredService<INymBroker>().Describe();
+        Assert.Equal(["In", "Out"], broker.Endpoints.Select(e => e.Name).Order());
+        Assert.Empty(broker.Consumers);
+        Assert.Empty(broker.Routes);
+        Assert.Empty(broker.Topics);
+        Assert.Empty(broker.ScheduledActions);
+        Assert.Null(broker.Features.DeadLetterEndpoint);
+        Assert.Empty(broker.Features.WireTaps);
+    }
+
     // --- AddMemoryEndPoint registers and resolves endpoint ---
 
     [Fact]

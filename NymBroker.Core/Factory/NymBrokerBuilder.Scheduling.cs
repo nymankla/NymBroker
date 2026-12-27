@@ -14,7 +14,7 @@ public sealed partial class NymBrokerBuilder
     {
         if (interval <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(interval), "The interval must be positive.");
         ArgumentNullException.ThrowIfNull(action);
-        _scheduledActions.Add((broker, sp) => broker.AddScheduledAction(interval, ct => RunScopedAsync(sp, action, ct)));
+        _registrations.ScheduledActions.Add((broker, sp) => broker.AddScheduledAction(interval, ct => RunScopedAsync(sp, action, ct)));
         return this;
     }
 
@@ -27,7 +27,7 @@ public sealed partial class NymBrokerBuilder
         ArgumentException.ThrowIfNullOrEmpty(cronExpression);
         ArgumentNullException.ThrowIfNull(action);
         _ = CronSchedule.Parse(cronExpression);   // an invalid expression throws here, not at startup
-        _scheduledActions.Add((broker, sp) => broker.AddScheduledAction(cronExpression, ct => RunScopedAsync(sp, action, ct)));
+        _registrations.ScheduledActions.Add((broker, sp) => broker.AddScheduledAction(cronExpression, ct => RunScopedAsync(sp, action, ct)));
         return this;
     }
 
@@ -64,11 +64,11 @@ public sealed partial class NymBrokerBuilder
         var options = new ScheduledActionOptions();
         configure?.Invoke(options);
         options.Validate();
-        if (!_scheduledActionNames.Add(name))
+        if (!_registrations.ScheduledActionNames.Add(name))
             throw new ArgumentException($"A scheduled action named '{name}' is already added.", nameof(name));
 
         var (missedRuns, maxCatchUp) = (options.MissedRuns, options.MaxCatchUp);
-        _scheduledActions.Add((broker, sp) => broker.AddNamedScheduledAction(name, timing,
+        _registrations.ScheduledActions.Add((broker, sp) => broker.AddNamedScheduledAction(name, timing,
             new ScheduledActionOptions { MissedRuns = missedRuns, MaxCatchUp = maxCatchUp }, ct => RunScopedAsync(sp, action, ct)));
         return this;
     }
@@ -83,7 +83,7 @@ public sealed partial class NymBrokerBuilder
         ArgumentNullException.ThrowIfNull(factory);
         _services.RemoveAll<IScheduleStore>();
         _services.AddSingleton(factory);
-        _scheduleStore = true;
+        _registrations.ScheduleStore = true;
         return this;
     }
 
@@ -92,6 +92,4 @@ public sealed partial class NymBrokerBuilder
         await using var scope = services.CreateAsyncScope();
         await action(scope.ServiceProvider, ct);
     }
-
-    // --- Dead letter, wire tap, TTL, idempotency ---
 }
