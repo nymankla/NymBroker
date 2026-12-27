@@ -4,7 +4,6 @@ using System.Text.Json;
 using NymBroker.Core.Consume;
 using NymBroker.Core.Factory;
 using NymBroker.Core.Route;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace NymBroker.Core.PubSub;
 
@@ -32,8 +31,8 @@ internal sealed class TopicBuilder<T> : ITopicBuilder<T> where T : class
 
     public ITopicBuilder<T> SubscribeWith<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TSub>() where TSub : class, ISubscribe<T>
     {
+        _parent.AddSubscriber<TSub>();   // throws for another class with the same name, before the topic changes
         _subscriberDispatchers = _subscriberDispatchers.Add((typeof(TSub), typeof(TSub).Name));
-        _parent.Services.AddKeyedTransient<IMessageSubscriber, TSub>(typeof(TSub).Name);
         SubscriberDispatcher.Register<TSub, T>();
         return this;
     }
