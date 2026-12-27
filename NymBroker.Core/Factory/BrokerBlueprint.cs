@@ -34,7 +34,7 @@ internal sealed class BrokerBlueprint(BrokerRegistrations registrations)
     private readonly List<Type> _filterTypes = registrations.FilterTypes.ToList();
     private readonly List<IMessageFilter> _filters = registrations.Filters.ToList();
     private readonly List<RouteContext> _routes = registrations.Routes.ToList();
-    private readonly List<Action<NymBrokerImpl, IServiceProvider>> _scheduledActions = registrations.ScheduledActions.ToList();
+    private readonly List<Action<NymBrokerImpl, IServiceProvider>> _scheduledActions = registrations.ScheduledActions.All.ToList();
     private readonly List<(string Endpoint, WireTapOptions? Options)> _wireTaps = registrations.WireTaps.ToList();
     private readonly string? _deadLetterEndpoint = registrations.DeadLetterEndpoint;
     private readonly List<KeyValuePair<string, SendLimits>> _sendLimits = registrations.SendLimits.ToList();

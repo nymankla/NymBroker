@@ -4,7 +4,6 @@ using NymBroker.Core.Endpoint.HealthCheck;
 using NymBroker.Core.Endpoint.Queue;
 using NymBroker.Core.Factory.Configuration;
 using NymBroker.Core.Filter;
-using NymBroker.Core.Impl;
 using NymBroker.Core.Protection;
 using NymBroker.Core.PubSub;
 using NymBroker.Core.Resilience;
@@ -37,8 +36,7 @@ internal sealed class BrokerRegistrations(IServiceCollection services)
     public List<Type> FilterTypes { get; } = [];
     public List<IMessageFilter> Filters { get; } = [];
 
-    public List<Action<NymBrokerImpl, IServiceProvider>> ScheduledActions { get; } = [];
-    public HashSet<string> ScheduledActionNames { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public ScheduledActionRegistrations ScheduledActions { get; } = new();
 
     /// <summary>An <see cref="Scheduling.IScheduleStore"/> is registered in the container.</summary>
     public bool ScheduleStore { get; set; }
