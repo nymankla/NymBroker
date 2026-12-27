@@ -1,5 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using NymBroker.Core.Protection;
 
 namespace NymBroker.Core.Factory;
@@ -29,8 +27,7 @@ public sealed partial class NymBrokerBuilder
         var options = new PayloadProtectionOptions();
         configure(options);
 
-        _services.RemoveAll<IPayloadProtector>();
-        _services.AddSingleton(factory);
+        BrokerServices.Replace(_services, factory);
         _registrations.PayloadProtection = options;
         return this;
     }

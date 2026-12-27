@@ -36,6 +36,7 @@ Report production code (Core, endpoints, stores, `shared/`) separately from `Nym
 | Targets of #112 (Nov 2026) | 821 | 47 | 10 | 14 (`CronSchedule.GetNextOccurrence`) | 3 | 437 | 0.95 % |
 | Gate at the acceptable band (Nov 2026) | 1144 | 30 (46 in an SQL exception) | 10 | 10 (`FileEndPoint.ProcessChannelAsync`) | 2 | 466 | 0.74 % |
 | `NymBrokerImpl` split (#259); partial classes added up (Dec 2026) | 1531 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 925 (`NymBrokerBuilder`; `NymBrokerImpl` 446) | 0.35 % |
+| `NymBrokerBuilder` split (#281) (Dec 2026) | 1568 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 662 (`SqliteEndPoint`; `NymBrokerBuilder` 496) | 0.34 % |
 
 ## 3. Read before recommending
 

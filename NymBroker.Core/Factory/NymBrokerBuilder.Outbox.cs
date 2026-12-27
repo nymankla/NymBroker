@@ -20,12 +20,9 @@ public sealed partial class NymBrokerBuilder
         configure?.Invoke(options);
         options.Validate();
 
-        _services.RemoveAll<TStore>();
-        _services.AddSingleton(factory);
-        _services.RemoveAll<IOutboxStore>();
-        _services.AddSingleton<IOutboxStore>(sp => sp.GetRequiredService<TStore>());
-        _services.RemoveAll<OutboxOptions>();
-        _services.AddSingleton(options);
+        BrokerServices.Replace(_services, factory);
+        BrokerServices.Replace<IOutboxStore>(_services, sp => sp.GetRequiredService<TStore>());
+        BrokerServices.Replace(_services, _ => options);
         _services.TryAddSingleton<IOutbox, Outbox.Outbox>();
         _registrations.Outbox = true;
         return this;

@@ -215,9 +215,7 @@ public sealed partial class NymBrokerBuilder(IServiceCollection services)
             // Every other type (RabbitMq, Sql, Postgres, custom) is handled by its package's With*() extension.
         }
 
-        foreach (var topic in config.Topics)
-            _registrations.ConfiguredTopics.Add(topic);
-
+        _registrations.ConfiguredTopics.AddRange(config.Topics);
         return this;
     }
 
@@ -229,13 +227,8 @@ public sealed partial class NymBrokerBuilder(IServiceCollection services)
     public NymBrokerBuilder AddConfiguredEndPoints(string type, Action<EndPointConfiguration> register)
     {
         ArgumentNullException.ThrowIfNull(register);
-        if (LoadedConfiguration is null) return this;
-
-        foreach (var ep in LoadedConfiguration.Endpoints)
-        {
-            if (ep.IsType(type))
-                register(ep);
-        }
+        foreach (var ep in LoadedConfiguration?.Endpoints.Where(ep => ep.IsType(type)) ?? [])
+            register(ep);
         return this;
     }
 }
