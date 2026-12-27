@@ -239,12 +239,19 @@ public sealed class OutboxTests : IAsyncDisposable
     public async Task Deferred_WaitsInTheOutbox_UntilItIsDue()
     {
         var (_, outbox, dispatcher, endpoint) = Create();
-        var deliverAt = DateTimeOffset.UtcNow.AddSeconds(1.5);
-        await PlaceOrderAsync(outbox, 1, deliverAt: deliverAt);
 
+        // The database's clock decides, so no assertion may depend on how fast the machine is: one that is not due for a
+        // long time stays, and one that is due soon is never taken early.
+        await PlaceOrderAsync(outbox, 1, deliverAt: DateTimeOffset.UtcNow.AddHours(1));
         Assert.Equal(0, await dispatcher.DispatchBatchAsync(Ct));
-        await Task.Delay(TimeSpan.FromSeconds(2), Ct);
-        Assert.Equal(1, await dispatcher.DispatchBatchAsync(Ct));
+
+        var deliverAt = DateTimeOffset.UtcNow.AddSeconds(1);
+        await PlaceOrderAsync(outbox, 2, deliverAt: deliverAt);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(Timeout);
+        while (await dispatcher.DispatchBatchAsync(Ct) == 0)
+            await Task.Delay(50, timeout.Token);
+        Assert.True(DateTimeOffset.UtcNow >= deliverAt.AddMilliseconds(-1), "Dispatched before it was due.");   // stored in whole milliseconds
 
         await DeferredContract.WaitUntilAsync(() => !endpoint.Posts.IsEmpty, Timeout);
         using var envelope = JsonDocument.Parse(Assert.Single(endpoint.Posts));
