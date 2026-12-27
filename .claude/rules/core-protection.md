@@ -7,7 +7,7 @@ paths:
 
 ## Payload protection (`Protection/`, `EndpointProtection`, #135)
 
-`ProtectPayloads(protector | factory, o => o.ForEndpoints(…).RequireOnReceive(…))` registers one `IPayloadProtector` singleton. `Build()` validates (`ValidatePayloadProtection`): the names must be registered endpoints, a protected endpoint can't have an output transformer, and a required one can't have an input transformer. The blueprint replays it as `SetPayloadProtection`.
+`ProtectPayloads(protector | factory, o => o.ForEndpoints(…).RequireOnReceive(…))` registers one `IPayloadProtector` singleton. `Build()` validates (`BuildValidator`): the names must be registered endpoints, a protected endpoint can't have an output transformer, and a required one can't have an input transformer. The blueprint replays it as `SetPayloadProtection`.
 
 - **Send.** `SendAsync` / `SendBatchAsync` / `SendDeferredAsync` go through `ToEndpointFormat`, which calls either the output transformer or `EndpointProtection.ProtectFor`. `PayloadEnvelope.Protect`:
   - re-writes the envelope through `JsonDocument`, keeping the other properties in order;

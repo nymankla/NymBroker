@@ -46,6 +46,7 @@ Configuration is **builder-only**. `NymBrokerBuilder` collects endpoints, consum
 |---|---|
 | `BrokerRegistrations` | Holds what the builder has collected |
 | `SubscriberRegistrations` | One subscriber class per class name |
+| `BuildValidator` | The checks in `Build()`. `ConfigurationValidator` does the ones that need the endpoints, at start |
 | `BrokerBlueprint` | The copy taken in `Build()`; creates and configures the broker from it |
 
 `StartAsync` (under the lifecycle lock) logs the endpoints, runs the `ConfigurationValidator` — every route, topic, dead-letter and wire-tap target must exist and be writable, and an output-transformed endpoint must not be read back without an input transformer — then starts the scheduled actions (`ScheduledActionRunner`) and one listener per event-driven endpoint that is not `WriteOnly` (`EndpointListeners`). A failure rolls back what started — scheduled actions and the listeners already listening are stopped, and messages they delivered meanwhile get `Retry` — and rethrows, so `StartAsync` can be called again.

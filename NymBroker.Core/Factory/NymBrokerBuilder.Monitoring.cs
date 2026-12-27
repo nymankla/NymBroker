@@ -19,15 +19,4 @@ public sealed partial class NymBrokerBuilder
         _registrations.QueueMonitoring = options;
         return this;
     }
-
-    private void ValidateQueueMonitoring()
-    {
-        if (_registrations.QueueMonitoring is null) return;
-        var unknown = _registrations.QueueMonitoring.DeadLetterThresholds.Keys
-            .Where(n => !_registrations.Endpoints.Contains(n, StringComparer.OrdinalIgnoreCase))
-            .ToList();
-        if (unknown.Count > 0)
-            throw new InvalidOperationException(
-                $"MonitorQueues has a dead-letter threshold for unknown endpoint(s): {string.Join(", ", unknown)}. Register the endpoint, or remove the threshold.");
-    }
 }
