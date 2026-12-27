@@ -14,7 +14,7 @@ public sealed partial class NymBrokerBuilder
     {
         if (interval <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(interval), "The interval must be positive.");
         ArgumentNullException.ThrowIfNull(action);
-        _registrations.ScheduledActions.Add((broker, sp) => broker.AddScheduledAction(interval, ct => RunScopedAsync(sp, action, ct)));
+        _registrations.ScheduledActions.Add(interval, action);
         return this;
     }
 
@@ -26,8 +26,7 @@ public sealed partial class NymBrokerBuilder
     {
         ArgumentException.ThrowIfNullOrEmpty(cronExpression);
         ArgumentNullException.ThrowIfNull(action);
-        _ = CronSchedule.Parse(cronExpression);   // an invalid expression throws here, not at startup
-        _registrations.ScheduledActions.Add((broker, sp) => broker.AddScheduledAction(cronExpression, ct => RunScopedAsync(sp, action, ct)));
+        _registrations.ScheduledActions.Add(cronExpression, action);   // an invalid expression throws here, not at startup
         return this;
     }
 
@@ -42,7 +41,10 @@ public sealed partial class NymBrokerBuilder
     /// <param name="name">Unique (case-insensitive) key of the action in the schedule store; at most 200 characters.</param>
     /// <param name="interval">Positive, whole milliseconds.</param>
     public NymBrokerBuilder AddScheduledAction(string name, TimeSpan interval, Func<IServiceProvider, CancellationToken, Task> action, Action<ScheduledActionOptions>? configure = null)
-        => AddNamedScheduledAction(name, new GridTiming(interval), action, configure);
+    {
+        _registrations.ScheduledActions.AddNamed(name, new GridTiming(interval), action, configure);
+        return this;
+    }
 
     /// <summary>
     /// Run a named action on a cron schedule (local time zone) while the broker runs. Each occurrence is claimed in the
@@ -53,25 +55,10 @@ public sealed partial class NymBrokerBuilder
     public NymBrokerBuilder AddScheduledAction(string name, string cronExpression, Func<IServiceProvider, CancellationToken, Task> action, Action<ScheduledActionOptions>? configure = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(cronExpression);
-        return AddNamedScheduledAction(name, new CronTiming(CronSchedule.Parse(cronExpression)), action, configure);
-    }
-#pragma warning restore RS0026
-
-    private NymBrokerBuilder AddNamedScheduledAction(string name, ScheduleTiming timing, Func<IServiceProvider, CancellationToken, Task> action, Action<ScheduledActionOptions>? configure)
-    {
-        ScheduledActionName.Validate(name);
-        ArgumentNullException.ThrowIfNull(action);
-        var options = new ScheduledActionOptions();
-        configure?.Invoke(options);
-        options.Validate();
-        if (!_registrations.ScheduledActionNames.Add(name))
-            throw new ArgumentException($"A scheduled action named '{name}' is already added.", nameof(name));
-
-        var (missedRuns, maxCatchUp) = (options.MissedRuns, options.MaxCatchUp);
-        _registrations.ScheduledActions.Add((broker, sp) => broker.AddNamedScheduledAction(name, timing,
-            new ScheduledActionOptions { MissedRuns = missedRuns, MaxCatchUp = maxCatchUp }, ct => RunScopedAsync(sp, action, ct)));
+        _registrations.ScheduledActions.AddNamed(name, new CronTiming(CronSchedule.Parse(cronExpression)), action, configure);
         return this;
     }
+#pragma warning restore RS0026
 
     /// <summary>
     /// Where named scheduled actions record their runs: a store shared by several instances makes each occurrence run
@@ -85,11 +72,5 @@ public sealed partial class NymBrokerBuilder
         _services.AddSingleton(factory);
         _registrations.ScheduleStore = true;
         return this;
-    }
-
-    private static async Task RunScopedAsync(IServiceProvider services, Func<IServiceProvider, CancellationToken, Task> action, CancellationToken ct)
-    {
-        await using var scope = services.CreateAsyncScope();
-        await action(scope.ServiceProvider, ct);
     }
 }
