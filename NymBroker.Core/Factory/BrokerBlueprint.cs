@@ -26,7 +26,7 @@ namespace NymBroker.Core.Factory;
 internal sealed class BrokerBlueprint(BrokerRegistrations registrations)
 {
     private readonly List<string> _endpoints = registrations.Endpoints.ToList();
-    private readonly List<ConsumerRegistration> _consumers = registrations.Consumers.ToList();
+    private readonly List<ConsumerRegistration> _consumers = registrations.Consumers.All.ToList();
     private readonly List<TopicContext> _topics = registrations.Topics.ToList();
     private readonly List<TopicConfiguration> _configTopics = registrations.ConfiguredTopics.ToList();
     private readonly List<(Type TransformerType, string? Endpoint)> _inputTransformers = registrations.InputTransformers.ToList();

@@ -77,7 +77,7 @@ public sealed class CodeHealthTests
 
     internal static readonly LargeType[] LargeTypes =
     [
-        new("NymBrokerBuilder", 658,
+        new("NymBrokerBuilder", 573,
             ShippedApi + "Every setting is a method of the one fluent builder, most of them a few lines and their " +
             "documentation; moving them to other types would break each application's configuration code."),
         new("SqliteEndPoint", 662,

@@ -41,8 +41,13 @@ internal sealed class ConsumerDispatcher(IServiceScopeFactory scopeFactory, ILog
     {
         if (!consumers.TryGetValue(add.MessageType, out var existing)) return consumers.Add(add.MessageType, (add.ServiceKey, add.Dispatcher));
         if (existing.ServiceKey == add.ServiceKey) return consumers;
-        throw Factory.NymBrokerBuilder.DuplicateConsumer(add.MessageType, existing.ServiceKey, add.ServiceKey);
+        throw DuplicateConsumer(add.MessageType, existing.ServiceKey, add.ServiceKey);
     }
+
+    internal static InvalidOperationException DuplicateConsumer(Type messageType, string existingConsumer, string newConsumer)
+        => new($"Message type '{MessageTypeName.Get(messageType)}' already has consumer '{existingConsumer}', so '{newConsumer}' " +
+               "cannot also consume it — each message type has exactly one consumer. " +
+               "To handle a message in several places, use a topic with ISubscribe<T> subscribers (AddTopic<T>(...).SubscribeWith<...>()).");
 
     /// <summary>Whether a consumer is registered for exactly <paramref name="messageType"/>.</summary>
     internal bool HasConsumer(Type messageType) => _consumers.ContainsKey(messageType);

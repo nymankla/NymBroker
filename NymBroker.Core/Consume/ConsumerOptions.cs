@@ -41,6 +41,16 @@ public sealed class ConsumerOptions
     /// </summary>
     public int? ConcurrencyLimit { get; set; }
 
+    /// <summary>New options set by <paramref name="configure"/>, and checked.</summary>
+    internal static ConsumerOptions From(Action<ConsumerOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        var options = new ConsumerOptions();
+        configure(options);
+        options.Validate();
+        return options;
+    }
+
     /// <summary>Throws for an invalid <see cref="Timeout"/> or <see cref="CircuitBreaker"/>.</summary>
     internal void Validate()
     {

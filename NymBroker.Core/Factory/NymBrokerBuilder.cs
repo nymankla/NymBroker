@@ -60,24 +60,27 @@ public sealed partial class NymBrokerBuilder(IServiceCollection services)
     // --- Consumer registration ---
 
     public NymBrokerBuilder AddConsumer<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.Interfaces)] TConsumer>() where TConsumer : class, IMessageConsumer
-        => AddConsumer<TConsumer>(new ConsumerOptions());
+    {
+        _registrations.Consumers.AddDiscovered<TConsumer>(new ConsumerOptions());
+        return this;
+    }
 
     /// <summary>Registers a consumer for one known message type without runtime interface discovery.</summary>
     public NymBrokerBuilder AddConsumer<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TConsumer, TMessage>()
         where TConsumer : class, IMessageConsumer, IConsume<TMessage>
         where TMessage : class
-        => AddTypedConsumer<TConsumer, TMessage>(new ConsumerOptions());
+    {
+        _registrations.Consumers.AddTyped<TConsumer, TMessage>(new ConsumerOptions());
+        return this;
+    }
 
     /// <summary>Registers a typed consumer with options, without runtime interface discovery.</summary>
     public NymBrokerBuilder AddConsumer<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TConsumer, TMessage>(Action<ConsumerOptions> configure)
         where TConsumer : class, IMessageConsumer, IConsume<TMessage>
         where TMessage : class
     {
-        ArgumentNullException.ThrowIfNull(configure);
-        var options = new ConsumerOptions();
-        configure(options);
-        options.Validate();
-        return AddTypedConsumer<TConsumer, TMessage>(options);
+        _registrations.Consumers.AddTyped<TConsumer, TMessage>(ConsumerOptions.From(configure));
+        return this;
     }
 
     /// <summary>
@@ -86,97 +89,9 @@ public sealed partial class NymBrokerBuilder(IServiceCollection services)
     /// </summary>
     public NymBrokerBuilder AddConsumer<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.Interfaces)] TConsumer>(Action<ConsumerOptions> configure) where TConsumer : class, IMessageConsumer
     {
-        ArgumentNullException.ThrowIfNull(configure);
-        var options = new ConsumerOptions();
-        configure(options);
-        options.Validate();
-        return AddConsumer<TConsumer>(options);
-    }
-
-    private NymBrokerBuilder AddConsumer<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.Interfaces)] TConsumer>(ConsumerOptions options) where TConsumer : class, IMessageConsumer
-    {
-        var messageTypes = typeof(TConsumer).GetInterfaces()
-            .Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IConsume<>))
-            .Select(i => i.GetGenericArguments()[0])
-            .Distinct()
-            .ToList();
-
-        if (messageTypes.Count == 0)
-            throw new InvalidOperationException($"{typeof(TConsumer).Name} must implement IConsume<T>.");
-
-        // Registering the same consumer twice is harmless, unless the options disagree.
-        if (IsRegistered(typeof(TConsumer), options)) return this;
-
-        EnsureUniqueConsumerName(typeof(TConsumer));
-        foreach (var messageType in messageTypes)
-            EnsureNoConsumerFor(messageType, typeof(TConsumer));
-
-        foreach (var messageType in messageTypes)
-            _registrations.Consumers.Add(new ConsumerRegistration(typeof(TConsumer), messageType, options.ToSettings(), Dispatcher: null));
-
-        _services.AddKeyedTransient<IMessageConsumer, TConsumer>(typeof(TConsumer).Name);
+        _registrations.Consumers.AddDiscovered<TConsumer>(ConsumerOptions.From(configure));
         return this;
     }
-
-    /// <summary>True when the consumer is registered already; throws when it was registered with other options.</summary>
-    private bool IsRegistered(Type consumerType, ConsumerOptions options)
-    {
-        var registered = _registrations.Consumers.FirstOrDefault(c => c.ConsumerType == consumerType);
-        if (registered is null) return false;
-        if (!registered.Settings.SameAs(options.ToSettings()))
-            throw new InvalidOperationException(
-                $"Consumer '{consumerType.Name}' is already registered with other options ({registered.Settings}); " +
-                "register it once, with the options it should have.");
-        return true;
-    }
-
-    /// <summary>Consumers are keyed services by class name, so two different classes with the same name would collide.</summary>
-    private void EnsureUniqueConsumerName(Type consumerType)
-    {
-        var sameName = _registrations.Consumers.FirstOrDefault(c => c.ConsumerType.Name == consumerType.Name);
-        if (sameName is not null)
-            throw new InvalidOperationException(
-                $"Consumers '{sameName.ConsumerType.FullName}' and '{consumerType.FullName}' have the same class name; " +
-                "consumers are registered by class name, so give one of them a different name.");
-    }
-
-    /// <summary>A message type has exactly one consumer: a second one would silently replace the first.</summary>
-    private void EnsureNoConsumerFor(Type messageType, Type consumerType)
-    {
-        var existing = _registrations.Consumers.FirstOrDefault(c => c.MessageType == messageType);
-        if (existing is not null)
-            throw DuplicateConsumer(messageType, existing.ConsumerType.Name, consumerType.Name);
-    }
-
-    private NymBrokerBuilder AddTypedConsumer<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TConsumer, TMessage>(ConsumerOptions options)
-        where TConsumer : class, IMessageConsumer, IConsume<TMessage>
-        where TMessage : class
-    {
-        // A typed consumer is registered once per message type it handles; the first call also adds the keyed service.
-        var known = IsRegistered(typeof(TConsumer), options);
-        if (known)
-        {
-            if (_registrations.Consumers.Any(c => c.ConsumerType == typeof(TConsumer) && c.Dispatcher is null))
-                throw new InvalidOperationException($"Consumer '{typeof(TConsumer).Name}' was registered through reflection-based discovery; use either registration style, not both.");
-            if (_registrations.Consumers.Any(c => c.ConsumerType == typeof(TConsumer) && c.MessageType == typeof(TMessage))) return this;
-        }
-        else
-            EnsureUniqueConsumerName(typeof(TConsumer));
-
-        EnsureNoConsumerFor(typeof(TMessage), typeof(TConsumer));
-        _registrations.Consumers.Add(new ConsumerRegistration(typeof(TConsumer), typeof(TMessage), options.ToSettings(), DispatchTyped<TMessage>));
-        if (!known) _services.AddKeyedTransient<IMessageConsumer, TConsumer>(typeof(TConsumer).Name);
-        return this;
-    }
-
-    private static Task DispatchTyped<TMessage>(IMessageConsumer consumer, object message, IMessageContext context, CancellationToken ct)
-        where TMessage : class
-        => ((IConsume<TMessage>)consumer).ConsumeAsync((TMessage)message, context, ct);
-
-    internal static InvalidOperationException DuplicateConsumer(Type messageType, string existingConsumer, string newConsumer)
-        => new($"Message type '{MessageTypeName.Get(messageType)}' already has consumer '{existingConsumer}', so '{newConsumer}' " +
-               "cannot also consume it — each message type has exactly one consumer. " +
-               "To handle a message in several places, use a topic with ISubscribe<T> subscribers (AddTopic<T>(...).SubscribeWith<...>()).");
 
     // --- Pub/Sub topic registration ---
 
