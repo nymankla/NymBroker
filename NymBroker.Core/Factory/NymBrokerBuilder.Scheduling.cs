@@ -1,6 +1,4 @@
 using NymBroker.Core.Scheduling;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace NymBroker.Core.Factory;
 
@@ -68,8 +66,7 @@ public sealed partial class NymBrokerBuilder
     public NymBrokerBuilder AddScheduleStore(Func<IServiceProvider, IScheduleStore> factory)
     {
         ArgumentNullException.ThrowIfNull(factory);
-        _services.RemoveAll<IScheduleStore>();
-        _services.AddSingleton(factory);
+        BrokerServices.Replace(_services, factory);
         _registrations.ScheduleStore = true;
         return this;
     }

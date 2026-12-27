@@ -3,7 +3,6 @@ using NymBroker.Core.Filter;
 using NymBroker.Core.Idempotency;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
 
 namespace NymBroker.Core.Factory;
 
@@ -82,12 +81,7 @@ public sealed partial class NymBrokerBuilder
     }
 
     /// <summary>Log every incoming message at Debug level before routing and consumer dispatch.</summary>
-    public NymBrokerBuilder AddMessageLoggingFilter()
-    {
-        _services.AddSingleton<LoggingFilter>();
-        _registrations.FilterTypes.Add(typeof(LoggingFilter));
-        return this;
-    }
+    public NymBrokerBuilder AddMessageLoggingFilter() => AddFilter<LoggingFilter>();
 
     /// <summary>
     /// Register an idempotent receiver with the in-memory store: duplicate message IDs within the TTL window are
@@ -115,8 +109,7 @@ public sealed partial class NymBrokerBuilder
     public NymBrokerBuilder AddIdempotentReceiver(Func<IServiceProvider, IIdempotencyStore> factory)
     {
         ArgumentNullException.ThrowIfNull(factory);
-        _services.RemoveAll<IIdempotencyStore>();
-        _services.AddSingleton(factory);
+        BrokerServices.Replace(_services, factory);
         _registrations.IdempotentReceiver = true;
         return this;
     }
@@ -134,23 +127,9 @@ public sealed partial class NymBrokerBuilder
     {
         ArgumentNullException.ThrowIfNull(factory);
 
-        _services.RemoveAll<TStore>();
-        _services.AddSingleton(factory);
+        BrokerServices.Replace(_services, factory);
         AddIdempotentReceiver(sp => sp.GetRequiredService<TStore>());
-
-        // Replace an earlier registration of the same store type, including its cleanup service.
-        _services.RemoveAll<IdempotencyCleanupOptions<TStore>>();
-        for (var i = _services.Count - 1; i >= 0; i--)
-        {
-            if (_services[i].ServiceType == typeof(IHostedService) && _services[i].ImplementationType == typeof(IdempotencyCleanupService<TStore>))
-                _services.RemoveAt(i);
-        }
-
-        if (cleanupInterval > TimeSpan.Zero)
-        {
-            _services.AddSingleton(new IdempotencyCleanupOptions<TStore>(cleanupInterval, tableName));
-            _services.AddSingleton<IHostedService, IdempotencyCleanupService<TStore>>();
-        }
+        BrokerServices.ReplaceCleanup<TStore>(_services, cleanupInterval, tableName);
         return this;
     }
 }
