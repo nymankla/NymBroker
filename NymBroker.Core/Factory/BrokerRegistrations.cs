@@ -11,6 +11,7 @@ using NymBroker.Core.Protection;
 using NymBroker.Core.PubSub;
 using NymBroker.Core.Resilience;
 using NymBroker.Core.Route;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace NymBroker.Core.Factory;
 
@@ -18,11 +19,12 @@ namespace NymBroker.Core.Factory;
 /// What <see cref="NymBrokerBuilder"/> has collected so far. <see cref="NymBrokerBuilder.Build"/> checks it and copies it
 /// into a <see cref="BrokerBlueprint"/>.
 /// </summary>
-internal sealed class BrokerRegistrations
+internal sealed class BrokerRegistrations(IServiceCollection services)
 {
     public List<JsonSerializerContext> JsonContexts { get; } = [];
     public List<string> Endpoints { get; } = [];
     public List<ConsumerRegistration> Consumers { get; } = [];
+    public SubscriberRegistrations Subscribers { get; } = new(services);
     public List<RouteContext> Routes { get; } = [];
 
     /// <summary>Topics defined in code. Those of a loaded configuration are in <see cref="ConfiguredTopics"/>.</summary>

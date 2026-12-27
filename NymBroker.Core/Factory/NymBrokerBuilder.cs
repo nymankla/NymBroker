@@ -17,10 +17,10 @@ using Microsoft.Extensions.Logging;
 
 namespace NymBroker.Core.Factory;
 
-public sealed partial class NymBrokerBuilder
+public sealed partial class NymBrokerBuilder(IServiceCollection services)
 {
-    private readonly IServiceCollection _services;
-    private readonly BrokerRegistrations _registrations = new();
+    private readonly IServiceCollection _services = services;
+    private readonly BrokerRegistrations _registrations = new(services);
     private bool _built;
 
     /// <summary>Exposes the DI container for endpoint extension packages (e.g. NymBroker.Endpoint.RabbitMq).</summary>
@@ -36,8 +36,6 @@ public sealed partial class NymBrokerBuilder
 
     /// <summary>Set by <see cref="LoadConfiguration"/> so extension packages can process their endpoint types.</summary>
     public BrokerConfiguration? LoadedConfiguration { get; private set; }
-
-    public NymBrokerBuilder(IServiceCollection services) => _services = services;
 
     // --- Endpoint registration ---
 
@@ -186,10 +184,10 @@ public sealed partial class NymBrokerBuilder
     public ITopicBuilder<T> AddTopic<T>(string topicName) where T : class
         => new TopicBuilder<T>(topicName, ctx => _registrations.Topics.Add(ctx), this);
 
-    /// <summary>Registers an <see cref="ISubscribe{T}"/> implementation as a keyed DI service.</summary>
+    /// <summary>Registers an <see cref="ISubscribe{T}"/> implementation as a keyed DI service. Throws if another class has the same name.</summary>
     public NymBrokerBuilder AddSubscriber<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TSubscriber>() where TSubscriber : class, IMessageSubscriber
     {
-        _services.AddKeyedTransient<IMessageSubscriber, TSubscriber>(typeof(TSubscriber).Name);
+        _registrations.Subscribers.Add<TSubscriber>();
         return this;
     }
 
