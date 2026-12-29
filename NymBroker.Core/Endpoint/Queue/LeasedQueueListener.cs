@@ -15,8 +15,7 @@ namespace NymBroker.Core.Endpoint.Queue;
 /// <item>handles the messages of a batch one at a time, or up to <see cref="ILeasedQueueSettings.MaxConcurrentCalls"/>
 /// at once; the next batch is claimed when the whole batch is done;</item>
 /// <item>starts no more messages of a batch once half of its lease has passed: the rest go back to Pending unhandled
-/// (<see cref="QueueMessageOutcome.RetryLater"/> without an error), before another poller can claim what this one is
-/// working on;</item>
+/// (<see cref="QueueMessageOutcome.GivenBack"/>), before another poller can claim what this one is working on;</item>
 /// <item>turns each <see cref="ProcessResult"/> into an outcome: Completed; DeadLetter → Failed at once; Retry (or a
 /// handler exception) → Pending, or Failed once <see cref="ILeasedQueueSettings.MaxRetryCount"/> is reached;</item>
 /// <item>on stop, writes the outcomes of messages already handled (<see cref="FinalizeAsync"/>, 10 s timeout); messages
@@ -268,7 +267,7 @@ public abstract class LeasedQueueListener
 
         var message = batch[index];
         if (index > 0 && Stopwatch.GetElapsedTime(_claimSent) >= _lease / 2)
-            return new QueueMessageOutcome.RetryLater(message, Error: null);
+            return new QueueMessageOutcome.GivenBack(message);
         try
         {
             return ToOutcome(message, await EndpointHandler.InvokeAsync(handler, message.Payload, Logger, EndpointName, token));
@@ -288,7 +287,7 @@ public abstract class LeasedQueueListener
         var elapsed = Stopwatch.GetElapsedTime(_claimSent);
         if (claimed == 0 || elapsed < _lease / 2) return;
 
-        var givenBack = outcomes.Count(static o => o is QueueMessageOutcome.RetryLater { Error: null });
+        var givenBack = outcomes.Count(static o => o is QueueMessageOutcome.GivenBack);
         if (elapsed >= _lease)
             Logger.LogWarning("A batch of {Count} message(s) on endpoint '{Name}' took {Elapsed}, longer than its lease of {Lease}: another instance may have handled the same messages again. Raise LeaseTimeout to at least twice the time one message takes",
                 claimed - givenBack, EndpointName, elapsed, _lease);
@@ -408,7 +407,6 @@ public abstract class LeasedQueueListener
         ProcessResult.Completed => new QueueMessageOutcome.Completed(message),
         ProcessResult.DeadLetter dead => DeadLettered(WithPayload(message, dead.WholeMessage), result),
         ProcessResult.Retry retry when message.AttemptCount >= Settings.MaxRetryCount => RetriesExhausted(WithPayload(message, retry.WholeMessage), result),
-        // Never without a text: that would mean "not handled", and the attempt would not be counted.
         ProcessResult.Retry => new QueueMessageOutcome.RetryLater(message, result.FailureText ?? "Retry requested without a description")
     };
 

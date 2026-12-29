@@ -509,7 +509,7 @@ What this sample adds beyond Sample B:
   // In the endpoint: StartListeningAsync → _listener.Start(handler, ct); StopListeningAsync → _listener.StopAsync().
   ```
 
-  A `RetryLater` without an `Error` is a message that was not handled, because half of the batch's lease had passed. Your claim counted an attempt for it, so lower its attempt count by one when you write it; otherwise it can end up `Failed` without having failed.
+  A `GivenBack` outcome is a message that was not handled, because half of the batch's lease had passed. Its `Status` is `Pending` and its `Error` null, which no other outcome has. Your claim counted an attempt for it, so lower its attempt count by one when you write it; otherwise it can end up `Failed` without having failed.
 
   A `Failed` outcome's `Message.Payload` is another array than the claimed one when the row held the last part of a [split message](sending-messages.md#large-messages-split-and-compress): it is then the whole message. Write it to the row before you mark it failed; otherwise a replay can't rebuild the message. The broker relies on this for an endpoint that implements `IQueueReplayer`.
 

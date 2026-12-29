@@ -149,7 +149,7 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
 
     /// <summary>The usual statement, or the slower one that takes back attempts when messages were given back unhandled (#271).</summary>
     private string FinalizeAndClaimSql(IReadOnlyList<QueueMessageOutcome> outcomes)
-        => outcomes.Any(static o => o is QueueMessageOutcome.RetryLater { Error: null })
+        => outcomes.Any(static o => o is QueueMessageOutcome.GivenBack)
             ? SqlServerQueueSql.FinalizeAndClaim(_settings.TableName, takeBackAttempts: true)
             : _finalizeAndClaimSql;
 

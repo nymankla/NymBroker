@@ -94,7 +94,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
         => Stopwatch.GetElapsedTime(claimSent) < TimeSpan.FromSeconds(LeasedQueueListener.GetLeaseTimeoutSeconds(_settings)) / 2;
 
     private static QueueMessageOutcome[] ReturnedToPending(List<QueueMessage> messages, int completed, int yielded)
-        => [.. messages.Skip(completed).Select(QueueMessageOutcome (m, i) => new QueueMessageOutcome.RetryLater(m, completed + i < yielded ? ReadAsyncLeaseReturnedMessage : null))];
+        => [.. messages.Skip(completed).Select(QueueMessageOutcome (m, i) => completed + i < yielded ? new QueueMessageOutcome.RetryLater(m, ReadAsyncLeaseReturnedMessage) : new QueueMessageOutcome.GivenBack(m))];
 
     // ── IEndPoint ───────────────────────────────────────────────────────────
 
@@ -329,7 +329,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
         {
             QueueMessageOutcome.Completed => commands.MarkCompleted,
             QueueMessageOutcome.Failed => commands.MarkFailed,
-            QueueMessageOutcome.RetryLater => commands.MarkPending
+            QueueMessageOutcome.RetryLater or QueueMessageOutcome.GivenBack => commands.MarkPending
         };
 
         id.Value = outcome.Message.QueueId;
