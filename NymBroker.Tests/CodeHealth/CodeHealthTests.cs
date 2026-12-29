@@ -141,7 +141,7 @@ public sealed class CodeHealthTests
         Assert.True(report.DuplicationPercent <= CodeHealthGate.DuplicationAcceptable,
             $"{report.DuplicationPercent:F2} % of the production code is duplicated (limit {CodeHealthGate.DuplicationAcceptable} %). " +
             "Move shared code between packages to shared/ — see docs/architecture.md#code-health.\n" +
-            string.Join("\n", report.Duplicates.Select(d => "  " + string.Join("  =  ", d.FirstLines))));
+            string.Join("\n", report.Duplicates.Select(d => $"  {d.Lines} lines: {string.Join("  =  ", d.Locations)}")));
     }
 
     [Fact]

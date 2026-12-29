@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json.Serialization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -46,20 +44,20 @@ internal sealed record FileMetrics(
     [property: JsonPropertyName("lines")] int Lines,
     [property: JsonPropertyName("code")] int Code);
 
-internal sealed record DuplicateGroup(
-    [property: JsonPropertyName("files")] string[] Files,
-    [property: JsonPropertyName("windows")] int Windows,
-    [property: JsonPropertyName("firstLines")] string[] FirstLines);
+/// <summary>Code that occurs more than once: its length in compared lines, and each copy as <c>file:first-last</c>.</summary>
+internal sealed record DuplicateBlock(
+    [property: JsonPropertyName("lines")] int Lines,
+    [property: JsonPropertyName("locations")] string[] Locations);
 
 internal sealed record CodeHealthReport(
     [property: JsonPropertyName("methods")] IReadOnlyList<MethodMetrics> Methods,
     [property: JsonPropertyName("types")] IReadOnlyList<TypeMetrics> Types,
     [property: JsonPropertyName("files")] IReadOnlyList<FileMetrics> Files,
-    [property: JsonPropertyName("duplicates")] IReadOnlyList<DuplicateGroup> Duplicates,
+    [property: JsonPropertyName("duplicates")] IReadOnlyList<DuplicateBlock> Duplicates,
     [property: JsonPropertyName("duplicatedLines")] int DuplicatedLines,
     [property: JsonPropertyName("unmeasured")] IReadOnlyList<UnmeasuredCode> Unmeasured)
 {
-    /// <summary>Production code lines (non-blank, non-comment) in the measured files.</summary>
+    /// <summary>Lines with code on them (not blank, not only a comment) in the measured production files.</summary>
     [JsonPropertyName("productionCodeLines")]
     public int ProductionCodeLines => Files.Where(f => CodeMetrics.IsProduction(f.Area)).Sum(f => f.Code);
 
@@ -74,9 +72,6 @@ internal sealed record CodeHealthReport(
 /// </summary>
 internal static class CodeMetrics
 {
-    /// <summary>Code lines hashed per window when looking for duplicated blocks across files.</summary>
-    private const int DuplicateWindow = 10;
-
     /// <summary>Production = the packaged libraries and <c>shared/</c>; tests and samples are measured but not gated.</summary>
     public static bool IsProduction(string area) => area is not ("NymBroker.Tests" or "samples");
 
@@ -104,32 +99,25 @@ internal static class CodeMetrics
         var methods = new List<MethodMetrics>();
         var types = new List<TypeDeclaration>();
         var files = new List<FileMetrics>();
-        var windows = new Dictionary<string, List<Window>>();
+        var production = new List<(string File, List<CodeLine> Code)>();
         var unmeasured = new List<UnmeasuredCode>();
 
         foreach (var source in sources)
         {
             var (rel, area, text) = source;
-            var lines = text.Split('\n');
-            files.Add(new FileMetrics(rel, area, lines.Length,
-                lines.Count(l => l.Trim() is { Length: > 0 } t && !t.StartsWith("//", StringComparison.Ordinal))));
-
-            if (IsProduction(area))
-                AddWindows(windows, rel, lines);
-
             var syntaxRoot = SourceScope.Parse(text);
             unmeasured.AddRange(SourceScope.Unmeasured(syntaxRoot, rel, area));
+            var code = CodeLine.Of(syntaxRoot);
+            files.Add(new FileMetrics(rel, area, text.Split('\n').Length, code.Count));
+            if (IsProduction(area))
+                production.Add((rel, code));
             types.AddRange(MeasureDeclarations(syntaxRoot, source));
             methods.AddRange(MeasureMethods(syntaxRoot, source));
         }
 
-        var duplicated = windows.Values.Where(v => v.Count > 1).SelectMany(v => v)
-            .SelectMany(w => w.Lines.Select(line => (w.File, line))).Distinct().Count();
-        return new CodeHealthReport(methods, AddUpPartials(types), files, GroupDuplicates(windows), duplicated, unmeasured);
+        var (blocks, duplicatedLines) = DuplicateFinder.Find(production);
+        return new CodeHealthReport(methods, AddUpPartials(types), files, blocks, duplicatedLines, unmeasured);
     }
-
-    /// <summary>A run of <see cref="DuplicateWindow"/> code lines in one file, by their line numbers.</summary>
-    private sealed record Window(string File, int[] Lines);
 
     /// <summary>Measures the methods in one source text (used by the analyzer's own tests).</summary>
     public static IReadOnlyList<MethodMetrics> MeasureMethods(string source, string project = "test")
@@ -282,30 +270,4 @@ internal static class CodeMetrics
             }
         }
     }
-
-    private static void AddWindows(Dictionary<string, List<Window>> windows, string file, string[] lines)
-    {
-        var code = lines.Select((l, i) => (Text: l.Trim(), Line: i + 1))
-            .Where(x => x.Text.Length > 2 && !x.Text.StartsWith("//", StringComparison.Ordinal)
-                        && !x.Text.StartsWith("using ", StringComparison.Ordinal)
-                        && x.Text is not ("{" or "}" or "};" or "});" or ")" or ");"))
-            .ToList();
-        for (var i = 0; i + DuplicateWindow <= code.Count; i++)
-        {
-            var window = code.Skip(i).Take(DuplicateWindow).ToList();
-            var block = string.Join("\n", window.Select(x => x.Text));
-            var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(block)));
-            if (!windows.TryGetValue(key, out var list)) windows[key] = list = [];
-            list.Add(new Window(file, window.Select(x => x.Line).ToArray()));
-        }
-    }
-
-    /// <summary>Windows seen more than once, grouped by the set of files they occur in.</summary>
-    private static List<DuplicateGroup> GroupDuplicates(Dictionary<string, List<Window>> windows)
-        => windows.Values.Where(v => v.Count > 1)
-            .GroupBy(v => string.Join("|", v.Select(x => x.File).Order(StringComparer.Ordinal)))
-            .Select(g => new DuplicateGroup(g.Key.Split('|').Distinct().ToArray(), g.Count(),
-                g.First().Select(x => $"{x.File}:{x.Lines[0]}").ToArray()))
-            .OrderByDescending(g => g.Windows)
-            .ToList();
 }

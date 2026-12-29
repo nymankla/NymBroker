@@ -19,7 +19,7 @@ node .claude/skills/code-health/scripts/summarize.js "$R"
 
 (PowerShell: `$env:NYMBROKER_CODE_HEALTH_REPORT = $R` first.) The test writes the report before asserting, so it is there even when the gate fails. `NYMBROKER_CODE_HEALTH_SUMMARY=<file>` appends the Markdown summary CI puts in the job summary.
 
-What counts as production code, and how `#if` and generated files are treated: [docs/architecture.md#code-health](../../../docs/architecture.md#code-health). The report has every method, including property code that isn't trivial (`lines`, `cc`, `cognitive`, `nesting`, `parameters`, `awaits`, `file:line`, and the `id` that an exception refers to), type (lines, members, fields, largest constructor), file (lines, code lines), duplicated 10-line block across production files, and code that could not be measured (`unmeasured`).
+What counts as production code, and how `#if` and generated files are treated: [docs/architecture.md#code-health](../../../docs/architecture.md#code-health). The report has every method, including property code that isn't trivial (`lines`, `cc`, `cognitive`, `nesting`, `parameters`, `awaits`, `file:line`, and the `id` that an exception refers to), type (lines, members, fields, largest constructor), file (lines, code lines), duplicated block of 10 or more code lines in production code (`lines`, and `locations` with the range of each copy), and code that could not be measured (`unmeasured`).
 
 ## 2. Judge
 
@@ -37,6 +37,7 @@ Report production code (Core, endpoints, stores, `shared/`) separately from `Nym
 | Gate at the acceptable band (Nov 2026) | 1144 | 30 (46 in an SQL exception) | 10 | 10 (`FileEndPoint.ProcessChannelAsync`) | 2 | 466 | 0.74 % |
 | `NymBrokerImpl` split (#259); partial classes added up (Dec 2026) | 1531 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 925 (`NymBrokerBuilder`; `NymBrokerImpl` 446) | 0.35 % |
 | `NymBrokerBuilder` split (#281) (Dec 2026) | 1568 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 662 (`SqliteEndPoint`; `NymBrokerBuilder` 496) | 0.34 % |
+| Property code measured (#336: 21 more methods, none near a limit); duplicates compared by tokens (#338: 0.34 % → 0.41 %, the same code) (Dec 2026) | 1592 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 557 (`SqliteEndPoint`) | 0.41 % |
 
 ## 3. Read before recommending
 

@@ -24,7 +24,7 @@ console.log('\n== PROD: largest types'); T.sort((a,b)=>b.lines-a.lines).slice(0,
 console.log('\n== PROD: largest files'); d.files.filter(prod).sort((a,b)=>b.code-a.code).slice(0,12).forEach(f=>console.log(`${String(f.code).padStart(5)}  ${f.file}`));
 console.log('\n== PROD: per-area'); const by={}; for(const m of P){(by[m.area]??={n:0,l:0,cog:0,hot:0}); by[m.area].n++; by[m.area].l+=m.lines; by[m.area].cog+=m.cognitive; if(m.cognitive>15)by[m.area].hot++;}
 Object.entries(by).sort((a,b)=>b[1].l-a[1].l).forEach(([k,v])=>console.log(`${k.padEnd(36)} methods ${String(v.n).padStart(4)}  avgLen ${(v.l/v.n).toFixed(1).padStart(5)}  avgCog ${(v.cog/v.n).toFixed(2).padStart(5)}  cog>15: ${v.hot}`));
-console.log('\n== Duplicate 10-line windows'); d.duplicates.forEach(g=>console.log(`${g.windows} windows: ${g.firstLines.join('  ,  ')}`));
+console.log(`\n== PROD: duplicated blocks (${d.duplicatedLines} lines, ${d.duplicationPercent.toFixed(2)} %)`); d.duplicates.forEach(b=>console.log(`${String(b.lines).padStart(4)} lines: ${b.locations.join('  =  ')}`));
 const TT = d.methods.filter(m=>m.area==='NymBroker.Tests');
 console.log('\n== TESTS: top 8 by length'); TT.sort((a,b)=>b.lines-a.lines).slice(0,8).forEach(m=>console.log(row(m)));
 console.log('\n== TEST files largest'); d.files.filter(f=>f.area==='NymBroker.Tests').sort((a,b)=>b.code-a.code).slice(0,8).forEach(f=>console.log(`${String(f.code).padStart(5)}  ${f.file}`));
