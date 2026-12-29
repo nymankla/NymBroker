@@ -56,7 +56,8 @@ internal sealed record CodeHealthReport(
     [property: JsonPropertyName("types")] IReadOnlyList<TypeMetrics> Types,
     [property: JsonPropertyName("files")] IReadOnlyList<FileMetrics> Files,
     [property: JsonPropertyName("duplicates")] IReadOnlyList<DuplicateGroup> Duplicates,
-    [property: JsonPropertyName("duplicatedLines")] int DuplicatedLines)
+    [property: JsonPropertyName("duplicatedLines")] int DuplicatedLines,
+    [property: JsonPropertyName("unmeasured")] IReadOnlyList<UnmeasuredCode> Unmeasured)
 {
     /// <summary>Production code lines (non-blank, non-comment) in the measured files.</summary>
     [JsonPropertyName("productionCodeLines")]
@@ -83,17 +84,13 @@ internal static class CodeMetrics
     public static string FindRepoRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "NymBroker.slnx")))
+            if (File.Exists(Path.Combine(dir.FullName, SourceScope.Solution)))
                 return dir.FullName;
-        throw new InvalidOperationException($"NymBroker.slnx not found above {AppContext.BaseDirectory}.");
+        throw new InvalidOperationException($"{SourceScope.Solution} not found above {AppContext.BaseDirectory}.");
     }
 
     public static CodeHealthReport Analyze(string root)
-        => Analyze(SourceFiles(root).Select(path =>
-        {
-            var file = Path.GetRelativePath(root, path).Replace('\\', '/');
-            return new Source(file, file.Split('/')[0], File.ReadAllText(path));
-        }));
+        => Analyze(SourceScope.Files(root).Select(file => new Source(file, file.Split('/')[0], File.ReadAllText(Path.Combine(root, file)))));
 
     /// <summary>One file to measure; <paramref name="Area"/> is its top-level folder.</summary>
     internal sealed record Source(string File, string Area, string Text)
@@ -108,6 +105,7 @@ internal static class CodeMetrics
         var types = new List<TypeDeclaration>();
         var files = new List<FileMetrics>();
         var windows = new Dictionary<string, List<Window>>();
+        var unmeasured = new List<UnmeasuredCode>();
 
         foreach (var source in sources)
         {
@@ -119,14 +117,15 @@ internal static class CodeMetrics
             if (IsProduction(area))
                 AddWindows(windows, rel, lines);
 
-            var syntaxRoot = CSharpSyntaxTree.ParseText(text).GetRoot();
+            var syntaxRoot = SourceScope.Parse(text);
+            unmeasured.AddRange(SourceScope.Unmeasured(syntaxRoot, rel, area));
             types.AddRange(MeasureDeclarations(syntaxRoot, source));
             methods.AddRange(MeasureMethods(syntaxRoot, source));
         }
 
         var duplicated = windows.Values.Where(v => v.Count > 1).SelectMany(v => v)
             .SelectMany(w => w.Lines.Select(line => (w.File, line))).Distinct().Count();
-        return new CodeHealthReport(methods, AddUpPartials(types), files, GroupDuplicates(windows), duplicated);
+        return new CodeHealthReport(methods, AddUpPartials(types), files, GroupDuplicates(windows), duplicated, unmeasured);
     }
 
     /// <summary>A run of <see cref="DuplicateWindow"/> code lines in one file, by their line numbers.</summary>
@@ -134,19 +133,12 @@ internal static class CodeMetrics
 
     /// <summary>Measures the methods in one source text (used by the analyzer's own tests).</summary>
     public static IReadOnlyList<MethodMetrics> MeasureMethods(string source, string project = "test")
-        => MeasureMethods(CSharpSyntaxTree.ParseText(source).GetRoot(), new Source($"{project}/Test.cs", project, source)).ToList();
+        => MeasureMethods(SourceScope.Parse(source), new Source($"{project}/Test.cs", project, source)).ToList();
 
     /// <summary>Measures the types in several source texts of one project (used by the analyzer's own tests).</summary>
     public static IReadOnlyList<TypeMetrics> MeasureTypes(params string[] sources)
         => AddUpPartials(sources.SelectMany((source, i) => MeasureDeclarations(
-            CSharpSyntaxTree.ParseText(source).GetRoot(), new Source($"test/Test{i}.cs", "test", source))));
-
-    private static IEnumerable<string> SourceFiles(string root)
-        => Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
-            // Matched on the path below root, so a root inside .claude/worktrees still works.
-            .Where(f => Path.GetRelativePath(root, f).Split(Path.DirectorySeparatorChar)
-                .SkipLast(1).All(d => d is not ("bin" or "obj" or ".claude" or ".git")))
-            .Order(StringComparer.Ordinal);
+            SourceScope.Parse(source), new Source($"test/Test{i}.cs", "test", source))));
 
     /// <summary>One declaration of a type. <paramref name="Type"/> is the same for the parts of a partial type, and only for them.</summary>
     private sealed record TypeDeclaration(string Type, TypeMetrics Metrics);

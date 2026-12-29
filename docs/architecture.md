@@ -131,6 +131,14 @@ The checklist for a change is in [CONTRIBUTING.md](../CONTRIBUTING.md#developmen
 
 Above "acceptable" is the warning band, and production code may not be in it: split the code. Ways out, in the order to try them: guard clauses and early returns for nesting; extract a well-named method for length and complexity; a small record (parameter object) for parameters that travel together; a new type per responsibility for size (more partial files don't help, they are added up); `shared/` or a base class for duplication.
 
+**What is measured.** The `.cs` files in the folders of the projects in `NymBroker.slnx`, and in `shared/`:
+
+- `shared/` is measured once, although it is compiled into several packages. Its duplication is therefore not counted.
+- Generated code (`bin/`, `obj/`) and files outside a project's folder are left out.
+- Conditional compilation is read as in the build that ships: Release, for the current .NET. A branch that this leaves out can't be measured, so an `#if` with such a branch in production code fails `ProductionCode_IsAllMeasured`, and so does a file that can't be parsed. In tests and samples it is only listed in the report (`unmeasured`).
+
+The projects themselves are not evaluated: asking MSBuild for the compile items of all projects takes much longer than the whole test, for the same list. Instead, `SourceScopeTests` compares the measured production files with those in the PDBs of the build, which name every file the compiler was given, so a file that is compiled but not measured, or the other way round, fails the test.
+
 A method is a method, constructor, operator or local function, and also property code: an accessor, or a property or indexer with `=>`, reported as `Name.get`. Property code is left out when it is trivial (under 5 lines and without a branch), so that hundreds of `=> _field` don't count as good methods. A lambda belongs to the method it is in; one in a field initializer is not measured.
 
 What each metric counts is pinned by small sources in `CodeMetricsTests` and `DuplicateFinderTests`, and the rules for exceptions in `CodeHealthGateTests`. They don't depend on the production code.

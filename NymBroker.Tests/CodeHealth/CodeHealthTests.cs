@@ -94,6 +94,17 @@ public sealed class CodeHealthTests
     }
 
     [Fact]
+    public void ProductionCode_IsAllMeasured()
+    {
+        var unmeasured = Report.Value.Unmeasured.Where(u => CodeMetrics.IsProduction(u.Area))
+            .Select(u => $"  {u.File}:{u.Line}: {u.Reason}").ToList();
+
+        Assert.True(unmeasured.Count == 0,
+            $"{unmeasured.Count} place(s) in production code are invisible to the code-health gate. Write the code without #if, " +
+            "or decide in SourceScope how to measure it (docs/architecture.md#code-health).\n" + string.Join("\n", unmeasured));
+    }
+
+    [Fact]
     public void ProductionIdentities_AreUnique()
     {
         // Otherwise an exception could cover a method or type that it was not written for.
@@ -141,7 +152,6 @@ public sealed class CodeHealthTests
         Assert.True(methods.Count > 500, $"Only {methods.Count} production methods found.");
         Assert.Contains(methods, m => m is { Type: "MessageProcessor", Name: "ProcessMessageAsync" });
         Assert.Contains(methods, m => m.Area == "shared");
-        Assert.DoesNotContain(Report.Value.Methods, m => m.File.Contains("/obj/", StringComparison.Ordinal));
         Assert.True(Report.Value.ProductionCodeLines > 5000, $"Only {Report.Value.ProductionCodeLines} production code lines found.");
     }
 
