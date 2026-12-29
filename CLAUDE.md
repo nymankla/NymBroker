@@ -86,4 +86,5 @@ Before saying a change is finished (`.claude/skills/finish-change` runs the mech
 - [ ] `CHANGELOG.md` → entry under `[Unreleased]` (Added / Changed / Fixed / Removed; mark breaking changes **Breaking** with the migration).
 - [ ] User-visible behaviour → `docs/` updated; public API or setup the client skills describe → `skills/*/SKILL.md` updated; the project's folder `CLAUDE.md` updated if its internals changed.
 - [ ] Samples that use the changed API still build (they are in the solution) and, for self-checking samples, still pass.
+- [ ] The diff reviewed with `code-review` before the commit (not needed when no code or configuration changed): real findings that the change caused are fixed, and the user is told about the rest.
 - [ ] Commit message explains why; `Fixes #NN` when it closes an issue. After pushing to `master`, tell the user what the next release needs (changelog, PublicAPI, version level).
