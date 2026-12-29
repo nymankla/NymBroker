@@ -122,14 +122,16 @@ The checklist for a change is in [CONTRIBUTING.md](../CONTRIBUTING.md#developmen
 | Metric | What it counts | Good | Acceptable (the gate) |
 |---|---|---|---|
 | Method lines | The declaration, signature to closing brace | 1–15 | 16–30 |
-| Cyclomatic complexity | 1 + each `if`, loop, `case`, switch arm, `catch`, `?:`, `&&`, `\|\|`, `??`, `?.` | 1–5 | 6–10 |
-| Cognitive complexity | Sonar-style: each branch or loop costs 1 plus its nesting depth; `else` and each run of `&&` / `\|\|` cost 1 | 1–5 | 6–15 |
+| Cyclomatic complexity | 1 + each `if`, loop, `case` (not `default`), switch expression arm (also `_`), `catch`, `?:`, `&&`, `\|\|`, `??`, `?.` | 1–5 | 6–10 |
+| Cognitive complexity | Sonar-style: each branch or loop costs 1 plus its nesting depth; `else` and each run of `&&` / `\|\|` cost 1. A lambda costs nothing itself, but what is in it is one level deeper | 1–5 | 6–15 |
 | Nesting | Deepest control-flow nesting; the method body is level 0, so an `if` in a loop is 2 | 1 | 2 |
 | Parameters | Declared parameters, not counting a `CancellationToken` | 0–3 | 4 |
 | Type size | Lines of one type; the files of a partial class are added up | < 200 | 200–500 |
-| Duplication | Production code lines inside a 10-line block that also appears elsewhere | 0 % | < 3 % |
+| Duplication | Production code lines inside a block of 10 code lines that occurs more than once, in several files or in one. Each line is counted once | 0 % | < 3 % |
 
 Above "acceptable" is the warning band, and production code may not be in it: split the code. Ways out, in the order to try them: guard clauses and early returns for nesting; extract a well-named method for length and complexity; a small record (parameter object) for parameters that travel together; a new type per responsibility for size (more partial files don't help, they are added up); `shared/` or a base class for duplication.
+
+What each metric counts is pinned by small sources in `CodeMetricsTests` and `DuplicateFinderTests`, which don't depend on the production code.
 
 Two rules are part of the metrics, not exceptions: a `CancellationToken` parameter is not counted (.NET requires one on every cancellable async method, so it says nothing about the design), and constructors are not gated on parameters (the DI container fills them).
 

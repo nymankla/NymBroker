@@ -171,30 +171,6 @@ public sealed class CodeHealthTests
     }
 
     [Fact]
-    public void TypeSize_AddsUpTheFilesOfAPartialClass()
-    {
-        const string part = """
-            namespace N;
-            partial class C
-            {
-                void M() { }
-            }
-            """;
-        const string others = """
-            namespace N;
-            partial class C<T>
-            {
-            }
-            class D { partial class C { } }
-            """;
-
-        var types = CodeMetrics.MeasureTypes(part, part, others);
-
-        Assert.Equal((8, 2, 2), types.Where(t => t.Declarations > 1).Select(t => (t.Lines, t.Methods, t.Declarations)).Single());
-        Assert.Equal(4, types.Count);   // C, C<T>, D and D.C
-    }
-
-    [Fact]
     public void ProductionCode_DuplicationStaysWithinLimit()
     {
         var report = Report.Value;
@@ -214,79 +190,6 @@ public sealed class CodeHealthTests
         Assert.Contains(methods, m => m.Area == "shared");
         Assert.DoesNotContain(Report.Value.Methods, m => m.File.Contains("/obj/", StringComparison.Ordinal));
         Assert.True(Report.Value.ProductionCodeLines > 5000, $"Only {Report.Value.ProductionCodeLines} production code lines found.");
-    }
-
-    [Fact]
-    public void Metrics_OfAKnownMethod()
-    {
-        const string source = """
-            class C
-            {
-                void M(int a, bool b)
-                {
-                    if (a > 0)
-                    {
-                        for (var i = 0; i < a; i++)
-                        {
-                            if (b && a > 1) { }
-                        }
-                    }
-                    else { }
-                }
-            }
-            """;
-
-        var m = Assert.Single(CodeMetrics.MeasureMethods(source));
-
-        Assert.Equal(("C", "M", 3), (m.Type, m.Name, m.Line));
-        Assert.Equal(11, m.Lines);
-        Assert.Equal(5, m.Cyclomatic);   // 1 + if + for + if + &&
-        Assert.Equal(8, m.Cognitive);    // if 1, for 2 (nested), inner if 3, && 1, else 1
-        Assert.Equal(3, m.Nesting);
-        Assert.Equal(2, m.Parameters);
-    }
-
-    [Fact]
-    public void Metrics_LocalFunctionsAndElseIf()
-    {
-        const string source = """
-            class C
-            {
-                int M(int a)
-                {
-                    if (a == 1) return 1;
-                    else if (a == 2) return 2;
-                    return Local(a);
-
-                    int Local(int x) => x > 0 ? x : -x;
-                }
-            }
-            """;
-
-        var methods = CodeMetrics.MeasureMethods(source);
-        var outer = Assert.Single(methods, m => m.Name == "M");
-        var local = Assert.Single(methods, m => m.Name == "local:Local");
-
-        Assert.Equal((3, 2), (outer.Cyclomatic, outer.Cognitive));   // the local function's ?: is not counted here
-        Assert.Equal((2, 1), (local.Cyclomatic, local.Cognitive));
-    }
-
-    [Fact]
-    public void Metrics_DoNotCountACancellationToken()
-    {
-        const string source = """
-            using System.Threading;
-            class C
-            {
-                void M(int a, string b, CancellationToken ct) { }
-                void N(int a, System.Threading.CancellationToken cancellationToken = default) { }
-            }
-            """;
-
-        var methods = CodeMetrics.MeasureMethods(source);
-
-        Assert.Equal(2, Assert.Single(methods, m => m.Name == "M").Parameters);
-        Assert.Equal(1, Assert.Single(methods, m => m.Name == "N").Parameters);
     }
 
     private static string Key(MethodMetrics m) => $"{m.Type}.{m.Name}";

@@ -86,17 +86,24 @@ internal static class CodeMetrics
     }
 
     public static CodeHealthReport Analyze(string root)
+        => Analyze(SourceFiles(root).Select(path =>
+        {
+            var file = Path.GetRelativePath(root, path).Replace('\\', '/');
+            return new Source(file, file.Split('/')[0], File.ReadAllText(path));
+        }));
+
+    /// <summary>One file to measure; <paramref name="Area"/> is its top-level folder.</summary>
+    internal sealed record Source(string File, string Area, string Text);
+
+    public static CodeHealthReport Analyze(IEnumerable<Source> sources)
     {
         var methods = new List<MethodMetrics>();
         var types = new List<TypeDeclaration>();
         var files = new List<FileMetrics>();
         var windows = new Dictionary<string, List<Window>>();
 
-        foreach (var path in SourceFiles(root))
+        foreach (var (rel, area, text) in sources)
         {
-            var rel = Path.GetRelativePath(root, path).Replace('\\', '/');
-            var area = rel.Split('/')[0];
-            var text = File.ReadAllText(path);
             var lines = text.Split('\n');
             files.Add(new FileMetrics(rel, area, lines.Length,
                 lines.Count(l => l.Trim() is { Length: > 0 } t && !t.StartsWith("//", StringComparison.Ordinal))));
