@@ -41,6 +41,7 @@ internal abstract class IdempotencyDialect(IdempotencyStatements sql)
     /// <summary>
     /// The result of a one-statement claim that returns <see cref="ClaimedCode"/>, <see cref="DuplicateCode"/> or
     /// <see cref="InProgressCode"/>. No row: the conflicting row vanished in between, so the transport retries (InProgress).
+    /// Any other code is a bug in the claim's SQL; read as InProgress, it would be retried without an error that says why.
     /// </summary>
     public static IdempotencyClaimResult FromCode(object? code) => code switch
     {
@@ -49,7 +50,8 @@ internal abstract class IdempotencyDialect(IdempotencyStatements sql)
         {
             ClaimedCode => IdempotencyClaimResult.Claimed,
             DuplicateCode => IdempotencyClaimResult.Duplicate,
-            _ => IdempotencyClaimResult.InProgress
+            InProgressCode => IdempotencyClaimResult.InProgress,
+            var unknown => throw new InvalidOperationException($"The idempotency claim returned the unknown code {unknown}.")
         }
     };
 }
