@@ -1,10 +1,13 @@
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using NymBroker.Core.Diagnostics;
 using NymBroker.Dashboard;
 using NymBroker.Dashboard.Metrics;
 
 namespace NymBroker.Tests.Dashboard;
 
+/// <summary>Not in parallel: the tests that start a collector measure on the broker's own meter, which other tests listen to.</summary>
+[Collection(ActivityListenerCollection.Name)]
 public sealed class DashboardMetricsTests
 {
     private static MetricCollector Collector(TimeSpan? history = null)
@@ -115,6 +118,32 @@ public sealed class DashboardMetricsTests
         Assert.Equal(1, collector.RecentFor("endpoint-0", 1).Received);
         Assert.Equal(0, collector.RecentFor("endpoint-399", 1).Received);
         Assert.Equal(400, collector.History()[0].Received);
+    }
+
+    // #304: the instruments were told apart by position and by "anything else is the age".
+    [Fact]
+    public void EachInstrument_EndsUpInItsOwnField()
+    {
+        using var collector = Collector();
+        collector.Start();
+        using var meter = new Meter("NymBroker");
+        foreach (var (name, amount) in new[]
+                 {
+                     ("nymbroker.messages.received", 1), ("nymbroker.messages.consumed", 2), ("nymbroker.messages.failed", 3),
+                     ("nymbroker.messages.dead_lettered", 4), ("nymbroker.messages.routed", 5), ("nymbroker.retries", 6),
+                     ("nymbroker.messages.duplicates", 7)
+                 })
+            meter.CreateCounter<long>(name).Add(amount);
+        meter.CreateHistogram<double>(MetricCollector.DurationInstrument).Record(5);
+        meter.CreateHistogram<double>(MetricCollector.AgeInstrument).Record(1000);
+
+        collector.Roll(1);
+
+        var point = collector.History()[0];
+        long[] counts = [point.Received, point.Consumed, point.Failed, point.DeadLettered, point.Routed, point.Retries, point.Duplicates];
+        Assert.Equal([1L, 2, 3, 4, 5, 6, 7], counts);
+        Assert.Equal(1000, point.MaxAgeSeconds);
+        Assert.InRange(point.P99Ms!.Value, 5, 6);   // the age isn't among the durations
     }
 
     [Fact]

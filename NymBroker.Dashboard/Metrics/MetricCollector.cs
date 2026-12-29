@@ -57,8 +57,8 @@ internal sealed class MetricCollector : IDisposable
     {
         if (_listener is not null) return;
         _listener = new MeterListener { InstrumentPublished = Subscribe };
-        _listener.SetMeasurementEventCallback<long>(static (instrument, value, tags, state) => ((Subscription)state!).OnLong(value, tags));
-        _listener.SetMeasurementEventCallback<double>(static (instrument, value, tags, state) => ((Subscription)state!).OnDouble(value));
+        _listener.SetMeasurementEventCallback<long>(static (instrument, value, tags, state) => (state as CounterSubscription)?.Add(value, tags));
+        _listener.SetMeasurementEventCallback<double>(static (instrument, value, tags, state) => (state as Action<double>)?.Invoke(value));
         _listener.Start();
     }
 
@@ -68,24 +68,17 @@ internal sealed class MetricCollector : IDisposable
     {
         if (!MeterNames.Contains(instrument.Meter.Name)) return;
         if (CounterInstruments.TryGetValue(instrument.Name, out var counter))
-            listener.EnableMeasurementEvents(instrument, new Subscription(this, counter, null));
-        else if (instrument.Name is DurationInstrument or AgeInstrument)
-            listener.EnableMeasurementEvents(instrument, new Subscription(this, null, instrument.Name));
+            listener.EnableMeasurementEvents(instrument, new CounterSubscription(this, counter));
+        else if (instrument.Name == DurationInstrument)
+            listener.EnableMeasurementEvents(instrument, (Action<double>)RecordDuration);
+        else if (instrument.Name == AgeInstrument)
+            listener.EnableMeasurementEvents(instrument, (Action<double>)RecordAge);
     }
 
-    /// <summary>What a measurement of one instrument is added to.</summary>
-    private sealed class Subscription(MetricCollector collector, Counter? counter, string? histogram)
+    /// <summary>The counter that an instrument's measurements are added to; a histogram's subscription is the method that records it.</summary>
+    private sealed class CounterSubscription(MetricCollector collector, Counter counter)
     {
-        public void OnLong(long value, ReadOnlySpan<KeyValuePair<string, object?>> tags)
-        {
-            if (counter is { } c) collector.Add(c, value, SourceOf(tags));
-        }
-
-        public void OnDouble(double value)
-        {
-            if (histogram == DurationInstrument) collector.RecordDuration(value);
-            else collector.RecordAge(value);
-        }
+        public void Add(long value, ReadOnlySpan<KeyValuePair<string, object?>> tags) => collector.Add(counter, value, SourceOf(tags));
     }
 
     private static string? SourceOf(ReadOnlySpan<KeyValuePair<string, object?>> tags)
@@ -137,14 +130,19 @@ internal sealed class MetricCollector : IDisposable
     /// <summary>Closes the current second: moves its counts into the history as the second ending at <paramref name="unixSecond"/>.</summary>
     public void Roll(long unixSecond)
     {
-        var counts = new long[CounterCount];
-        for (var i = 0; i < counts.Length; i++) counts[i] = Interlocked.Exchange(ref _current[i], 0);
         var histogram = new long[LogHistogram.BucketCount];
         _durations.DrainInto(histogram);
         var maxAge = BitConverter.Int64BitsToDouble(Interlocked.Exchange(ref _maxAgeBits, BitConverter.DoubleToInt64Bits(-1)));
 
-        var point = new MetricPoint(unixSecond, counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6],
-            LogHistogram.Percentile(histogram, 0.5), LogHistogram.Percentile(histogram, 0.99), maxAge < 0 ? null : maxAge);
+        var point = new MetricPoint(unixSecond,
+            Received: Take(Counter.Received),
+            Consumed: Take(Counter.Consumed),
+            Failed: Take(Counter.Failed),
+            DeadLettered: Take(Counter.DeadLettered),
+            Routed: Take(Counter.Routed),
+            Retries: Take(Counter.Retries),
+            Duplicates: Take(Counter.Duplicates),
+            P50Ms: LogHistogram.Percentile(histogram, 0.5), P99Ms: LogHistogram.Percentile(histogram, 0.99), MaxAgeSeconds: maxAge < 0 ? null : maxAge);
         var endpointPoints = DrainEndpoints(unixSecond);
 
         lock (_lock)
@@ -155,6 +153,9 @@ internal sealed class MetricCollector : IDisposable
                 EndpointRing(name).Add(endpointPoint);
         }
     }
+
+    /// <summary>The counter's value for the current second, which starts again from zero.</summary>
+    private long Take(Counter counter) => Interlocked.Exchange(ref _current[(int)counter], 0);
 
     private List<(string Name, EndpointPoint Point)> DrainEndpoints(long unixSecond)
     {

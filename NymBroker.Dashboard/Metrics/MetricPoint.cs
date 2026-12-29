@@ -1,6 +1,6 @@
 namespace NymBroker.Dashboard.Metrics;
 
-/// <summary>The broker counters the dashboard follows, in the order of <see cref="MetricCollector"/>'s accumulators.</summary>
+/// <summary>The broker counters the dashboard follows; the value is the index of <see cref="MetricCollector"/>'s accumulator.</summary>
 internal enum Counter
 {
     Received,
