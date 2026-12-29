@@ -100,6 +100,38 @@ public sealed class BoundedStopTests : IDisposable
         Assert.Empty(logger.Entries);
     }
 
+    // #325: a copy that came just as the queue was completed was dropped, and the log said that the queue was full.
+    [Fact]
+    public async Task WireTap_CopiesThatArriveDuringTheStop_AreQueuedOrGivenBack_NeverDropped()
+    {
+        const int rounds = 100;
+        var logger = new CapturingLogger<BackgroundWireTap>();
+        var sent = 0;
+        var tap = new BackgroundWireTap("Audit", 1_000_000, (_, _) => { Interlocked.Increment(ref sent); return Task.CompletedTask; }, logger) { StopTimeouts = Long };
+        var queued = 0;
+
+        for (var round = 0; round < rounds; round++)
+        {
+            tap.Start();
+            var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            // A thread of its own: it never waits, and the tests that run beside this one need the thread pool.
+            var writer = Task.Factory.StartNew(() =>
+            {
+                while (tap.TryEnqueue([1]))
+                {
+                    queued++;
+                    writing.TrySetResult();
+                }
+            }, Ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            await writing.Task.WaitAsync(Timeout, Ct);
+            await tap.StopAsync().WaitAsync(Timeout, Ct);
+            await writer.WaitAsync(Timeout, Ct);
+        }
+
+        Assert.Empty(logger.Entries);
+        Assert.Equal(queued, sent);
+    }
+
     [Fact]
     public async Task WireTap_AfterAnAbandonedSend_CanBeStartedAgain()
     {

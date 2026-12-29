@@ -37,8 +37,9 @@ internal sealed class BackgroundWireTap(string endpoint, int capacity, Func<byte
     }
 
     /// <summary>
-    /// Queues a copy. Returns false only when the tap is not running (the broker has not started), so the caller sends it
-    /// itself; a copy that does not fit because the queue is full is dropped, counted and logged, and true is returned.
+    /// Queues a copy. Returns false only when the tap is not running (the broker has not started, or is stopping), so the
+    /// caller sends it itself; a copy that does not fit because the queue is full is dropped, counted and logged, and true
+    /// is returned.
     /// </summary>
     public bool TryEnqueue(byte[] raw)
     {
@@ -51,6 +52,10 @@ internal sealed class BackgroundWireTap(string endpoint, int capacity, Func<byte
                 logger.LogInformation("Wire tap '{Endpoint}' is keeping up again", endpoint);
             return true;
         }
+
+        // The stop clears _sending before it completes the queue, so a write that failed for that reason sees it here (#325).
+        if (!ReferenceEquals(_sending, sending))
+            return false;
 
         NymBrokerDiagnostics.WireTapDropped.Add(1, new KeyValuePair<string, object?>("endpoint", endpoint));
         if (Interlocked.Exchange(ref sending.Dropping, 1) == 0)
