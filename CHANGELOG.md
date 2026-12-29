@@ -4,6 +4,8 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-29
+
 ### Changed
 
 - **Breaking:** a message that a `LeasedQueueListener` gives back unhandled has its own outcome, `QueueMessageOutcome.GivenBack` (#299). Before, it was a `RetryLater` whose `Error` was null, so an outcome that lacked the text by mistake would not have counted as an attempt. `RetryLater.Error` can no longer be null. Upgrade all NymBroker packages together: an older `NymBroker.Endpoint.SqlServer` with the new Core counts an attempt for a message that was given back. Migration, only for an endpoint of your own that derives from `LeasedQueueListener`: replace `RetryLater { Error: null }` with `GivenBack`, and add that case where you switch over the outcomes. Code that reads only `Message`, `Status` and `Error` needs no change.

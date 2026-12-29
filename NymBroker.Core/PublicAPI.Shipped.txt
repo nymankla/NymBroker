@@ -1115,13 +1115,10 @@ NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.QueueMessageOutcome(NymBroker.
 NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.QueueMessageOutcome(NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.RetryLater! value) -> void
 NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.RetryLater
 NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.RetryLater.<Clone>$() -> NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.RetryLater!
-NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.RetryLater.Deconstruct(out NymBroker.Core.Endpoint.Queue.QueueMessage! Message, out string? Error) -> void
 NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.RetryLater.Equals(NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.RetryLater? other) -> bool
-NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.RetryLater.Error.get -> string?
 NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.RetryLater.Error.init -> void
 NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.RetryLater.Message.get -> NymBroker.Core.Endpoint.Queue.QueueMessage!
 NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.RetryLater.Message.init -> void
-NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.RetryLater.RetryLater(NymBroker.Core.Endpoint.Queue.QueueMessage! Message, string? Error) -> void
 NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.Value.get -> object?
 override NymBroker.Core.Endpoint.ProcessResult.Completed.Equals(object? obj) -> bool
 override NymBroker.Core.Endpoint.ProcessResult.Completed.GetHashCode() -> int
@@ -1166,3 +1163,19 @@ const NymBroker.Core.Endpoint.DeadLetterReasons.RouteDeliveryFailed = "RouteDeli
 NymBroker.Core.PubSub.ITopicBuilder<T>.WhenFrom(string! sourceEndpoint) -> NymBroker.Core.PubSub.ITopicBuilder<T!>!
 NymBroker.Core.PubSub.ITopicBuilder<T>.WhenNotFrom(string! sourceEndpoint) -> NymBroker.Core.PubSub.ITopicBuilder<T!>!
 const NymBroker.Core.Endpoint.DeadLetterReasons.PayloadDeserializationFailed = "PayloadDeserializationFailed" -> string!
+NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.RetryLater.Deconstruct(out NymBroker.Core.Endpoint.Queue.QueueMessage! Message, out string! Error) -> void
+NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.RetryLater.Error.get -> string!
+NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.RetryLater.RetryLater(NymBroker.Core.Endpoint.Queue.QueueMessage! Message, string! Error) -> void
+NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack
+NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack.<Clone>$() -> NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack!
+NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack.GivenBack(NymBroker.Core.Endpoint.Queue.QueueMessage! Message) -> void
+NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack.Deconstruct(out NymBroker.Core.Endpoint.Queue.QueueMessage! Message) -> void
+NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack.Equals(NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack? other) -> bool
+NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack.Message.get -> NymBroker.Core.Endpoint.Queue.QueueMessage!
+NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack.Message.init -> void
+NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.QueueMessageOutcome(NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack! value) -> void
+override NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack.Equals(object? obj) -> bool
+override NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack.GetHashCode() -> int
+override NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack.ToString() -> string!
+static NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack.operator !=(NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack? left, NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack? right) -> bool
+static NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack.operator ==(NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack? left, NymBroker.Core.Endpoint.Queue.QueueMessageOutcome.GivenBack? right) -> bool
