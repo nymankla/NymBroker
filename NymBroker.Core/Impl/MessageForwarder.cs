@@ -32,7 +32,7 @@ internal sealed partial class MessageForwarder(
         if ((routeFailure ?? topicFailure) is not { } failure) return ProcessResult.Completed.Instance;
 
         run.RecordFailure(failure.Exception);
-        return await deadLetters.SettleFailureAsync(DeadLetterHandler.SettlementFor(run, retryOff: false), raw, run, failure, ct) ?? ProcessResult.Completed.Instance;
+        return await deadLetters.SettleFailureAsync(DeadLetterHandler.SettlementFor(run, retryOff: false), raw, run, failure, ct);
     }
 
     /// <summary>Sends a copy to every matched route's destination; returns the first failure (null if none), each one logged.</summary>

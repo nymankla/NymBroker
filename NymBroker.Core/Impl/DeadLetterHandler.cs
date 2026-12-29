@@ -39,10 +39,10 @@ internal sealed class DeadLetterHandler(
     }
 
     /// <summary>
-    /// The result for a failure settled as <paramref name="settlement"/>; null when the broker posted it to its
+    /// The result for a failure settled as <paramref name="settlement"/>: Completed when the broker posted it to its
     /// dead-letter endpoint or none is configured.
     /// </summary>
-    public async Task<ProcessResult?> SettleFailureAsync(FailureSettlement settlement, byte[] raw, ProcessingRun run,
+    public async Task<ProcessResult> SettleFailureAsync(FailureSettlement settlement, byte[] raw, ProcessingRun run,
         DeadLetterCause cause, CancellationToken ct) => settlement switch
         {
             FailureSettlement.EndpointDeadLetters => NativeDeadLetter(run, cause),
@@ -87,7 +87,7 @@ internal sealed class DeadLetterHandler(
             return NativeDeadLetter(run, cause);
         }
 
-        return await TryPostToDeadLetterAsync(raw, run, cause, ct) ?? ProcessResult.Completed.Instance;
+        return await TryPostToDeadLetterAsync(raw, run, cause, ct);
     }
 
     private static void RecordDeadLettered(string reason, string? sourceEndpoint, string mode)
@@ -99,14 +99,14 @@ internal sealed class DeadLetterHandler(
         });
 
     /// <summary>
-    /// Returns null when the message is done with: posted, or dropped (logged) because no dead-letter endpoint is
+    /// Returns Completed when the message is done with: posted, or dropped (logged) because no dead-letter endpoint is
     /// configured; both mark the run dead-lettered. Otherwise the Retry that keeps it.
     /// </summary>
-    private async Task<ProcessResult?> TryPostToDeadLetterAsync(byte[] raw, ProcessingRun run, DeadLetterCause cause, CancellationToken ct)
+    private async Task<ProcessResult> TryPostToDeadLetterAsync(byte[] raw, ProcessingRun run, DeadLetterCause cause, CancellationToken ct)
     {
-        var retry = await PostToDeadLetterEndpointAsync(raw, run, cause, ct);
-        if (retry is null) run.MarkDeadLettered();
-        return retry;
+        var result = await PostToDeadLetterEndpointAsync(raw, run, cause, ct);
+        if (result is ProcessResult.Completed) run.MarkDeadLettered();
+        return result;
     }
 
     /// <summary>The received envelope with its <c>deadLetter</c> block, encrypted if it was put together from encrypted parts.</summary>
@@ -118,15 +118,15 @@ internal sealed class DeadLetterHandler(
         return run.PartsWereProtected ? protection.Protect(endpoints.DeadLetterName!, envelope) : envelope;
     }
 
-    /// <summary>Posts to the broker's dead-letter endpoint, or drops when none is configured: null. Otherwise the Retry that keeps it.</summary>
-    private async Task<ProcessResult?> PostToDeadLetterEndpointAsync(byte[] raw, ProcessingRun run, DeadLetterCause cause, CancellationToken ct)
+    /// <summary>Posts to the broker's dead-letter endpoint, or drops when none is configured: Completed. Otherwise the Retry that keeps it.</summary>
+    private async Task<ProcessResult> PostToDeadLetterEndpointAsync(byte[] raw, ProcessingRun run, DeadLetterCause cause, CancellationToken ct)
     {
         var sourceEndpoint = run.Source;
         if (endpoints.DeadLetterName == null)
         {
             logger.LogWarning("A message from {Source} is dropped, because no dead-letter endpoint is configured ({Reason}: {Description})",
                 sourceEndpoint, cause.Reason, cause.Description);
-            return null;
+            return ProcessResult.Completed.Instance;
         }
         if (!endpoints.TryGetValue(endpoints.DeadLetterName, out var dlq))
         {
@@ -139,7 +139,7 @@ internal sealed class DeadLetterHandler(
             await sender.SendAsync(endpoints.DeadLetterName, dlq, CreateDeadLetter(raw, run, cause), ct);
             RecordDeadLettered(cause.Reason, sourceEndpoint, "broker");
             logger.LogWarning("Message dead-lettered to endpoint '{Endpoint}' ({Reason}: {Description})", endpoints.DeadLetterName, cause.Reason, cause.Description);
-            return null;
+            return ProcessResult.Completed.Instance;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
