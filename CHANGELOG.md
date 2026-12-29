@@ -18,6 +18,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 - A lease in SQLite could be up to a second shorter than `LeaseTimeout`, for the endpoint and the idempotency store (#324). With a timeout of 1 or 2 seconds, two listeners could handle the same message at the same time. A lease is now at least as long as configured, and less than a second longer.
 - A copy for a background wire tap that arrived just as the broker stopped was dropped, with a warning that the tap's queue was full (#325). It is now sent inline.
 - A scheduled action that ignored its cancellation token and never ended kept the broker from stopping (#322). The listeners were not stopped either, so the broker went on taking messages, and a failed start did not report its error. The broker now waits up to 30 seconds after the cancellation, then logs a warning and goes on.
+- The database idempotency stores treated a message whose row has an unknown status as being handled elsewhere, so it was retried without an error that says why (#326). The claim now throws. It takes a table without NymBroker's `CHECK` constraint, or a newer version that adds a status.
 
 ## [0.37.0] - 2026-12-26
 

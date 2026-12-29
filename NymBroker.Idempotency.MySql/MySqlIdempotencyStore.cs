@@ -90,9 +90,6 @@ public sealed class MySqlIdempotencyStore : IExpiringIdempotencyStore, ITransact
         }
 
         private static IdempotencyClaimResult ToClaimResult(DbDataReader reader)
-        {
-            if (reader.GetInt64(1) == 1) return IdempotencyClaimResult.Claimed;
-            return reader.GetInt32(0) == MySqlIdempotencySql.Completed ? IdempotencyClaimResult.Duplicate : IdempotencyClaimResult.InProgress;
-        }
+            => reader.GetInt64(1) == 1 ? IdempotencyClaimResult.Claimed : FromStatus(reader.GetInt64(0));
     }
 }

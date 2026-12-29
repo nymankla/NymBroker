@@ -7,8 +7,8 @@ namespace NymBroker.Idempotency.Postgres;
 
 internal static class PostgresIdempotencySql
 {
-    internal const short InProgress = 1;
-    internal const short Completed = 2;
+    internal const short InProgress = IdempotencyDialect.InProgressStatus;
+    internal const short Completed = IdempotencyDialect.CompletedStatus;
 
     internal static string QuoteQualifiedIdentifier(string identifier) => PostgresIdentifier.QuoteQualified(identifier);
 
@@ -64,7 +64,7 @@ internal static class PostgresIdempotencySql
             )
             SELECT outcome FROM claimed
             UNION ALL
-            SELECT CASE WHEN status = {Completed} THEN {DuplicateResult} ELSE {InProgressResult} END
+            SELECT CASE status WHEN {Completed} THEN {DuplicateResult} WHEN {InProgress} THEN {InProgressResult} ELSE {IdempotencyDialect.UnknownStatusCode} END
             FROM {table}
             WHERE message_id = @id AND expires_at_utc > NOW() AND NOT EXISTS (SELECT 1 FROM claimed)
             LIMIT 1;

@@ -43,6 +43,9 @@ public abstract class IdempotencyStoreContractTests : IAsyncLifetime
     /// <summary>An open connection to the shared database, as the application's consumer would use (<see cref="IInbox"/>).</summary>
     protected abstract Task<DbConnection> OpenSharedConnectionAsync();
 
+    /// <summary>Lets the connection write any status to <see cref="TableName"/>, which the table's CHECK constraint forbids.</summary>
+    protected abstract string AllowAnyStatusSql { get; }
+
     private readonly List<IExpiringIdempotencyStore> _stores = [];
 
     /// <summary>A store disposed with the test; one hour TTL and five minute lease unless given.</summary>
@@ -92,6 +95,25 @@ public abstract class IdempotencyStoreContractTests : IAsyncLifetime
         await store.CompleteAsync(id, Ct);   // e.g. the lease expired and cleanup removed the claim
 
         Assert.Equal(IdempotencyClaimResult.Duplicate, await store.TryClaimAsync(id, Ct));
+    }
+
+    // #326: an unknown status was read as InProgress, so the message was retried without an error that says why.
+    [Fact]
+    public async Task Claim_TheRowHasAnUnknownStatus_Throws()
+    {
+        RequireDatabase();
+        var store = Store(shared: true);
+        var id = Guid.NewGuid();
+        await store.TryClaimAsync(id, Ct);
+        await using (var connection = await OpenSharedConnectionAsync())
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = $"{AllowAnyStatusSql}; UPDATE {TableName} SET status = 3;";
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(async () => await store.TryClaimAsync(id, Ct));
+        Assert.Contains("does not know", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

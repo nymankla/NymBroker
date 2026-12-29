@@ -74,9 +74,9 @@ public sealed class SqliteIdempotencyStore : IExpiringIdempotencyStore, ITransac
                 return IdempotencyClaimResult.Claimed;
 
             await using var statusCommand = Command(connection, existingStatusSql, messageId);
-            return Convert.ToInt64(await statusCommand.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture) == SqliteIdempotencySql.Completed
-                ? IdempotencyClaimResult.Duplicate
-                : IdempotencyClaimResult.InProgress;
+            return await statusCommand.ExecuteScalarAsync(ct) is { } status
+                ? FromStatus(Convert.ToInt64(status, CultureInfo.InvariantCulture))
+                : IdempotencyClaimResult.InProgress;   // the row expired or vanished in between: let the transport retry
         }
     }
 }
