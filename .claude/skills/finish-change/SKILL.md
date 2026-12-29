@@ -41,7 +41,7 @@ What usually fails, and the fix (never the workaround):
 
 ## 3. Review the change
 
-When the gate passes and the points above are done, run the built-in `code-review` skill with `--include-nits` on the diff, before the commit. Skip it only when no code or configuration changed, and say so.
+When the gate passes and the points above are done, run the built-in `code-review high` skill with `--include-nits` on the diff, before the commit. Skip it only when no code or configuration changed, and say so.
 
 - **Check each finding in the code** before you act on it; a review can be wrong. Fix the real ones that this change caused, nits too when the fix is small.
 - **After a fix, run the gate again**, and review again if the fix changed behaviour.
