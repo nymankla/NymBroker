@@ -379,7 +379,7 @@ internal sealed class MessageProcessor(
             run.RecordFailure(ex);
             var settlement = DeadLetterHandler.SettlementFor(run, retryOff: !consumers.RetriesOnFailure(messageType));
             logger.LogError(ex, "Consumer failed for message type {MessageType} — {NextStep}", messageType.Name, DeadLetterHandler.NextStep(settlement));
-            return await deadLetters.SettleFailureAsync(settlement, raw, run, DeadLetterCause.Of(ex is ConsumerTimeoutException ? DeadLetterReasons.ConsumerTimedOut : DeadLetterReasons.ConsumerFailed, ex), ct) ?? ProcessResult.Completed.Instance;
+            return await deadLetters.SettleFailureAsync(settlement, raw, run, DeadLetterCause.Of(ex is ConsumerTimeoutException ? DeadLetterReasons.ConsumerTimedOut : DeadLetterReasons.ConsumerFailed, ex), ct);
         }
     }
 
