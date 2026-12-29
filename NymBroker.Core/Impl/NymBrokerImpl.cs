@@ -7,7 +7,6 @@ using NymBroker.Core.Endpoint;
 using NymBroker.Core.Factory;
 using NymBroker.Core.Filter;
 using NymBroker.Core.Idempotency;
-using NymBroker.Core.Message;
 using NymBroker.Core.Protection;
 using NymBroker.Core.PubSub;
 using NymBroker.Core.Resilience;
@@ -69,7 +68,7 @@ internal sealed partial class NymBrokerImpl : INymBroker
         Type messageType,
         string serviceKey,
         ConsumerSettings? settings = null,
-        Func<IMessageConsumer, object, IMessageContext, CancellationToken, Task>? dispatcher = null)
+        ConsumerCall? dispatcher = null)
     {
         _messageTypes.Register(messageType);
         _parts.Consumers.Register(messageType, serviceKey, settings ?? ConsumerSettings.Default, dispatcher);

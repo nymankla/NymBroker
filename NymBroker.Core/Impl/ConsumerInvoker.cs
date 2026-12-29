@@ -1,13 +1,9 @@
-using System.Collections.Immutable;
 using Microsoft.Extensions.Logging;
 using NymBroker.Core.Consume;
 using NymBroker.Core.Message;
 using NymBroker.Core.Resilience;
 
 namespace NymBroker.Core.Impl;
-
-/// <summary>A consumer's timeout and circuit breaker (#134) and its rate and concurrency limit (#136), shared by every message type it consumes.</summary>
-internal sealed record ConsumerResilience(string Consumer, TimeSpan? Timeout, CircuitBreaker? Breaker, ThrottleGate? Throttle = null);
 
 /// <summary>Raised by the broker when a consumer passes its <see cref="ConsumerOptions.Timeout"/>; settled with reason <c>ConsumerTimedOut</c>.</summary>
 internal sealed class ConsumerTimeoutException(string message, Exception innerException) : TimeoutException(message, innerException);
@@ -16,49 +12,29 @@ internal sealed class ConsumerTimeoutException(string message, Exception innerEx
 /// <param name="logger">The broker's logger: the log category stays the broker's, because applications filter on it.</param>
 internal sealed partial class ConsumerInvoker(ConsumerDispatcher consumers, ILogger logger)
 {
-    // Message types whose consumer was registered with RetryOnFailure = false.
-    private ImmutableHashSet<Type> _noRetryMessageTypes = ImmutableHashSet<Type>.Empty;
-
-    // Message types whose consumer has a timeout, a circuit breaker or a limit. Read for every consumed message.
-    private ImmutableDictionary<Type, ConsumerResilience> _consumerResilience = ImmutableDictionary<Type, ConsumerResilience>.Empty;
-
     /// <summary>
     /// How long a stop waits for a running consumer that has a timeout, after cancelling its token: long enough to finish
     /// or clean up, so the message is settled instead of redelivered. Settable for the tests.
     /// </summary>
     public TimeSpan StopGrace { get; set; } = TimeSpan.FromSeconds(5);
 
-    public IEnumerable<(Type MessageType, string ServiceKey)> Registrations => consumers.Registrations;
+    /// <summary>The consumer of each message type that has one.</summary>
+    public IEnumerable<RegisteredConsumer> Registrations => consumers.Registrations;
 
-    public bool HasConsumer(Type messageType) => consumers.HasConsumer(messageType);
-
-    /// <summary>A message its consumer failed on may be redelivered (<see cref="ConsumerOptions.RetryOnFailure"/>).</summary>
-    public bool RetriesOnFailure(Type messageType) => !_noRetryMessageTypes.Contains(messageType);
-
-    /// <summary>The consumer's timeout, breaker and limits for a message type, if it has any.</summary>
-    public ConsumerResilience? ResilienceFor(Type messageType) => _consumerResilience.GetValueOrDefault(messageType);
+    /// <summary>The consumer registered for exactly <paramref name="messageType"/>, or null.</summary>
+    public RegisteredConsumer? Find(Type messageType) => consumers.Find(messageType);
 
     /// <summary>Registers the consumer of a message type (configuration time).</summary>
-    /// <param name="dispatcher">Calls the consumer; null = a call built by reflection.</param>
-    public void Register(Type messageType, string serviceKey, ConsumerSettings settings, Func<IMessageConsumer, object, IMessageContext, CancellationToken, Task>? dispatcher)
-    {
-        if (dispatcher is null)
-            consumers.RegisterConsumer(messageType, serviceKey);
-        else
-            consumers.RegisterConsumerWithDispatcher(messageType, serviceKey, dispatcher);
-        if (!settings.RetryOnFailure)
-            ImmutableInterlocked.Update(ref _noRetryMessageTypes, types => types.Add(messageType));
-        RegisterResilience(messageType, serviceKey, settings);
-    }
+    /// <param name="call">Calls the consumer; null = a call built by reflection.</param>
+    public void Register(Type messageType, string serviceKey, ConsumerSettings settings, ConsumerCall? call)
+        => consumers.Register(new RegisteredConsumer(messageType, serviceKey, call, settings.RetryOnFailure, ResilienceOf(serviceKey, settings)));
 
-    /// <summary>Gives the consumer of a message type its timeout, breaker and limits, if it has any.</summary>
-    private void RegisterResilience(Type messageType, string serviceKey, ConsumerSettings settings)
+    /// <summary>The consumer's timeout, breaker and limits. Created once per consumer and broker, so its message types share their state.</summary>
+    private ConsumerResilience ResilienceOf(string serviceKey, ConsumerSettings settings)
     {
-        if (!settings.HasResilience) return;
-
-        // One breaker per consumer, created per broker, so the message types of one consumer share its state.
-        var resilience = _consumerResilience.Values.FirstOrDefault(r => r.Consumer == serviceKey) ?? CreateResilience(serviceKey, settings);
-        ImmutableInterlocked.Update(ref _consumerResilience, static (registry, add) => registry.SetItem(add.Type, add.Resilience), (Type: messageType, Resilience: resilience));
+        if (!settings.HasResilience) return ConsumerResilience.None;
+        var sameConsumer = consumers.Registrations.FirstOrDefault(c => c.ServiceKey == serviceKey && c.Resilience != ConsumerResilience.None);
+        return sameConsumer?.Resilience ?? CreateResilience(serviceKey, settings);
     }
 
     private ConsumerResilience CreateResilience(string consumer, ConsumerSettings settings)
@@ -66,7 +42,7 @@ internal sealed partial class ConsumerInvoker(ConsumerDispatcher consumers, ILog
         CircuitBreaker? breaker = null;
         if (settings.CircuitBreaker is { } options)
             breaker = new CircuitBreaker(options, consumer) { StateChanged = state => LogCircuitStateChanged(consumer, state, options.BreakDuration) };
-        return new ConsumerResilience(consumer, settings.Timeout, breaker,
+        return new ConsumerResilience(settings.Timeout, breaker,
             ThrottleGate.For("consumer", consumer, settings.RateLimit, settings.ConcurrencyLimit));
     }
 
@@ -76,27 +52,23 @@ internal sealed partial class ConsumerInvoker(ConsumerDispatcher consumers, ILog
     /// would be redelivered at once and use up its delivery count. Only the stop token's cancellation ends a wait; the
     /// timeout counts only the call itself.
     /// </summary>
-    public async Task InvokeAsync(Type messageType, object message, IMessageContext context, CancellationToken ct)
+    public async Task InvokeAsync(RegisteredConsumer consumer, object message, IMessageContext context, CancellationToken ct)
     {
-        if (!_consumerResilience.TryGetValue(messageType, out var resilience))
-        {
-            await consumers.DispatchAsync(messageType, message, context, ct);
-            return;
-        }
-        if (resilience.Breaker is not null)
-            await DispatchThroughBreakerAsync(resilience, messageType, message, context, ct);
+        if (ReferenceEquals(consumer.Resilience, ConsumerResilience.None))
+            await consumers.DispatchAsync(consumer, message, context, ct);
+        else if (consumer.Resilience.Breaker is { } breaker)
+            await DispatchThroughBreakerAsync(breaker, consumer, message, context, ct);
         else
-            await DispatchThrottledAsync(resilience, messageType, message, context, ct);
+            await DispatchThrottledAsync(consumer, message, context, ct);
     }
 
-    private async Task DispatchThroughBreakerAsync(ConsumerResilience resilience, Type messageType, object message, IMessageContext context, CancellationToken ct)
+    private async Task DispatchThroughBreakerAsync(CircuitBreaker breaker, RegisteredConsumer consumer, object message, IMessageContext context, CancellationToken ct)
     {
-        var breaker = resilience.Breaker!;
         var (permit, waited) = await breaker.WaitForPermitAsync(ct);
-        if (waited) LogReleasedByCircuit(resilience.Consumer, messageType.Name);
+        if (waited) LogReleasedByCircuit(consumer.ServiceKey, consumer.MessageType.Name);
         try
         {
-            await DispatchThrottledAsync(resilience, messageType, message, context, ct);
+            await DispatchThrottledAsync(consumer, message, context, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -115,15 +87,15 @@ internal sealed partial class ConsumerInvoker(ConsumerDispatcher consumers, ILog
     /// Waits for a concurrency slot and a rate permit, then calls the consumer. The slot is freed when the broker is done
     /// with the call, so a timed-out call that keeps running in the background no longer counts.
     /// </summary>
-    private async Task DispatchThrottledAsync(ConsumerResilience resilience, Type messageType, object message, IMessageContext context, CancellationToken ct)
+    private async Task DispatchThrottledAsync(RegisteredConsumer consumer, object message, IMessageContext context, CancellationToken ct)
     {
-        if (resilience.Throttle is not { } throttle)
+        if (consumer.Resilience.Throttle is not { } throttle)
         {
-            await DispatchWithinTimeoutAsync(resilience, messageType, message, context, ct);
+            await DispatchWithinTimeoutAsync(consumer, message, context, ct);
             return;
         }
         using var lease = await throttle.EnterAsync(1, ct);
-        await DispatchWithinTimeoutAsync(resilience, messageType, message, context, ct);
+        await DispatchWithinTimeoutAsync(consumer, message, context, ct);
     }
 
     /// <summary>
@@ -131,11 +103,11 @@ internal sealed partial class ConsumerInvoker(ConsumerDispatcher consumers, ILog
     /// after <see cref="StopGrace"/> at a stop, so a consumer that ignores its token cannot hold the listener; its
     /// task is observed and what it does later is logged.
     /// </summary>
-    private async Task DispatchWithinTimeoutAsync(ConsumerResilience resilience, Type messageType, object message, IMessageContext context, CancellationToken ct)
+    private async Task DispatchWithinTimeoutAsync(RegisteredConsumer consumer, object message, IMessageContext context, CancellationToken ct)
     {
-        if (resilience.Timeout is not { } timeout)
+        if (consumer.Resilience.Timeout is not { } timeout)
         {
-            await consumers.DispatchAsync(messageType, message, context, ct);
+            await consumers.DispatchAsync(consumer, message, context, ct);
             return;
         }
 
@@ -143,7 +115,7 @@ internal sealed partial class ConsumerInvoker(ConsumerDispatcher consumers, ILog
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
         using var stopWaiting = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token);
         using var graceOnStop = ct.Register(() => stopWaiting.CancelAfter(StopGrace));
-        var call = consumers.DispatchAsync(messageType, message, context, linked.Token);
+        var call = consumers.DispatchAsync(consumer, message, context, linked.Token);
         try
         {
             await call.WaitAsync(stopWaiting.Token);
@@ -151,14 +123,14 @@ internal sealed partial class ConsumerInvoker(ConsumerDispatcher consumers, ILog
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // Otherwise the consumer itself ended cancelled within the grace.
-            if (stopWaiting.IsCancellationRequested) ObserveAbandonedCall(call, resilience.Consumer, messageType, "shutdown");
+            if (stopWaiting.IsCancellationRequested) ObserveAbandonedCall(call, consumer.ServiceKey, consumer.MessageType, "shutdown");
             throw;
         }
         catch (OperationCanceledException ex) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
         {
-            ObserveAbandonedCall(call, resilience.Consumer, messageType, "timeout");
-            ResilienceDiagnostics.ConsumerTimeouts.Add(1, new KeyValuePair<string, object?>("consumer", resilience.Consumer));
-            throw new ConsumerTimeoutException($"Consumer '{resilience.Consumer}' did not finish within its timeout of {timeout}.", ex);
+            ObserveAbandonedCall(call, consumer.ServiceKey, consumer.MessageType, "timeout");
+            ResilienceDiagnostics.ConsumerTimeouts.Add(1, new KeyValuePair<string, object?>("consumer", consumer.ServiceKey));
+            throw new ConsumerTimeoutException($"Consumer '{consumer.ServiceKey}' did not finish within its timeout of {timeout}.", ex);
         }
     }
 

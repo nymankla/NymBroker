@@ -87,18 +87,18 @@ internal sealed class BrokerDescriber(BrokerComponents parts)
         Subscribers = [.. topic.SubscriberDispatchers.Select(s => s.SubscriberType.Name)]
     };
 
-    private ConsumerDescription DescribeConsumer((Type MessageType, string ServiceKey) registration)
+    private static ConsumerDescription DescribeConsumer(RegisteredConsumer registration)
     {
-        var resilience = parts.Consumers.ResilienceFor(registration.MessageType);
+        var resilience = registration.Resilience;
         return new()
         {
             MessageType = TypeName(registration.MessageType),
             Consumer = registration.ServiceKey,
-            RetryOnFailure = parts.Consumers.RetriesOnFailure(registration.MessageType),
-            Timeout = resilience?.Timeout,
-            CircuitState = resilience?.Breaker?.State,
-            RateLimit = resilience?.Throttle?.RateLimit?.ToString(),
-            ConcurrencyLimit = resilience?.Throttle?.ConcurrencyLimit
+            RetryOnFailure = registration.RetryOnFailure,
+            Timeout = resilience.Timeout,
+            CircuitState = resilience.Breaker?.State,
+            RateLimit = resilience.Throttle?.RateLimit?.ToString(),
+            ConcurrencyLimit = resilience.Throttle?.ConcurrencyLimit
         };
     }
 
