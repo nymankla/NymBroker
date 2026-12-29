@@ -32,6 +32,45 @@ public sealed class ScheduledActionRunnerTests
     }
 
     [Fact]
+    public async Task Stop_CancelsEveryAction_BeforeItWaitsForOne()
+    {
+        var secondCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var started = new SemaphoreSlim(0);
+        _runner.Add(Interval, async _ => { started.Release(); await secondCancelled.Task; });
+        _runner.Add(Interval, async token =>
+        {
+            started.Release();
+            try { await Task.Delay(System.Threading.Timeout.Infinite, token); }
+            finally { secondCancelled.TrySetResult(); }
+        });
+        _runner.Start(CancellationToken.None);
+        for (var i = 0; i < 2; i++) Assert.True(await started.WaitAsync(Timeout, Ct));
+
+        await _runner.StopAsync().WaitAsync(Timeout, Ct);
+    }
+
+    [Fact]
+    public async Task Stop_ACancellationCallbackThatThrows_IsLogged_AndTheStopStillWaitsForTheAction()
+    {
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = false;
+        _runner.Add(Interval, async token =>
+        {
+            await using var callback = token.Register(() => throw new InvalidOperationException("callback failed"));
+            running.TrySetResult();
+            try { await Task.Delay(System.Threading.Timeout.Infinite, token); }
+            finally { await Task.Delay(50, CancellationToken.None); finished = true; }
+        });
+        _runner.Start(CancellationToken.None);
+        await running.Task.WaitAsync(Timeout, Ct);
+
+        await _runner.StopAsync().WaitAsync(Timeout, Ct);
+
+        Assert.True(finished);
+        Assert.Contains(_logger.Entries, e => e.Level == LogLevel.Error);
+    }
+
+    [Fact]
     public async Task ActionAddedWhileRunning_StartsAtOnce()
     {
         using var runs = new SemaphoreSlim(0);

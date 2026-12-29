@@ -116,8 +116,8 @@ internal sealed class ScheduledActionRunner(ILogger logger)
             _active = null;
         }
 
-        foreach (var handle in handles)
-            await handle.DisposeAsync();
+        // Cancels all of them before it waits for any.
+        await Task.WhenAll(handles.Select(handle => handle.DisposeAsync().AsTask()));
     }
 
     /// <summary>The registered actions as they are now, with their next run after <paramref name="now"/>.</summary>
