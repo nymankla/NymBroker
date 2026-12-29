@@ -24,13 +24,17 @@ internal static class SqliteIdempotencySql
             """;
     }
 
+    /// <summary>
+    /// Takes a new or expired id. <c>unixepoch()</c> drops the fraction of the second, so a lease gets one second more: it
+    /// is never shorter than configured and less than a second longer (#324).
+    /// </summary>
     internal static string Claim(string tableName)
         => $"""
             INSERT INTO {QuoteIdentifier(tableName)} (message_id, status, expires_at_utc, created_at_utc)
-            VALUES (@id, {InProgress}, unixepoch() + @leaseSeconds, unixepoch())
+            VALUES (@id, {InProgress}, unixepoch() + @leaseSeconds + 1, unixepoch())
             ON CONFLICT(message_id) DO UPDATE
                 SET status = {InProgress},
-                    expires_at_utc = unixepoch() + @leaseSeconds
+                    expires_at_utc = unixepoch() + @leaseSeconds + 1
                 WHERE expires_at_utc <= unixepoch()
             RETURNING message_id
             """;

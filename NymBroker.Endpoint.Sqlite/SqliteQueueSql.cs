@@ -204,14 +204,18 @@ internal static partial class SqliteQueueSql
     internal static string Insert(string tableName) =>
         $"INSERT INTO {Quote(tableName)} (MessageId, Status, CreatedAtUtc, AttemptCount, Payload) VALUES ($messageId, {Pending}, unixepoch(), 0, $payload)";
 
-    /// <summary>Claims up to <c>$batchSize</c> Pending or lease-expired rows in one statement (SQLite ≥ 3.35 for RETURNING).</summary>
+    /// <summary>
+    /// Claims up to <c>$batchSize</c> Pending or lease-expired rows in one statement (SQLite ≥ 3.35 for RETURNING).
+    /// <c>unixepoch()</c> drops the fraction of the second, so a lease gets one second more: it is never shorter than
+    /// configured and less than a second longer (#324).
+    /// </summary>
     internal static string Claim(string tableName)
     {
         var t = Quote(tableName);
         return $"""
             UPDATE {t}
                SET Status = {InProgress},
-                   LockedUntilUtc = unixepoch() + $leaseSeconds,
+                   LockedUntilUtc = unixepoch() + $leaseSeconds + 1,
                    AttemptCount = AttemptCount + 1,
                    LastError = NULL,
                    FailedAtUtc = NULL
