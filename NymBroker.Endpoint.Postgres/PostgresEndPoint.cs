@@ -336,11 +336,7 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
             }
         }
 
-        protected override async ValueTask OnLoopExitAsync()
-        {
-            await base.OnLoopExitAsync();
-            await DisposeNotificationConnectionAsync();
-        }
+        protected override ValueTask ReleaseLoopResourcesAsync() => DisposeNotificationConnectionAsync();
 
         private async ValueTask DisposeNotificationConnectionAsync()
         {
