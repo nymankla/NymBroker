@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using NymBroker.Endpoint.Sqlite;
 using NymBroker.Core.Endpoint;
+using NymBroker.Core.Endpoint.Queue;
 
 namespace NymBroker.Tests;
 
@@ -43,6 +44,36 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
         await foreach (var item in _ep.ReadAsync(TestContext.Current.CancellationToken))
             items.Add(item);
         Assert.Equal(["""{"n":1}""", """{"n":2}""", """{"n":3}"""], items);
+    }
+
+    // #298: the messages that were never handed out had used up an attempt too, so they failed after fewer real ones.
+    [Fact]
+    public async Task ReadAsync_StoppedAfterTheFirstItem_CountsAnAttemptOnlyForThatItem()
+    {
+        await Post("""{"n":1}""");
+        await Post("""{"n":2}""");
+        await Post("""{"n":3}""");
+
+        await foreach (var _ in _ep.ReadAsync(TestContext.Current.CancellationToken))
+            break;
+
+        var attempts = await PendingAttempts();
+        Assert.Equal([1, 0, 0], attempts);
+    }
+
+    [Fact]
+    public async Task ReadAsync_CancelledBetweenTwoItems_CountsNoAttemptForTheRest()
+    {
+        await Post("""{"n":1}""");
+        await Post("""{"n":2}""");
+        await Post("""{"n":3}""");
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        await foreach (var _ in _ep.ReadAsync(cts.Token))
+            await cts.CancelAsync();
+
+        var attempts = await PendingAttempts();
+        Assert.Equal([0, 0], attempts);
     }
 
     [Fact]
@@ -520,6 +551,9 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
 
         Assert.Contains(plan, line => line.Contains("IX_Q_Active"));
     }
+
+    private async Task<int[]> PendingAttempts()
+        => [.. (await _ep.GetMessagesAsync(QueueInspectionState.Pending, ct: TestContext.Current.CancellationToken)).Messages.Select(m => m.Attempts)];
 
     private Task Post(string payload) =>
         _ep.PostAsync(Encoding.UTF8.GetBytes(payload));

@@ -1,6 +1,6 @@
 # NymBroker.Endpoint.Sqlite
 
-`SqliteEndPoint` — a lease-based queue in a SQLite table. The shared `QueueTableListener` (`shared/Queue`, a `LeasedQueueListener`) holds the loop, given this endpoint's operations as `QueueTableOperations`; this project only has the data access (SQL in `SqliteQueueSql`). Native `Microsoft.Data.Sqlite`, **no Dapper** (don't re-add it). Non-interface `ReadAsync` drains available rows (tests/samples; finalizes per item, decodes to strings; stopping early returns the current item and the rest of the batch to Pending in one write, #198).
+`SqliteEndPoint` — a lease-based queue in a SQLite table. The shared `QueueTableListener` (`shared/Queue`, a `LeasedQueueListener`) holds the loop, given this endpoint's operations as `QueueTableOperations`; this project only has the data access (SQL in `SqliteQueueSql`). Native `Microsoft.Data.Sqlite`, **no Dapper** (don't re-add it). Non-interface `ReadAsync` yields one claimed batch (tests/samples; finalizes per item, decodes to strings; stopping early returns the current item and the rest of the batch to Pending in one write, #198; only an item that was yielded keeps its counted attempt, #298).
 
 Lifecycle: `Pending (0)` → `InProgress (1)` → `Completed (2)` | `Failed (3)`.
 

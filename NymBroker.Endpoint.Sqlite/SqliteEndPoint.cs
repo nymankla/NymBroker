@@ -61,31 +61,31 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
     /// <summary>
     /// Claims one batch and yields its payloads (UTF-8 decoded). An item is completed when the caller moves past it.
     /// If the enumeration stops early (the caller stops or <paramref name="ct"/> is cancelled), the item it stopped on
-    /// and every item not yet yielded go back to Pending in one write (#198).
+    /// and every item not yet yielded go back to Pending in one write (#198). Those not yielded go back without an error, so their attempt isn't counted (#298).
     /// </summary>
     public async IAsyncEnumerable<string> ReadAsync(
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         await PromoteDueAsync(ct);
         var messages = await FinalizeAndClaimAsync([], claim: true, ct);
-        var completed = 0;
+        var (yielded, completed) = (0, 0);
         try
         {
             for (; completed < messages.Count && !ct.IsCancellationRequested; completed++)
             {
-                yield return Encoding.UTF8.GetString(messages[completed].Payload);
+                yield return Encoding.UTF8.GetString(messages[yielded++].Payload);
                 await FinalizeAndClaimAsync([new QueueMessageOutcome.Completed(messages[completed])], claim: false, CancellationToken.None);
             }
         }
         finally
         {
             if (completed < messages.Count)
-                await FinalizeAndClaimAsync(ReturnedToPending(messages, completed), claim: false, CancellationToken.None);
+                await FinalizeAndClaimAsync(ReturnedToPending(messages, completed, yielded), claim: false, CancellationToken.None);
         }
     }
 
-    private static QueueMessageOutcome[] ReturnedToPending(List<QueueMessage> messages, int from)
-        => [.. messages.Skip(from).Select(QueueMessageOutcome (message) => new QueueMessageOutcome.RetryLater(message, ReadAsyncLeaseReturnedMessage))];
+    private static QueueMessageOutcome[] ReturnedToPending(List<QueueMessage> messages, int completed, int yielded)
+        => [.. messages.Skip(completed).Select(QueueMessageOutcome (m, i) => new QueueMessageOutcome.RetryLater(m, completed + i < yielded ? ReadAsyncLeaseReturnedMessage : null))];
 
     // ── IEndPoint ───────────────────────────────────────────────────────────
 
