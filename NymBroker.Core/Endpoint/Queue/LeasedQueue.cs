@@ -72,20 +72,24 @@ public sealed record QueueMessage(long QueueId, int AttemptCount, byte[] Payload
 
 /// <summary>
 /// What to write back for a handled <see cref="QueueMessage"/>: exactly one of <see cref="Completed"/>,
-/// <see cref="RetryLater"/> or <see cref="Failed"/>. Finalize statements read <see cref="Message"/>, <see cref="Status"/>
+/// <see cref="RetryLater"/>, <see cref="GivenBack"/> or <see cref="Failed"/>. Finalize statements read <see cref="Message"/>, <see cref="Status"/>
 /// and <see cref="Error"/>; <c>default(QueueMessageOutcome)</c> holds no case and is never produced.
 /// </summary>
-public union QueueMessageOutcome(QueueMessageOutcome.Completed, QueueMessageOutcome.RetryLater, QueueMessageOutcome.Failed)
+public union QueueMessageOutcome(QueueMessageOutcome.Completed, QueueMessageOutcome.RetryLater, QueueMessageOutcome.GivenBack, QueueMessageOutcome.Failed)
 {
     /// <summary>Handled: the row becomes <see cref="QueueMessageStatus.Completed"/>.</summary>
     public sealed record Completed(QueueMessage Message);
 
     /// <summary>
     /// Failed, attempts left: the row goes back to <see cref="QueueMessageStatus.Pending"/> with the error in <c>last_error</c>.
-    /// Without an <see cref="Error"/> the message was not handled at all, because its lease was running out: lower the row's
-    /// attempt count by one, or the claim counts as an attempt.
     /// </summary>
-    public sealed record RetryLater(QueueMessage Message, string? Error);
+    public sealed record RetryLater(QueueMessage Message, string Error);
+
+    /// <summary>
+    /// Not handled at all, because its lease was running out: the row goes back to <see cref="QueueMessageStatus.Pending"/>
+    /// without an error. Lower the row's attempt count by one, or the claim counts as an attempt.
+    /// </summary>
+    public sealed record GivenBack(QueueMessage Message);
 
     /// <summary>
     /// Terminal: the row becomes <see cref="QueueMessageStatus.Failed"/> with the error in <c>last_error</c>. The message's
@@ -99,6 +103,7 @@ public union QueueMessageOutcome(QueueMessageOutcome.Completed, QueueMessageOutc
     {
         Completed completed => completed.Message,
         RetryLater retry => retry.Message,
+        GivenBack givenBack => givenBack.Message,
         Failed failed => failed.Message
     };
 
@@ -107,14 +112,16 @@ public union QueueMessageOutcome(QueueMessageOutcome.Completed, QueueMessageOutc
     {
         Completed => QueueMessageStatus.Completed,
         RetryLater => QueueMessageStatus.Pending,
+        GivenBack => QueueMessageStatus.Pending,
         Failed => QueueMessageStatus.Failed
     };
 
-    /// <summary>The failure text for <c>last_error</c>; null when completed.</summary>
+    /// <summary>The failure text for <c>last_error</c>; null when completed. Pending without one means <see cref="GivenBack"/>.</summary>
     public string? Error => this switch
     {
         Completed => null,
         RetryLater retry => retry.Error,
+        GivenBack => null,
         Failed failed => failed.Error
     };
 }

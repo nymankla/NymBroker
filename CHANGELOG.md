@@ -4,6 +4,10 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** a message that a `LeasedQueueListener` gives back unhandled has its own outcome, `QueueMessageOutcome.GivenBack` (#299). Before, it was a `RetryLater` whose `Error` was null, so an outcome that lacked the text by mistake would not have counted as an attempt. `RetryLater.Error` can no longer be null. Upgrade all NymBroker packages together: an older `NymBroker.Endpoint.SqlServer` with the new Core counts an attempt for a message that was given back. Migration, only for an endpoint of your own that derives from `LeasedQueueListener`: replace `RetryLater { Error: null }` with `GivenBack`, and add that case where you switch over the outcomes. Code that reads only `Message`, `Status` and `Error` needs no change.
+
 ### Fixed
 
 - Two topic subscribers with the same class name in different namespaces were mixed up (#287): the one registered last got the messages of both, without an error, or publishing failed with an `InvalidCastException` when they take different message types. `SubscribeWith` and `AddSubscriber` now throw for the second one, as `AddConsumer` does. An app that has this mix-up today fails when it is configured, until one of the classes is renamed.

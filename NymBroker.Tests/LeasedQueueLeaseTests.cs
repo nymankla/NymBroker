@@ -71,7 +71,11 @@ public sealed class LeasedQueueLeaseTests
             new Settings { LeaseTimeout = TimeSpan.FromSeconds(4), MaxConcurrentCalls = maxConcurrentCalls }, count: 6, CompletesAfter(2100));
 
         Assert.All(written.Take(maxConcurrentCalls), o => Assert.Equal(QueueMessageStatus.Completed, o.Status));
-        Assert.All(written.Skip(maxConcurrentCalls), o => Assert.Equal((QueueMessageStatus.Pending, null), (o.Status, o.Error)));
+        Assert.All(written.Skip(maxConcurrentCalls), o =>
+        {
+            Assert.IsType<QueueMessageOutcome.GivenBack>(o.Value);
+            Assert.Equal((QueueMessageStatus.Pending, null), (o.Status, o.Error));
+        });
         Assert.DoesNotContain(LogLevel.Warning, logged);   // in time, so nothing was handled twice
         Assert.Contains(LogLevel.Debug, logged);
     }
