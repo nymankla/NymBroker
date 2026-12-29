@@ -61,6 +61,8 @@ public sealed class SqliteIdempotencyStoreTests : IdempotencyStoreContractTests
         return connection;
     }
 
+    protected override string AllowAnyStatusSql => "PRAGMA ignore_check_constraints = ON";
+
     protected override ValueTask DropTableAsync()
     {
         SqliteConnection.ClearAllPools();

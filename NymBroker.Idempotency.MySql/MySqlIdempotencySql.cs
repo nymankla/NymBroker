@@ -10,8 +10,8 @@ namespace NymBroker.Idempotency.MySql;
 /// </summary>
 internal static class MySqlIdempotencySql
 {
-    internal const int InProgress = 1;
-    internal const int Completed = 2;
+    internal const int InProgress = IdempotencyDialect.InProgressStatus;
+    internal const int Completed = IdempotencyDialect.CompletedStatus;
 
     /// <inheritdoc cref="MySqlIdentifier.QuoteTableName"/>
     internal static string QuoteTableName(string tableName) => MySqlIdentifier.QuoteTableName(tableName);

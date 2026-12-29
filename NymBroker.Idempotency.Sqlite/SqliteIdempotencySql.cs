@@ -4,8 +4,8 @@ namespace NymBroker.Idempotency.Sqlite;
 
 internal static class SqliteIdempotencySql
 {
-    internal const long InProgress = 1;
-    internal const long Completed = 2;
+    internal const long InProgress = IdempotencyDialect.InProgressStatus;
+    internal const long Completed = IdempotencyDialect.CompletedStatus;
 
     internal static string QuoteIdentifier(string identifier) => SqliteStoreTable.Quote(identifier);
 

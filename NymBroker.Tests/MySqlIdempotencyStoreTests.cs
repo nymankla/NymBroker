@@ -51,6 +51,8 @@ public sealed class MySqlIdempotencyStoreTests : IdempotencyStoreContractTests
         return connection;
     }
 
+    protected override string AllowAnyStatusSql => $"ALTER TABLE {TableName} ALTER CHECK {TableName}_chk_1 NOT ENFORCED";
+
     protected override async ValueTask DropTableAsync()
     {
         if (string.IsNullOrWhiteSpace(ConnectionString)) return;

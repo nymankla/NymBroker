@@ -55,6 +55,8 @@ public sealed class SqlServerIdempotencyStoreTests : IdempotencyStoreContractTes
         return connection;
     }
 
+    protected override string AllowAnyStatusSql => $"ALTER TABLE {TableName} NOCHECK CONSTRAINT ALL";
+
     protected override async ValueTask DropTableAsync()
     {
         if (string.IsNullOrWhiteSpace(ConnectionString)) return;

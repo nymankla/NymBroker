@@ -57,6 +57,8 @@ public sealed class PostgresIdempotencyStoreTests : IdempotencyStoreContractTest
         return connection;
     }
 
+    protected override string AllowAnyStatusSql => $"ALTER TABLE {TableName} DROP CONSTRAINT {TableName}_status_check";
+
     protected override async ValueTask DropTableAsync()
     {
         if (string.IsNullOrWhiteSpace(ConnectionString)) return;

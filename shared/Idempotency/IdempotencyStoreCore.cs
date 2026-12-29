@@ -17,6 +17,11 @@ internal abstract class IdempotencyDialect(IdempotencyStatements sql)
     internal const int ClaimedCode = 0;
     internal const int DuplicateCode = 1;
     internal const int InProgressCode = 2;
+    internal const int UnknownStatusCode = 3;   // not negative: the SQL would get the culture's minus sign
+
+    // The status column, the same in every database.
+    internal const int InProgressStatus = 1;
+    internal const int CompletedStatus = 2;
 
     public IdempotencyStatements Sql { get; } = sql;
 
@@ -51,9 +56,24 @@ internal abstract class IdempotencyDialect(IdempotencyStatements sql)
             ClaimedCode => IdempotencyClaimResult.Claimed,
             DuplicateCode => IdempotencyClaimResult.Duplicate,
             InProgressCode => IdempotencyClaimResult.InProgress,
+            UnknownStatusCode => throw UnknownStatus("a status"),
             var unknown => throw new InvalidOperationException($"The idempotency claim returned the unknown code {unknown}.")
         }
     };
+
+    /// <summary>
+    /// The result of a claim that was refused, from the status in the live row. Any other status was written by a newer
+    /// version or by hand; read as InProgress, the message would be retried without an error that says why (#326).
+    /// </summary>
+    protected static IdempotencyClaimResult FromStatus(long status) => status switch
+    {
+        InProgressStatus => IdempotencyClaimResult.InProgress,
+        CompletedStatus => IdempotencyClaimResult.Duplicate,
+        _ => throw UnknownStatus($"the status {status}")
+    };
+
+    private static InvalidOperationException UnknownStatus(string status)
+        => new($"The message's row in the idempotency table has {status} that this version of NymBroker does not know.");
 }
 
 /// <summary>

@@ -11,8 +11,8 @@ namespace NymBroker.Idempotency.SqlServer;
 /// </summary>
 internal static class SqlServerIdempotencySql
 {
-    internal const int InProgress = 1;
-    internal const int Completed = 2;
+    internal const int InProgress = IdempotencyDialect.InProgressStatus;
+    internal const int Completed = IdempotencyDialect.CompletedStatus;
 
     // Values returned by Claim (IdempotencyDialect.FromCode).
     internal const int ClaimedResult = IdempotencyDialect.ClaimedCode;
@@ -108,7 +108,7 @@ internal static class SqlServerIdempotencySql
             END TRY
             BEGIN CATCH
                 IF ERROR_NUMBER() NOT IN (2601, 2627) THROW;
-                SELECT CASE WHEN status = {Completed} THEN {DuplicateResult} ELSE {InProgressResult} END
+                SELECT CASE status WHEN {Completed} THEN {DuplicateResult} WHEN {InProgress} THEN {InProgressResult} ELSE {IdempotencyDialect.UnknownStatusCode} END
                   FROM {table} WHERE message_id = @id;
             END CATCH;
             """;
