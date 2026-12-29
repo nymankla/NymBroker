@@ -304,19 +304,21 @@ public sealed class SqlServerEndPointTests : IAsyncLifetime
     {
         RequireSqlServer();
         var ep = CreateEndPoint();
-        var fastHandled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseSlow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await ep.PostAsync(Encoding.UTF8.GetBytes("fast"), TestContext.Current.CancellationToken);
         await ep.PostAsync(Encoding.UTF8.GetBytes("slow"), TestContext.Current.CancellationToken);
         await ep.StartListeningAsync(async (raw, _) =>
         {
-            if (Encoding.UTF8.GetString(raw) == "fast") { fastHandled.TrySetResult(); return ProcessResult.Completed.Instance; }
+            if (Encoding.UTF8.GetString(raw) == "fast") return ProcessResult.Completed.Instance;
+            slowStarted.TrySetResult();
             await releaseSlow.Task;   // still running when stop is requested; completes normally
             return ProcessResult.Completed.Instance;
         }, TestContext.Current.CancellationToken);
 
-        await fastHandled.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+        // Not just "fast is handled": a stop before the slow one starts rightly leaves it unhandled.
+        await slowStarted.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
         var stop = ep.StopListeningAsync();   // cancels the loop, then waits for it
         releaseSlow.SetResult();
         await stop;

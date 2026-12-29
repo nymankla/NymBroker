@@ -326,19 +326,21 @@ public sealed class MySqlEndPointTests : IAsyncLifetime
     {
         RequireMySql();
         var ep = CreateEndPoint();
-        var fastHandled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseSlow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await ep.PostAsync("fast"u8.ToArray(), Ct);
         await ep.PostAsync("slow"u8.ToArray(), Ct);
         await ep.StartListeningAsync(async (raw, _) =>
         {
-            if (Encoding.UTF8.GetString(raw) == "fast") { fastHandled.TrySetResult(); return ProcessResult.Completed.Instance; }
+            if (Encoding.UTF8.GetString(raw) == "fast") return ProcessResult.Completed.Instance;
+            slowStarted.TrySetResult();
             await releaseSlow.Task;   // still running when stop is requested; completes normally
             return ProcessResult.Completed.Instance;
         }, Ct);
 
-        await fastHandled.Task.WaitAsync(Timeout, Ct);
+        // Not just "fast is handled": a stop before the slow one starts rightly leaves it unhandled.
+        await slowStarted.Task.WaitAsync(Timeout, Ct);
         var stop = ep.StopListeningAsync();
         releaseSlow.SetResult();
         await stop;
