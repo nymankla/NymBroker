@@ -76,6 +76,23 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
         Assert.Equal([0, 0], attempts);
     }
 
+    // #324: the fraction of the second was dropped, so a lease taken late in one ended almost at once.
+    [Fact]
+    public async Task ALeaseTakenLateInASecond_IsNotShorterThanConfigured()
+    {
+        await using var ep = new SqliteEndPoint("late",
+            new SqliteSettings { ConnectionString = "Data Source=:memory:", LeaseTimeout = TimeSpan.FromSeconds(1) }, NullLogger<SqliteEndPoint>.Instance);
+        await ep.PostAsync("1"u8.ToArray(), TestContext.Current.CancellationToken);
+        await TestClock.UntilLateInTheSecondAsync(TestContext.Current.CancellationToken);
+        await using var first = ep.ReadAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
+        Assert.True(await first.MoveNextAsync());
+
+        await Task.Delay(500, TestContext.Current.CancellationToken);
+
+        await using var second = ep.ReadAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
+        Assert.False(await second.MoveNextAsync());
+    }
+
     // #307: the whole batch was handed out, also when its lease had expired and another poller could have claimed it again.
     [Fact]
     public async Task ReadAsync_WhenHalfTheLeaseHasPassed_GivesTheRestBackWithoutAnAttempt()

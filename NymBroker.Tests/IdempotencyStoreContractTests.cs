@@ -102,9 +102,25 @@ public abstract class IdempotencyStoreContractTests : IAsyncLifetime
         var id = Guid.NewGuid();
 
         await store.TryClaimAsync(id, Ct);
-        await Task.Delay(TimeSpan.FromSeconds(1.5), Ct);
+        await Task.Delay(TimeSpan.FromSeconds(2.2), Ct);   // SQLite counts whole seconds: its lease may last up to a second longer
 
         Assert.Equal(IdempotencyClaimResult.Claimed, await store.TryClaimAsync(id, Ct));
+    }
+
+    // #324: SQLite dropped the fraction of the second, so a lease taken late in one could end almost at once.
+    [Fact]
+    public async Task Lease_TakenLateInASecond_IsNotShorterThanConfigured()
+    {
+        RequireDatabase();
+        var store = Store(lease: TimeSpan.FromSeconds(1));
+        var id = Guid.NewGuid();
+        await store.ReleaseAsync(id, Ct);   // create the table before the time counts
+        await TestClock.UntilLateInTheSecondAsync(Ct);
+
+        Assert.Equal(IdempotencyClaimResult.Claimed, await store.TryClaimAsync(id, Ct));
+        await Task.Delay(TimeSpan.FromMilliseconds(500), Ct);
+
+        Assert.Equal(IdempotencyClaimResult.InProgress, await store.TryClaimAsync(id, Ct));
     }
 
     [Fact]
