@@ -12,7 +12,7 @@ namespace NymBroker.Endpoint.AwsSqs;
 /// <summary>
 /// Amazon SQS queue endpoint (standard or FIFO). Pull-based: a long-polling loop receives up to
 /// <see cref="AwsSqsSettings.MaxNumberOfMessages"/> messages, calls the broker for each, then settles the batch by the
-/// returned <see cref="ProcessResult"/>s â€” Completed â†’ deleted (one DeleteMessageBatch); Retry â†’ visible again after
+/// returned <see cref="ProcessResult"/>s — Completed → deleted (one DeleteMessageBatch); Retry → visible again after
 /// <see cref="AwsSqsSettings.RetryDelay"/>, so the queue's redrive policy dead-letters a message that keeps failing.
 /// SQS cannot dead-letter a message on request, so <see cref="UsesNativeDeadLetter"/> is false and the broker's
 /// dead-letter endpoint takes messages that can never succeed. The SQS client is thread-safe and long-lived; transient
