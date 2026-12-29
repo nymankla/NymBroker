@@ -1,6 +1,6 @@
 ---
 name: finish-change
-description: "The checklist that ends every code change in NymBroker — build with 0 warnings, the tests with the code-health gate, integration tests when an endpoint, store or the broker pipeline changed, the self-checking samples, a test that fails on the old code, PublicAPI files, changelog, docs and client skills — with the mechanical part as one script that stops at the first failure. Use before committing, before opening or merging a pull request, when asked whether a change is done, ready or safe to merge, and after any refactor. Never merge, push to master or report a change as done while it fails."
+description: "The checklist that ends every code change in NymBroker — build with 0 warnings, the tests with the code-health gate, integration tests when an endpoint, store or the broker pipeline changed, the self-checking samples, a test that fails on the old code, PublicAPI files, changelog, docs and client skills, a code review of the diff — with the mechanical part as one script that stops at the first failure. Use before committing, before opening or merging a pull request, when asked whether a change is done, ready or safe to merge, and after any refactor. Never merge, push to master or report a change as done while it fails."
 ---
 
 # Finish a change
@@ -39,12 +39,23 @@ What usually fails, and the fix (never the workaround):
 - **Hot path** (`ProcessAsync`, serialization, sends): the [benchmark](../../../docs/benchmarks.md) before and after.
 - **The running dashboard**, for UI changes the tests can't see: open it through `samples/NymBroker.WebSample`, and say plainly when you didn't.
 
-## 3. Commit, pull request, merge
+## 3. Review the change
+
+When the gate passes and the points above are done, run the built-in `code-review` skill with `--include-nits` on the diff, before the commit. Skip it only when no code or configuration changed, and say so.
+
+- **Check each finding in the code** before you act on it; a review can be wrong. Fix the real ones that this change caused, nits too when the fix is small.
+- **After a fix, run the gate again**, and review again if the fix changed behaviour.
+- **Tell the user** about every finding you did not fix, with the reason. A bug that was there before gets its own issue if the user wants one, not a place in this branch.
+- Leave the level as it is. `max` and `ultra` are costly: only when the user asks.
+
+A review doesn't replace the gate or the tests, and a clean one doesn't prove that the change works.
+
+## 4. Commit, pull request, merge
 
 - Branch first, from `master`. One issue or concern per branch. The commit message explains why and ends with `Fixes #NN` when it closes an issue.
-- Commit, push and open a pull request only when the user asked for it. The body lists what changed, any behaviour change and migration, the checks with their numbers, and what was **not** run.
+- Commit, push and open a pull request only when the user asked for it. The body lists what changed, any behaviour change and migration, the checks with their numbers, the review findings left open, and what was **not** run.
 - CI repeats the build and unit tests on Linux and adds the Native AOT app and packing. It does **not** run the integration tests or the samples, so a green check doesn't replace `--integration`.
-- Merge only when the user asked for it in this conversation, after `GATE OK` on the branch's final commit and green checks (`master` is not protected, so nothing else stops a bad merge):
+- Merge only when the user asked for it in this conversation, after `GATE OK` on the branch's final commit, a review with no open bug, and green checks (`master` is not protected, so nothing else stops a bad merge):
   ```bash
   gh pr checks <n> --repo nymankla/NymBroker --watch &&
   gh pr merge <n> --repo nymankla/NymBroker --merge --match-head-commit "$(git rev-parse HEAD)"
