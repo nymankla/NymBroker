@@ -102,7 +102,7 @@ public sealed class PostgresIdempotencyStore : IExpiringIdempotencyStore, ITrans
         {
             await using var command = Command(connection, claimSql, messageId);
             StoreCommand.Add(command, "@leaseSeconds", DbType.Int32, leaseSeconds);
-            return FromCode(await command.ExecuteScalarAsync(ct));
+            return PostgresIdempotencySql.ClaimResult(await command.ExecuteScalarAsync(ct));
         }
     }
 

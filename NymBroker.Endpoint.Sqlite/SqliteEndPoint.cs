@@ -316,11 +316,11 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
 
     private static async Task ExecuteFinalizeAsync(PreparedCommands commands, QueueMessageOutcome outcome, CancellationToken ct)
     {
-        var (command, id, attempt, error) = outcome.Status switch
+        var (command, id, attempt, error) = outcome switch
         {
-            QueueMessageStatus.Completed => commands.MarkCompleted,
-            QueueMessageStatus.Failed => commands.MarkFailed,
-            _ => commands.MarkPending
+            QueueMessageOutcome.Completed => commands.MarkCompleted,
+            QueueMessageOutcome.Failed => commands.MarkFailed,
+            QueueMessageOutcome.RetryLater => commands.MarkPending
         };
 
         id.Value = outcome.Message.QueueId;

@@ -71,7 +71,7 @@ public sealed class SqlServerIdempotencyStore : IExpiringIdempotencyStore, ITran
         {
             await using var command = Command(connection, claimSql, messageId);
             StoreCommand.Add(command, "@leaseSeconds", DbType.Int32, leaseSeconds);
-            return FromCode(await command.ExecuteScalarAsync(ct));
+            return SqlServerIdempotencySql.ClaimResult(await command.ExecuteScalarAsync(ct));
         }
 
         /// <summary>The statement runs with NOCOUNT ON and selects the number deleted.</summary>

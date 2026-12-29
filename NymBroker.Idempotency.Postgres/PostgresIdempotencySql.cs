@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using NymBroker.Core.Idempotency;
 using NymBroker.Shared;
 
 namespace NymBroker.Idempotency.Postgres;
@@ -37,6 +38,9 @@ internal static class PostgresIdempotencySql
     private const int ClaimedResult = IdempotencyDialect.ClaimedCode;
     private const int DuplicateResult = IdempotencyDialect.DuplicateCode;
     private const int InProgressResult = IdempotencyDialect.InProgressCode;
+
+    /// <summary>The result of a claim, from the column the Claim statement returns.</summary>
+    internal static IdempotencyClaimResult ClaimResult(object? code) => IdempotencyDialect.FromCode(code);
 
     /// <summary>
     /// Claims in one statement (#150): the upsert takes a new or expired row; when it takes nothing, the live row's status

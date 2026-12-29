@@ -1,3 +1,4 @@
+using NymBroker.Core.Idempotency;
 using NymBroker.Shared;
 
 namespace NymBroker.Idempotency.SqlServer;
@@ -17,6 +18,9 @@ internal static class SqlServerIdempotencySql
     internal const int ClaimedResult = IdempotencyDialect.ClaimedCode;
     internal const int DuplicateResult = IdempotencyDialect.DuplicateCode;
     internal const int InProgressResult = IdempotencyDialect.InProgressCode;
+
+    /// <summary>The result of a claim, from the column the Claim statement returns.</summary>
+    internal static IdempotencyClaimResult ClaimResult(object? code) => IdempotencyDialect.FromCode(code);
 
     internal static string QuoteQualifiedIdentifier(string identifier) => SqlServerIdentifier.QuoteQualified(identifier);
 
