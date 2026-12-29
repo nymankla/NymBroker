@@ -76,6 +76,27 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
         Assert.Equal([0, 0], attempts);
     }
 
+    // #307: the whole batch was handed out, also when its lease had expired and another poller could have claimed it again.
+    [Fact]
+    public async Task ReadAsync_WhenHalfTheLeaseHasPassed_GivesTheRestBackWithoutAnAttempt()
+    {
+        await using var ep = new SqliteEndPoint("slow-reader",
+            new SqliteSettings { ConnectionString = "Data Source=:memory:", LeaseTimeout = TimeSpan.FromSeconds(1) }, NullLogger<SqliteEndPoint>.Instance);
+        foreach (var payload in new[] { "1", "2", "3" })
+            await ep.PostAsync(Encoding.UTF8.GetBytes(payload), TestContext.Current.CancellationToken);
+
+        var items = new List<string>();
+        await foreach (var item in ep.ReadAsync(TestContext.Current.CancellationToken))
+        {
+            items.Add(item);
+            await Task.Delay(600, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(["1"], items);
+        var pending = (await ep.GetMessagesAsync(QueueInspectionState.Pending, ct: TestContext.Current.CancellationToken)).Messages;
+        Assert.Equal([("2", 0), ("3", 0)], pending.Select(m => (Encoding.UTF8.GetString(m.Payload.ToArray()), m.Attempts)));
+    }
+
     [Fact]
     public async Task ReadAsync_MovingPastAnItem_CompletesIt_AndStoppingReturnsTheRest()
     {

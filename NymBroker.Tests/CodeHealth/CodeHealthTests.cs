@@ -77,8 +77,8 @@ public sealed class CodeHealthTests
 
     internal static readonly LargeType[] LargeTypes =
     [
-        new("SqliteEndPoint", 662,
-            "Existing debt: the endpoint also holds its connection, prepared commands and schema migration, which can " +
+        new("SqliteEndPoint", 557,
+            "Existing debt: the endpoint also holds its connection and schema migration, which can " +
             "become a class of their own. Not done with #259, which is about the broker."),
     ];
 
