@@ -7,6 +7,8 @@ paths:
   - "NymBroker.Core/Impl/BrokerHealthChecker.cs"
   - "NymBroker.Core/Impl/NymBrokerImpl.HealthCheck.cs"
   - "NymBroker.Core/Factory/NymBrokerBuilder.Monitoring.cs"
+  - "NymBroker.Core/Factory/BuildValidator.cs"
+  - "NymBroker.Core/Factory/BrokerServices.cs"
 ---
 
 ## Health check (`BrokerHealthChecker`, #259; `NymBrokerImpl.HealthCheck.cs` passes calls on)
