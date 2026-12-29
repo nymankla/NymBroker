@@ -39,13 +39,15 @@ internal sealed partial class IdempotencyClaims(ILogger logger)
         ProcessResult.DeadLetter => false
     };
 
-    /// <summary>Claims the message id; null when claimed, otherwise the result to return (the store failing to claim is a Retry).</summary>
+    /// <summary>Claims the message id; null when claimed (or there is no store to claim it in), otherwise the result to return (the store failing to claim is a Retry).</summary>
     public async Task<ProcessResult?> ClaimAsync(Guid messageId, ProcessingRun run, CancellationToken ct)
     {
+        if (_store is not { } store) return null;
+
         IdempotencyClaimResult claim;
         try
         {
-            claim = await _store!.TryClaimAsync(messageId, ct);
+            claim = await store.TryClaimAsync(messageId, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -94,12 +96,14 @@ internal sealed partial class IdempotencyClaims(ILogger logger)
     /// </summary>
     public async Task SettleAsync(Guid messageId, bool complete)
     {
+        if (_store is not { } store) return;
+
         try
         {
             if (complete)
-                await _store!.CompleteAsync(messageId, CancellationToken.None);
+                await store.CompleteAsync(messageId, CancellationToken.None);
             else
-                await _store!.ReleaseAsync(messageId, CancellationToken.None);
+                await store.ReleaseAsync(messageId, CancellationToken.None);
         }
         catch (Exception ex)
         {
