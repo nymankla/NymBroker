@@ -1,28 +1,22 @@
 using Microsoft.Extensions.Logging;
+using NymBroker.Core.Endpoint;
 
 namespace NymBroker.Core.Impl;
 
-internal sealed class ScheduledActionHandle : IAsyncDisposable
+/// <summary>A running scheduled action: its loop and the cancellation of it.</summary>
+/// <param name="what">Names the action in the log.</param>
+internal sealed class ScheduledActionHandle(CancellationTokenSource cts, Task loop, string what, ILogger logger)
 {
-    private readonly CancellationTokenSource _cts;
-    private readonly Task _task;
-    private readonly ILogger _logger;
-
-    public ScheduledActionHandle(CancellationTokenSource cts, Task task, ILogger logger)
+    /// <summary>
+    /// Cancels the schedule and waits for its loop. Never throws because of the action (#51), and waits for at most
+    /// <paramref name="timeout"/>: an action that ignores its token must not keep the broker from stopping (#322).
+    /// </summary>
+    public async Task StopAsync(TimeSpan timeout)
     {
-        _cts = cts;
-        _task = task;
-        _logger = logger;
-    }
-
-    /// <summary>Cancels the schedule and waits for its loop. Never throws because of the action (#51).</summary>
-    public async ValueTask DisposeAsync()
-    {
-        // Async: the action's cancellation callbacks may block or throw, which must not hold up or fail the caller.
-        var cancelled = _cts.CancelAsync();
         try
         {
-            await Task.WhenAll(cancelled, _task);
+            // Async: the action's cancellation callbacks may block or throw, which must not hold up or fail the caller.
+            await LoopStopTimeouts.EndsOrIsAbandonedAsync(Task.WhenAll(cts.CancelAsync(), loop), timeout, logger, what);
         }
         catch (OperationCanceledException)
         {
@@ -30,11 +24,11 @@ internal sealed class ScheduledActionHandle : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Scheduled action faulted while stopping");
+            logger.LogError(ex, "{What} faulted while stopping", what);
         }
         finally
         {
-            _cts.Dispose();
+            cts.DisposeAfter(loop);
         }
     }
 }

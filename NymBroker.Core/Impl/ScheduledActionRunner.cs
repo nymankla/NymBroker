@@ -19,9 +19,15 @@ internal sealed class ScheduledActionRunner(ILogger logger)
 
     /// <summary>One registered action: what <see cref="Describe"/> reports, and how to start it.</summary>
     /// <param name="Timing">Gives the next run; null for an action that <see cref="Describe"/> can't give one for.</param>
-    /// <param name="Start">Starts the action's loop and returns its handle.</param>
+    /// <param name="RunAsync">The action's loop: waits for each run and runs it, until cancelled.</param>
     private sealed record ScheduledAction(string? Name, string Schedule, ScheduleTiming? Timing, MissedRunPolicy? MissedRuns,
-        Func<CancellationToken, ScheduledActionHandle> Start);
+        Func<CancellationToken, Task> RunAsync);
+
+    /// <summary>
+    /// How long a stop waits for an action after cancelling it: as long as a Memory or File listener lets its handler
+    /// finish. Settable for the tests.
+    /// </summary>
+    internal TimeSpan StopTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>Where named scheduled actions claim their occurrences. Set by the builder before the start.</summary>
     public IScheduleStore Store { get; set; } = new InMemoryScheduleStore();
@@ -31,7 +37,7 @@ internal sealed class ScheduledActionRunner(ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(action);
         Register(new ScheduledAction(null, $"every {interval}", null, null,
-            ct => StartIntervalScheduledAction(interval, interval, action, ct)));
+            token => RunEveryIntervalAsync(interval, action, token)));
     }
 
     /// <summary>An action that runs at each occurrence of a cron expression.</summary>
@@ -43,7 +49,7 @@ internal sealed class ScheduledActionRunner(ILogger logger)
         var timing = new CronTiming(CronSchedule.Parse(expression));
         logger.LogInformation("Scheduled cron action set up, first occurrence at {NextOccurrence}", timing.Next(DateTimeOffset.Now));
         Register(new ScheduledAction(null, timing.ToString(), timing, null,
-            ct => StartTimedScheduledAction(timing, (_, token) => InvokeScheduledActionAsync(action, token), ct)));
+            token => RunOccurrencesAsync(timing, _ => InvokeScheduledActionAsync(action, token), token)));
     }
 
     /// <summary>
@@ -61,8 +67,12 @@ internal sealed class ScheduledActionRunner(ILogger logger)
         logger.LogInformation("Scheduled action {Name} ({Schedule}) set up, first occurrence at {NextOccurrence}, missed runs: {MissedRuns}",
             name, timing, timing.Next(DateTimeOffset.Now), missedRuns);
         Register(new ScheduledAction(name, DescribeTiming(timing), timing, missedRuns,
-            ct => StartTimedScheduledAction(timing, (occurrence, token) => RunClaimedOccurrenceAsync(name, occurrence, action, token), ct,
-            missedRuns == MissedRunPolicy.RunOnce ? token => RunMissedOccurrenceAsync(name, timing, maxCatchUp, action, token) : null)));
+            async token =>
+            {
+                if (missedRuns == MissedRunPolicy.RunOnce)
+                    await RunMissedOccurrenceAsync(name, timing, maxCatchUp, action, token);
+                await RunOccurrencesAsync(timing, occurrence => RunClaimedOccurrenceAsync(name, occurrence, action, token), token);
+            }));
     }
 
     /// <summary>
@@ -84,7 +94,7 @@ internal sealed class ScheduledActionRunner(ILogger logger)
 
             if (_active is not null)
             {
-                _active = _active.Add(action.Start(CancellationToken.None));
+                _active = _active.Add(StartLoop(action, CancellationToken.None));
                 logger.LogDebug("Broker already started — scheduled action started immediately");
             }
         }
@@ -102,11 +112,22 @@ internal sealed class ScheduledActionRunner(ILogger logger)
             // and StopAsync (the caller's rollback) disposes them.
             _active = [];
             foreach (var action in _actions)
-                _active = _active.Add(action.Start(ct));
+                _active = _active.Add(StartLoop(action, ct));
         }
     }
 
-    /// <summary>Stops every running scheduled action. Never throws because of an action (#51).</summary>
+    private ScheduledActionHandle StartLoop(ScheduledAction action, CancellationToken ct)
+    {
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var token = cts.Token;
+        var loop = Task.Run(() => RunScheduledLoopAsync(() => action.RunAsync(token), token), token);
+        return new ScheduledActionHandle(cts, loop, $"Scheduled action '{action.Name ?? action.Schedule}'", logger);
+    }
+
+    /// <summary>
+    /// Stops every running scheduled action. Never throws because of an action (#51), and abandons one that is still
+    /// running <see cref="StopTimeout"/> after its cancellation (#322): it may still be running after a later start.
+    /// </summary>
     public async Task StopAsync()
     {
         ImmutableList<ScheduledActionHandle> handles;
@@ -117,7 +138,7 @@ internal sealed class ScheduledActionRunner(ILogger logger)
         }
 
         // Cancels all of them before it waits for any.
-        await Task.WhenAll(handles.Select(handle => handle.DisposeAsync().AsTask()));
+        await Task.WhenAll(handles.Select(handle => handle.StopAsync(StopTimeout)));
     }
 
     /// <summary>The registered actions as they are now, with their next run after <paramref name="now"/>.</summary>
@@ -138,17 +159,9 @@ internal sealed class ScheduledActionRunner(ILogger logger)
     /// <summary>A named action's schedule: a cron expression as written, a grid interval as <c>every …</c>.</summary>
     private static string DescribeTiming(ScheduleTiming timing) => timing is GridTiming ? $"every {timing}" : timing.ToString() ?? string.Empty;
 
-    private ScheduledActionHandle StartIntervalScheduledAction(TimeSpan initialDelay, TimeSpan interval, Func<CancellationToken, Task> action, CancellationToken ct)
+    private async Task RunEveryIntervalAsync(TimeSpan interval, Func<CancellationToken, Task> action, CancellationToken token)
     {
-        var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var token = linkedCts.Token;
-        var task = Task.Run(() => RunScheduledLoopAsync(() => RunEveryIntervalAsync(initialDelay, interval, action, token), token), token);
-        return new ScheduledActionHandle(linkedCts, task, logger);
-    }
-
-    private async Task RunEveryIntervalAsync(TimeSpan initialDelay, TimeSpan interval, Func<CancellationToken, Task> action, CancellationToken token)
-    {
-        await Task.Delay(initialDelay, token);
+        await Task.Delay(interval, token);
         using var timer = new PeriodicTimer(interval);
         do
         {
@@ -157,33 +170,8 @@ internal sealed class ScheduledActionRunner(ILogger logger)
         while (await timer.WaitForNextTickAsync(token));
     }
 
-    /// <summary>
-    /// Runs <paramref name="runOccurrence"/> at each occurrence of <paramref name="timing"/>, after
-    /// <paramref name="beforeFirst"/> (the catch-up of a missed run) if given.
-    /// </summary>
-    private ScheduledActionHandle StartTimedScheduledAction(
-        ScheduleTiming timing,
-        Func<DateTimeOffset, CancellationToken, Task> runOccurrence,
-        CancellationToken ct,
-        Func<CancellationToken, Task>? beforeFirst = null)
-    {
-        var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var token = linkedCts.Token;
-        var task = Task.Run(() => RunScheduledLoopAsync(() => RunTimedAsync(timing, runOccurrence, beforeFirst, token), token), token);
-        return new ScheduledActionHandle(linkedCts, task, logger);
-    }
-
-    private static async Task RunTimedAsync(ScheduleTiming timing, Func<DateTimeOffset, CancellationToken, Task> runOccurrence,
-        Func<CancellationToken, Task>? beforeFirst, CancellationToken token)
-    {
-        if (beforeFirst is not null)
-            await beforeFirst(token);
-        await RunOccurrencesAsync(timing, runOccurrence, token);
-    }
-
     /// <summary>Waits for each occurrence of <paramref name="timing"/> and runs it, until stopped or there is no next one.</summary>
-    private static async Task RunOccurrencesAsync(ScheduleTiming timing, Func<DateTimeOffset, CancellationToken, Task> runOccurrence,
-        CancellationToken token)
+    private static async Task RunOccurrencesAsync(ScheduleTiming timing, Func<DateTimeOffset, Task> runOccurrence, CancellationToken token)
     {
         DateTimeOffset? lastOccurrence = null;
         while (!token.IsCancellationRequested)
@@ -197,7 +185,7 @@ internal sealed class ScheduledActionRunner(ILogger logger)
             await DelayUntilAsync(nextOccurrence, token);
 
             lastOccurrence = nextOccurrence;
-            await runOccurrence(nextOccurrence, token);
+            await runOccurrence(nextOccurrence);
         }
     }
 
@@ -280,10 +268,11 @@ internal sealed class ScheduledActionRunner(ILogger logger)
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
         {
+            var next = token.IsCancellationRequested ? "its schedule has been stopped" : "it will run again at the next occurrence";
             if (name is null)
-                logger.LogError(ex, "Scheduled action failed; it will run again at the next occurrence");
+                logger.LogError(ex, "Scheduled action failed; {Next}", next);
             else
-                logger.LogError(ex, "Scheduled action {Name} failed; it will run again at the next occurrence", name);
+                logger.LogError(ex, "Scheduled action {Name} failed; {Next}", name, next);
         }
     }
 

@@ -23,13 +23,22 @@ internal sealed record LoopStopTimeouts(TimeSpan Drain, TimeSpan AfterCancel)
 
         logger.LogWarning("{What} was still working {Timeout} after it began to stop; cancelling the running work", what, Drain);
         // The cancellation is part of the bounded wait: it runs the callbacks of the work, which may not return either.
-        var cancelled = Task.WhenAll(cancelAsync(), loop);
-        if (await EndsWithinAsync(cancelled, AfterCancel)) return;
+        if (!await EndsOrIsAbandonedAsync(Task.WhenAll(cancelAsync(), loop), AfterCancel, logger, what))
+            logger.LogWarning("The message that {What} is working on is not delivered again", what);
+    }
 
-        logger.LogWarning("{What} was still working {Timeout} after the cancellation; the stop no longer waits for it. The message it is working on is not delivered again",
-            what, AfterCancel);
+    /// <summary>
+    /// Waits for <paramref name="cancelled"/>, a cancellation and the work it cancels, for at most
+    /// <paramref name="timeout"/>. Returns false when the work goes on: that is logged, and logged again when it ends.
+    /// </summary>
+    public static async Task<bool> EndsOrIsAbandonedAsync(Task cancelled, TimeSpan timeout, ILogger logger, string what)
+    {
+        if (await EndsWithinAsync(cancelled, timeout)) return true;
+
+        logger.LogWarning("{What} was still working {Timeout} after the cancellation; the stop no longer waits for it", what, timeout);
         _ = cancelled.ContinueWith(work => LogAbandonedWorkEnded(work, logger, what),
             CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return false;
     }
 
     private static void LogAbandonedWorkEnded(Task work, ILogger logger, string what)
