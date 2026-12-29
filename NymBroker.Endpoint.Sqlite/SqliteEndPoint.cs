@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -25,7 +26,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
     // Serializes all DB operations — ensures single-connection SQLite is never accessed concurrently.
     private readonly SemaphoreSlim _dbLock = new(1, 1);
     private SqliteConnection? _connection;
-    private PreparedCommands? _commands;
+    private SqlitePreparedCommands? _commands;
     private readonly QueueTableListener _listener;
     private bool _disposed;
 
@@ -62,16 +63,20 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
     /// Claims one batch and yields its payloads (UTF-8 decoded). An item is completed when the caller moves past it.
     /// If the enumeration stops early (the caller stops or <paramref name="ct"/> is cancelled), the item it stopped on
     /// and every item not yet yielded go back to Pending in one write (#198). Those not yielded go back without an error, so their attempt isn't counted (#298).
+    /// It also stops when half of <see cref="SqliteSettings.LeaseTimeout"/> has passed since the claim (#307), as the
+    /// listener does: another poller may claim the rest once the lease expires. Call it again for the next batch.
     /// </summary>
     public async IAsyncEnumerable<string> ReadAsync(
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         await PromoteDueAsync(ct);
+        var claimSent = Stopwatch.GetTimestamp();
         var messages = await FinalizeAndClaimAsync([], claim: true, ct);
         var (yielded, completed) = (0, 0);
         try
         {
-            for (; completed < messages.Count && !ct.IsCancellationRequested; completed++)
+            // The first item is always yielded, or a slow claim could keep the queue from ever moving.
+            for (; completed < messages.Count && !ct.IsCancellationRequested && (completed == 0 || HasLeaseLeft(claimSent)); completed++)
             {
                 yield return Encoding.UTF8.GetString(messages[yielded++].Payload);
                 await FinalizeAndClaimAsync([new QueueMessageOutcome.Completed(messages[completed])], claim: false, CancellationToken.None);
@@ -83,6 +88,10 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
                 await FinalizeAndClaimAsync(ReturnedToPending(messages, completed, yielded), claim: false, CancellationToken.None);
         }
     }
+
+    /// <summary>Less than half of the lease has passed: the other half is for the item that is yielded next.</summary>
+    private bool HasLeaseLeft(long claimSent)
+        => Stopwatch.GetElapsedTime(claimSent) < TimeSpan.FromSeconds(LeasedQueueListener.GetLeaseTimeoutSeconds(_settings)) / 2;
 
     private static QueueMessageOutcome[] ReturnedToPending(List<QueueMessage> messages, int completed, int yielded)
         => [.. messages.Skip(completed).Select(QueueMessageOutcome (m, i) => new QueueMessageOutcome.RetryLater(m, completed + i < yielded ? ReadAsyncLeaseReturnedMessage : null))];
@@ -286,14 +295,14 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
         }
     }
 
-    private static async Task ExecuteInsertAsync(PreparedCommands commands, byte[] message, CancellationToken ct)
+    private static async Task ExecuteInsertAsync(SqlitePreparedCommands commands, byte[] message, CancellationToken ct)
     {
         commands.Insert.MessageId.Value = Guid.NewGuid().ToByteArray();
         commands.Insert.Payload.Value = message;
         await commands.Insert.Command.ExecuteNonQueryAsync(ct);
     }
 
-    private async Task<List<QueueMessage>> ExecuteClaimAsync(PreparedCommands commands, CancellationToken ct)
+    private async Task<List<QueueMessage>> ExecuteClaimAsync(SqlitePreparedCommands commands, CancellationToken ct)
     {
         commands.Claim.LeaseSeconds.Value = LeasedQueueListener.GetLeaseTimeoutSeconds(_settings);
         commands.Claim.BatchSize.Value = _settings.BatchSize;
@@ -314,7 +323,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
         return claimed;
     }
 
-    private static async Task ExecuteFinalizeAsync(PreparedCommands commands, QueueMessageOutcome outcome, CancellationToken ct)
+    private static async Task ExecuteFinalizeAsync(SqlitePreparedCommands commands, QueueMessageOutcome outcome, CancellationToken ct)
     {
         var (command, id, attempt, error) = outcome switch
         {
@@ -333,7 +342,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
         => conn.BeginTransaction(deferred: false);   // BEGIN IMMEDIATE: take the write lock up front
 
     // Must be called while holding _dbLock.
-    private async Task<(SqliteConnection Connection, PreparedCommands Commands)> EnsureConnectionAsync(CancellationToken ct)
+    private async Task<(SqliteConnection Connection, SqlitePreparedCommands Commands)> EnsureConnectionAsync(CancellationToken ct)
     {
         if (_connection is not null && _commands is not null) return (_connection, _commands);
 
@@ -346,7 +355,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
             if (_settings.AutoCreateTable)
                 await EnsureSchemaAsync(conn, ct);
 
-            _commands = PreparedCommands.Create(conn, _settings.TableName);
+            _commands = SqlitePreparedCommands.Create(conn, _settings.TableName);
             _connection = conn;
             return (_connection, _commands);
         }

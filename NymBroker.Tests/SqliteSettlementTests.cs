@@ -143,8 +143,7 @@ public sealed class SqliteSettlementTests : IDisposable
         ConnectionString = ConnectionString,
         AutoCreateTable  = true,
         PollInterval     = TimeSpan.FromMilliseconds(10),
-        MaxRetryCount    = maxRetryCount,
-        LeaseTimeout     = TimeSpan.FromSeconds(1)
+        MaxRetryCount    = maxRetryCount
     }, NullLogger<SqliteEndPoint>.Instance);
 
     private (INymBroker Broker, MemoryQueueEndPoint DeadLetters, ServiceProvider Services) BuildBroker(bool useNativeDeadLetter)
