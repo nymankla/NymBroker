@@ -252,6 +252,36 @@ public sealed class BrokerStartRollbackTests
         await Assert.ThrowsAsync<IOException>(() => start.WaitAsync(Timeout, Ct));
     }
 
+    // #322: neither returned while the action ran.
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(2)]
+    public async Task AScheduledActionThatNeverEnds_HoldsUpNeitherAStopNorAFailedStart(int failAt)
+    {
+        var broker = CreateBroker();
+        broker.ScheduledActionStopTimeout = TimeSpan.FromMilliseconds(50);
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        broker.AddScheduledAction(TimeSpan.FromMilliseconds(1), _ => { running.TrySetResult(); return Task.Delay(System.Threading.Timeout.Infinite, CancellationToken.None); });
+        var plan = new StartPlan { FailAt = failAt, FailWhen = running.Task };
+        var endpoints = new[] { new PlannedEndPoint(plan), new PlannedEndPoint(plan) };
+        broker.AddEndpoint("A", endpoints[0]);
+        broker.AddEndpoint("B", endpoints[1]);
+
+        var start = broker.StartAsync(Ct);
+        if (failAt > 0)
+        {
+            await Assert.ThrowsAsync<IOException>(() => start.WaitAsync(Timeout, Ct));
+        }
+        else
+        {
+            await start;
+            await running.Task.WaitAsync(Timeout, Ct);
+            await broker.StopAsync(CancellationToken.None).WaitAsync(Timeout, Ct);
+        }
+
+        Assert.All(endpoints, e => Assert.False(e.Listening));
+    }
+
     [Fact]
     public async Task AfterAStop_PublishDoesNotWaitForAStart()
     {

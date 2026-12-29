@@ -77,6 +77,9 @@ internal sealed partial class NymBrokerImpl : INymBroker
     /// <summary>See <see cref="ConsumerInvoker.StopGrace"/>. Settable for the tests.</summary>
     internal TimeSpan ConsumerStopGrace { get => _parts.Consumers.StopGrace; set => _parts.Consumers.StopGrace = value; }
 
+    /// <summary>Settable for the tests.</summary>
+    internal TimeSpan ScheduledActionStopTimeout { get => _parts.Schedules.StopTimeout; set => _parts.Schedules.StopTimeout = value; }
+
     internal void AddRoute(RouteContext route) => _parts.Router.AddRoute(route);
 
     public void AddTopic(TopicContext topic) => _parts.Router.AddTopic(topic);

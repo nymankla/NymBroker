@@ -70,6 +70,27 @@ public sealed class ScheduledActionRunnerTests
         Assert.Contains(_logger.Entries, e => e.Level == LogLevel.Error);
     }
 
+    // #322: the wait had no limit, so the listeners were never stopped either.
+    [Fact]
+    public async Task Stop_AnActionThatIgnoresItsToken_IsAbandoned_AndRunsNoMore()
+    {
+        using var runs = new SemaphoreSlim(0);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _runner.StopTimeout = TimeSpan.FromMilliseconds(50);
+        _runner.AddNamed("stubborn", new GridTiming(Interval), new ScheduledActionOptions(), _ => { runs.Release(); return release.Task; });
+        _runner.Start(CancellationToken.None);
+        Assert.True(await runs.WaitAsync(Timeout, Ct));
+
+        await _runner.StopAsync().WaitAsync(Timeout, Ct);
+
+        Assert.Contains(_logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("'stubborn' was still working", StringComparison.Ordinal));
+        release.SetException(new InvalidOperationException("boom"));
+        await DeferredContract.WaitUntilAsync(() => _logger.Entries.Any(e => e.Message.Contains("'stubborn' has finished", StringComparison.Ordinal)), Timeout);
+        Assert.False(await runs.WaitAsync(Interval * 5, Ct));
+        var failure = Assert.Single(_logger.Entries, e => e.Level >= LogLevel.Error);
+        Assert.EndsWith("its schedule has been stopped", failure.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ActionAddedWhileRunning_StartsAtOnce()
     {

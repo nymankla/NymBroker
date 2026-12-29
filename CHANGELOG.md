@@ -17,6 +17,7 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 - Stopping the broker cancelled a scheduled action only after the one before it had finished, so a slow action let the others go on running (#302). All of them are now cancelled at once. A cancellation callback of an action that throws no longer fails the stop; it is logged.
 - A lease in SQLite could be up to a second shorter than `LeaseTimeout`, for the endpoint and the idempotency store (#324). With a timeout of 1 or 2 seconds, two listeners could handle the same message at the same time. A lease is now at least as long as configured, and less than a second longer.
 - A copy for a background wire tap that arrived just as the broker stopped was dropped, with a warning that the tap's queue was full (#325). It is now sent inline.
+- A scheduled action that ignored its cancellation token and never ended kept the broker from stopping (#322). The listeners were not stopped either, so the broker went on taking messages, and a failed start did not report its error. The broker now waits up to 30 seconds after the cancellation, then logs a warning and goes on.
 
 ## [0.37.0] - 2026-12-26
 
