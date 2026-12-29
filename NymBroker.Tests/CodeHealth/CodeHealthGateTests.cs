@@ -148,6 +148,37 @@ public sealed class CodeHealthGateTests
     }
 
     [Fact]
+    public void ConstructorParameters_AreMeasured_ButNotAWarning()
+    {
+        const string wideCtor = $"class A {{ A({TooMany}) {{ }} }}";
+        var ctorOnly = CodeMetrics.Analyze([new("P1/A.cs", "P1", wideCtor)]);
+        var both = CodeMetrics.Analyze([new("P1/A.cs", "P1", wideCtor), new("P1/B.cs", "P1", $"class B {{ void M({TooMany}) {{ }} }}")]);
+
+        Assert.Equal(5, Assert.Single(ctorOnly.Methods).Parameters);
+        Assert.Empty(CodeHealthGate.MethodViolations(ctorOnly.Methods, []));
+        Assert.Equal("| Parameters | 0 | 0 | 0 |  | 4 |", Row(ctorOnly, "Parameters"));
+        Assert.Equal("| Constructor parameters | | | | 5 (`A`) | measured, not enforced |", Row(ctorOnly, "Constructor parameters"));
+
+        Assert.Contains("P1/B.M(", Assert.Single(CodeHealthGate.MethodViolations(both.Methods, [])), StringComparison.Ordinal);
+        Assert.Matches(@"^\| Parameters \| 0 \(0.0 %\) \| 0 \(0.0 %\) \| 1 \(100.0 %\) \| 5 \(`B\.M`\) \| 4 \|$", Row(both, "Parameters"));
+
+        static string Row(CodeHealthReport report, string metric)
+            => Assert.Single(CodeHealthSummary.Markdown(report, exceptions: 0).Split(Environment.NewLine),
+                line => line.StartsWith($"| {metric} |", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AConstructor_NeedsNoExceptionForItsParameters_ButIsGatedOnTheRest()
+    {
+        var body = string.Concat(Enumerable.Repeat("Go();\n", 40));
+        var methods = CodeMetrics.MeasureMethods($"class C\n{{\nC({TooMany})\n{{\n{body}}}\n}}", "P1");
+
+        Assert.EndsWith(": lines 43 > 30", Assert.Single(CodeHealthGate.MethodViolations(methods, [])), StringComparison.Ordinal);
+        Assert.Contains("not enforced for constructors", Assert.Single(CodeHealthGate.ExceptionProblems(methods,
+            [new("P1/C..ctor(int, int, int, int, int)", "Parameters", 5, Reason)])), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ALargeType_CoversOnlyItsTarget_AndIsARatchet()
     {
         var big = "namespace N;\nclass C\n{\n" + new string('\n', CodeHealthGate.TypeAcceptable) + "}\n";

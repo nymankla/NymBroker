@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 
 namespace NymBroker.Tests.CodeHealth;
@@ -152,42 +151,6 @@ public sealed class CodeHealthTests
             File.WriteAllText(reportPath, JsonSerializer.Serialize(Report.Value, new JsonSerializerOptions { WriteIndented = true }));
 
         if (Environment.GetEnvironmentVariable(SummaryVariable) is { Length: > 0 } summaryPath)
-            File.AppendAllText(summaryPath, MarkdownSummary());
-    }
-
-    private static string MarkdownSummary()
-    {
-        var methods = ProductionMethods.ToList();
-        var types = ProductionTypes.ToList();
-        var report = Report.Value;
-        var sb = new StringBuilder();
-        sb.AppendLine("## Code health (production code)").AppendLine();
-        sb.AppendLine($"{methods.Count} methods, {types.Count} types, {report.ProductionCodeLines} code lines. Targets: issue #112. " +
-            $"Gate: the top of the acceptable band; {Exceptions.Length} justified exceptions.").AppendLine();
-        sb.AppendLine("| Metric | Good | Acceptable | Warning | Worst | Gate |").AppendLine("|---|---|---|---|---|---|");
-        foreach (var metric in CodeHealthGate.Metrics)
-        {
-            var values = methods.Select(metric.Value).ToList();
-            var worst = methods.MaxBy(metric.Value)!;
-            sb.AppendLine($"| {metric.Name} | {Band(values, v => v <= metric.Good)} | " +
-                $"{Band(values, v => v > metric.Good && v <= metric.Acceptable)} | {Band(values, v => v > metric.Acceptable)} | " +
-                $"{metric.Value(worst)} (`{worst.Type}.{worst.Name}`) | {metric.Acceptable} |");
-        }
-        var typeLines = types.Select(t => t.Lines).ToList();
-        var biggest = types.MaxBy(t => t.Lines)!;
-        sb.AppendLine($"| Type size | {Band(typeLines, v => v <= CodeHealthGate.TypeGood)} | {Band(typeLines, v => v > CodeHealthGate.TypeGood && v <= CodeHealthGate.TypeAcceptable)} | " +
-            $"{Band(typeLines, v => v > CodeHealthGate.TypeAcceptable)} | {biggest.Lines} (`{biggest.Name}`) | {CodeHealthGate.TypeAcceptable} |");
-        sb.AppendLine($"| Duplication | | | | {report.DuplicationPercent:F2} % ({report.Duplicates.Count} blocks) | {CodeHealthGate.DuplicationAcceptable} % |");
-
-        sb.AppendLine().AppendLine("| Top cognitive | Lines | Cyclomatic | Cognitive | Location |").AppendLine("|---|---|---|---|---|");
-        foreach (var m in methods.OrderByDescending(m => m.Cognitive).ThenByDescending(m => m.Cyclomatic).Take(10))
-            sb.AppendLine($"| `{m.Type}.{m.Name}` | {m.Lines} | {m.Cyclomatic} | {m.Cognitive} | `{m.Location}` |");
-        return sb.AppendLine().ToString();
-
-        static string Band(List<int> values, Func<int, bool> inBand)
-        {
-            var count = values.Count(inBand);
-            return $"{count} ({100.0 * count / values.Count:F1} %)";
-        }
+            File.AppendAllText(summaryPath, CodeHealthSummary.Markdown(Report.Value, Exceptions.Length));
     }
 }

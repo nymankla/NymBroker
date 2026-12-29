@@ -1,7 +1,14 @@
 namespace NymBroker.Tests.CodeHealth;
 
 /// <summary>A method metric with its target bands (inclusive upper bounds); the gate is <see cref="Acceptable"/>.</summary>
-internal sealed record MethodMetric(string Name, Func<MethodMetrics, int> Value, int Good, int Acceptable);
+internal sealed record MethodMetric(string Name, Func<MethodMetrics, int> Value, int Good, int Acceptable)
+{
+    /// <summary>False for a metric that is measured but not enforced on constructors.</summary>
+    public bool GatesConstructors { get; init; } = true;
+
+    /// <summary>Whether the metric is enforced for this method. The summary counts only these methods in the bands.</summary>
+    public bool Gates(MethodMetrics m) => GatesConstructors || m.Name != ".ctor";
+}
 
 /// <summary>
 /// A method allowed above the acceptable band for one metric. <paramref name="Method"/> is its <see cref="MethodMetrics.Id"/>,
@@ -28,7 +35,7 @@ internal static class CodeHealthGate
         // The method body is level 0, so an `if` in a loop is 2: the target "at most 2 levels".
         new("Nesting", m => m.Nesting, Good: 1, Acceptable: 2),
         // A CancellationToken is not counted (CodeMetrics.ParameterCount); constructors are not gated (DI fills them).
-        new("Parameters", m => m.Parameters, Good: 3, Acceptable: 4),
+        new("Parameters", m => m.Parameters, Good: 3, Acceptable: 4) { GatesConstructors = false },
     ];
 
     /// <summary>Lines of one type; the files of a partial class are added up (#259).</summary>
@@ -48,7 +55,7 @@ internal static class CodeHealthGate
 
     private static string[] BrokenLimits(MethodMetrics m, IReadOnlyCollection<CodeHealthException> exceptions)
         => Metrics
-            .Where(metric => !(metric.Name == "Parameters" && m.Name == ".ctor"))
+            .Where(metric => metric.Gates(m))
             .Select(metric => (metric, Value: metric.Value(m), Ceiling: Ceiling(m, metric, exceptions)))
             .Where(x => x.Value > x.Ceiling)
             .Select(x => x.Ceiling == x.metric.Acceptable
@@ -79,6 +86,8 @@ internal static class CodeHealthGate
             return values.Count == 0
                 ? $"  {exception.Method}: no such production method; remove the exception, or correct it if the method was moved or its parameters changed."
                 : $"  {exception.Method}: names {values.Count} production methods.";
+        if (!methods.Any(m => m.Id == exception.Method && metric.Gates(m)))
+            return $"  {exception.Method}: {metric.Name.ToLowerInvariant()} is not enforced for constructors; remove the exception.";
         if (values[0] <= metric.Acceptable)
             return $"  {exception.Method}: {metric.Name.ToLowerInvariant()} {values[0]} is acceptable now; remove the exception.";
         return values[0] < exception.Max
