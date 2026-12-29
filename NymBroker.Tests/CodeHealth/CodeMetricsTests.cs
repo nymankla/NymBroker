@@ -180,5 +180,54 @@ public sealed class CodeMetricsTests
         Assert.Equal(3, Measure("bool M(bool a, bool b, bool c) => a && b && c;").Cyclomatic);
     }
 
+    [Fact]
+    public void ExpressionBodiedProperty_WithBranches_IsMeasuredAsItsGetter()
+    {
+        var m = Measure("""
+            string P => _a switch
+            {
+                1 => "one",
+                _ when _b && _c => "two",
+                _ => "many",
+            };
+            """);
+
+        Assert.Equal(("P.get", 6), (m.Name, m.Lines));
+        Assert.Equal((5, 2, 1, 0), (m.Cyclomatic, m.Cognitive, m.Nesting, m.Parameters));   // 1 + three arms + &&
+    }
+
+    [Theory]
+    [InlineData("int P => _a ?? 0;", "P.get")]
+    [InlineData("int P { get => _a ?? 0; set => _a = value; }", "P.get")]
+    [InlineData("int P { get { return 1; } set { if (value > 0) _a = value; } }", "P.set")]
+    [InlineData("int this[int i] => i > 0 ? i : 0;", "this[].get")]
+    [InlineData("int this[int i] { get => i > 0 ? i : 0; }", "this[].get")]
+    [InlineData("event Action E { add { if (_a > 0) _e += value; } remove { _e -= value; } }", "E.add")]
+    public void ShortPropertyCode_IsMeasuredWhenItBranches(string property, string name)
+    {
+        var m = Measure(property);
+
+        Assert.Equal((name, 2), (m.Name, m.Cyclomatic));
+    }
+
+    [Theory]
+    [InlineData("int P => _a;")]
+    [InlineData("int P => Compute(_a, 1);")]
+    [InlineData("int P { get; set; } = 1;")]
+    [InlineData("int P { get => _a; set => _a = value; }")]
+    [InlineData("int this[int i] => _a;")]
+    public void SimplePropertyCode_IsLeftOut(string property)
+        => Assert.Empty(CodeMetrics.MeasureMethods($"class C\n{{\n{property}\n}}"));
+
+    [Fact]
+    public void LongPropertyCode_IsMeasuredWithoutABranch()
+    {
+        var expression = Measure("string P =>\n\"a\" +\n\"b\" +\n\"c\" +\n\"d\";");
+        var accessor = Measure("int P\n{\nget\n{\nGo();\nreturn 1;\n}\n}");
+
+        Assert.Equal((5, 1), (expression.Lines, expression.Cyclomatic));
+        Assert.Equal((5, 1), (accessor.Lines, accessor.Cyclomatic));
+    }
+
     private static MethodMetrics Measure(string method) => Assert.Single(CodeMetrics.MeasureMethods($"class C\n{{\n{method}\n}}"));
 }

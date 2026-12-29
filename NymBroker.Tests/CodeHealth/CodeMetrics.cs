@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace NymBroker.Tests.CodeHealth;
 
-/// <summary>Per method, accessor (5+ lines) and local function. JSON names are what the code-health skill's summarize.js reads.</summary>
+/// <summary>Per method, local function and piece of property code that isn't trivial (<see cref="CodeMetrics.IsTrivial"/>). JSON names are what the code-health skill's summarize.js reads.</summary>
 internal sealed record MethodMetrics(
     [property: JsonPropertyName("file")] string File,
     [property: JsonPropertyName("area")] string Area,
@@ -184,28 +184,36 @@ internal static class CodeMetrics
 
     private static IEnumerable<MethodMetrics> MeasureMethods(SyntaxNode root, string file, string area)
     {
-        foreach (var m in root.DescendantNodes().Where(n => n is BaseMethodDeclarationSyntax or AccessorDeclarationSyntax or LocalFunctionStatementSyntax))
+        foreach (var m in root.DescendantNodes())
         {
             if (Body(m) is not { } body) continue;
-            var lines = LineCount(m);
-            if (m is AccessorDeclarationSyntax && lines < 5) continue;
 
             // Local functions are measured on their own, so their bodies do not count towards the enclosing method.
             var nodes = body.DescendantNodesAndSelf(n => n == body || n is not LocalFunctionStatementSyntax).ToList();
             var (cognitive, nesting) = Cognitive(body);
-            yield return new MethodMetrics(file, area,
+            var metrics = new MethodMetrics(file, area,
                 m.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
                 m.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault()?.Identifier.Text ?? "",
-                Name(m), lines, 1 + nodes.Count(IsDecisionPoint), cognitive, nesting, ParameterCount(m),
+                Name(m), LineCount(m), 1 + nodes.Count(IsDecisionPoint), cognitive, nesting, ParameterCount(m),
                 nodes.Count(n => n is AwaitExpressionSyntax));
+            if (m is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax || !IsTrivial(metrics))
+                yield return metrics;
         }
     }
+
+    /// <summary>
+    /// Property code (an accessor, or an expression-bodied property or indexer) that is short and has no branch. It is
+    /// left out: hundreds of <c>=&gt; _field</c> would count as good methods and hide a change in the percentages.
+    /// </summary>
+    internal static bool IsTrivial(MethodMetrics m) => m is { Lines: < 5, Cyclomatic: 1, Cognitive: 0 };
 
     private static SyntaxNode? Body(SyntaxNode m) => m switch
     {
         BaseMethodDeclarationSyntax b => (SyntaxNode?)b.Body ?? b.ExpressionBody,
         AccessorDeclarationSyntax a => (SyntaxNode?)a.Body ?? a.ExpressionBody,
         LocalFunctionStatementSyntax l => (SyntaxNode?)l.Body ?? l.ExpressionBody,
+        PropertyDeclarationSyntax p => p.ExpressionBody,
+        IndexerDeclarationSyntax i => i.ExpressionBody,
         _ => null,
     };
 
@@ -214,14 +222,17 @@ internal static class CodeMetrics
         MethodDeclarationSyntax md => md.Identifier.Text,
         ConstructorDeclarationSyntax => ".ctor",
         LocalFunctionStatementSyntax lf => "local:" + lf.Identifier.Text,
-        AccessorDeclarationSyntax ad => (ad.Parent?.Parent as BasePropertyDeclarationSyntax) switch
-        {
-            PropertyDeclarationSyntax p => p.Identifier.Text,
-            EventDeclarationSyntax e => e.Identifier.Text,
-            _ => "this[]",
-        } + "." + ad.Keyword.Text,
+        AccessorDeclarationSyntax ad => PropertyName(ad.Parent?.Parent) + "." + ad.Keyword.Text,
+        BasePropertyDeclarationSyntax p => PropertyName(p) + ".get",   // the accessor that `=>` stands for
         OperatorDeclarationSyntax od => "op" + od.OperatorToken.Text,
         _ => m.Kind().ToString(),
+    };
+
+    private static string PropertyName(SyntaxNode? property) => property switch
+    {
+        PropertyDeclarationSyntax p => p.Identifier.Text,
+        EventDeclarationSyntax e => e.Identifier.Text,
+        _ => "this[]",
     };
 
     /// <summary>

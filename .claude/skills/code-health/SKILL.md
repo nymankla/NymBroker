@@ -19,7 +19,7 @@ node .claude/skills/code-health/scripts/summarize.js "$R"
 
 (PowerShell: `$env:NYMBROKER_CODE_HEALTH_REPORT = $R` first.) The test writes the report before asserting, so it is there even when the gate fails. `NYMBROKER_CODE_HEALTH_SUMMARY=<file>` appends the Markdown summary CI puts in the job summary.
 
-The report has every method (`lines`, `cc`, `cognitive`, `nesting`, `parameters`, `awaits`, `file:line`), type (lines, members, fields, largest constructor), file (lines, code lines) and duplicated 10-line block across production files.
+The report has every method, including property code that isn't trivial (`lines`, `cc`, `cognitive`, `nesting`, `parameters`, `awaits`, `file:line`), type (lines, members, fields, largest constructor), file (lines, code lines) and duplicated 10-line block across production files.
 
 ## 2. Judge
 

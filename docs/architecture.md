@@ -131,6 +131,8 @@ The checklist for a change is in [CONTRIBUTING.md](../CONTRIBUTING.md#developmen
 
 Above "acceptable" is the warning band, and production code may not be in it: split the code. Ways out, in the order to try them: guard clauses and early returns for nesting; extract a well-named method for length and complexity; a small record (parameter object) for parameters that travel together; a new type per responsibility for size (more partial files don't help, they are added up); `shared/` or a base class for duplication.
 
+A method is a method, constructor, operator or local function, and also property code: an accessor, or a property or indexer with `=>`, reported as `Name.get`. Property code is left out when it is trivial (under 5 lines and without a branch), so that hundreds of `=> _field` don't count as good methods. A lambda belongs to the method it is in; one in a field initializer is not measured.
+
 What each metric counts is pinned by small sources in `CodeMetricsTests` and `DuplicateFinderTests`, which don't depend on the production code.
 
 Two rules are part of the metrics, not exceptions: a `CancellationToken` parameter is not counted (.NET requires one on every cancellable async method, so it says nothing about the design), and constructors are not gated on parameters (the DI container fills them).
