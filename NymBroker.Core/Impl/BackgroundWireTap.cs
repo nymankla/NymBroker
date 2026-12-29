@@ -11,11 +11,14 @@ namespace NymBroker.Core.Impl;
 /// </summary>
 internal sealed class BackgroundWireTap(string endpoint, int capacity, Func<byte[], CancellationToken, Task> send, ILogger logger)
 {
-    private volatile Channel<byte[]>? _channel;
-    private Task? _loop;
-    private CancellationTokenSource? _stop;
-    // 1 while copies are being dropped, so a full queue is logged once per episode instead of once per message.
-    private int _dropping;
+    private volatile Sending? _sending;   // null while not started; volatile: TryEnqueue reads it on the listeners' threads
+
+    /// <summary>What a started tap has: the queue, the loop that sends from it, and the cancellation of its sends.</summary>
+    private sealed record Sending(Channel<byte[]> Queue, Task Loop, CancellationTokenSource Stop)
+    {
+        /// <summary>1 while copies are being dropped, so a full queue is logged once per episode instead of once per message.</summary>
+        public int Dropping;
+    }
 
     public string Endpoint => endpoint;
 
@@ -24,14 +27,13 @@ internal sealed class BackgroundWireTap(string endpoint, int capacity, Func<byte
 
     public void Start()
     {
-        var channel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(capacity)
+        var queue = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(capacity)
         {
             SingleReader = true,
             FullMode = BoundedChannelFullMode.Wait   // TryWrite returns false when full, so the drop is ours to count
         });
-        var stop = _stop = new CancellationTokenSource();
-        _loop = Task.Run(() => RunAsync(channel.Reader, stop.Token), CancellationToken.None);
-        _channel = channel;
+        var stop = new CancellationTokenSource();
+        _sending = new Sending(queue, Task.Run(() => RunAsync(queue.Reader, stop.Token), CancellationToken.None), stop);
     }
 
     /// <summary>
@@ -40,19 +42,18 @@ internal sealed class BackgroundWireTap(string endpoint, int capacity, Func<byte
     /// </summary>
     public bool TryEnqueue(byte[] raw)
     {
-        var channel = _channel;
-        if (channel is null)
+        if (_sending is not { } sending)
             return false;
 
-        if (channel.Writer.TryWrite(raw))
+        if (sending.Queue.Writer.TryWrite(raw))
         {
-            if (Volatile.Read(ref _dropping) == 1 && Interlocked.Exchange(ref _dropping, 0) == 1)
+            if (Volatile.Read(ref sending.Dropping) == 1 && Interlocked.Exchange(ref sending.Dropping, 0) == 1)
                 logger.LogInformation("Wire tap '{Endpoint}' is keeping up again", endpoint);
             return true;
         }
 
         NymBrokerDiagnostics.WireTapDropped.Add(1, new KeyValuePair<string, object?>("endpoint", endpoint));
-        if (Interlocked.Exchange(ref _dropping, 1) == 0)
+        if (Interlocked.Exchange(ref sending.Dropping, 1) == 0)
             logger.LogWarning("Wire tap '{Endpoint}' has {Capacity} copies waiting; dropping copies until it catches up", endpoint, capacity);
         return true;
     }
@@ -63,14 +64,11 @@ internal sealed class BackgroundWireTap(string endpoint, int capacity, Func<byte
     /// </summary>
     public async Task StopAsync()
     {
-        var channel = _channel;
-        var (loop, stop) = (_loop, _stop);
-        if (channel is null || loop is null || stop is null)
+        if (_sending is not var (queue, loop, stop))
             return;
 
-        _channel = null;
-        channel.Writer.TryComplete();
-        (_loop, _stop) = (null, null);
+        _sending = null;
+        queue.Writer.TryComplete();
         try
         {
             await StopTimeouts.StopAsync(loop, stop.CancelAsync, logger, $"Wire tap '{endpoint}'");
@@ -78,7 +76,7 @@ internal sealed class BackgroundWireTap(string endpoint, int capacity, Func<byte
         finally
         {
             stop.DisposeAfter(loop);
-            var notSent = channel.Reader.Count;
+            var notSent = queue.Reader.Count;
             if (notSent > 0)
                 logger.LogWarning("Wire tap '{Endpoint}' stopped with {Count} copies not sent", endpoint, notSent);
         }
