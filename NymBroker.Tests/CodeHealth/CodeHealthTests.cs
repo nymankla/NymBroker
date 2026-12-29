@@ -11,33 +11,6 @@ namespace NymBroker.Tests.CodeHealth;
 /// </summary>
 public sealed class CodeHealthTests
 {
-    /// <summary>A method metric with its target bands (inclusive upper bounds); the gate is <see cref="Acceptable"/>.</summary>
-    internal sealed record MethodMetric(string Name, Func<MethodMetrics, int> Value, int Good, int Acceptable);
-
-    internal static readonly MethodMetric[] MethodMetrics =
-    [
-        new("Lines", m => m.Lines, Good: 15, Acceptable: 30),
-        new("Cyclomatic", m => m.Cyclomatic, Good: 5, Acceptable: 10),
-        new("Cognitive", m => m.Cognitive, Good: 5, Acceptable: 15),
-        // The method body is level 0, so an `if` in a loop is 2: the target "at most 2 levels".
-        new("Nesting", m => m.Nesting, Good: 1, Acceptable: 2),
-        // A CancellationToken is not counted (CodeMetrics.ParameterCount); constructors are not gated (DI fills them).
-        new("Parameters", m => m.Parameters, Good: 3, Acceptable: 4),
-    ];
-
-    /// <summary>Lines of one type; the files of a partial class are added up (#259).</summary>
-    internal const int TypeGood = 199, TypeAcceptable = 500;
-
-    /// <summary>Production code lines in a block duplicated elsewhere, in percent.</summary>
-    internal const double DuplicationAcceptable = 3.0;
-
-    /// <summary>
-    /// A method allowed above the acceptable band for one metric. <paramref name="Method"/> is <c>Type.Name</c> (it covers
-    /// every overload), <paramref name="Max"/> is the method's current value — the ceiling, lowered as the method
-    /// improves — and <paramref name="Reason"/> says why splitting it would make the code worse, not just longer.
-    /// </summary>
-    internal sealed record CodeHealthException(string Method, string Metric, int Max, string Reason);
-
     private const string ShippedApi = "Shipped public API: changing the parameter list is a breaking change for every caller. ";
 
     private const string SqlScript = "One SQL script in a single raw string literal (cyclomatic 1, no logic): the statements " +
@@ -46,38 +19,43 @@ public sealed class CodeHealthTests
 
     internal static readonly CodeHealthException[] Exceptions =
     [
-        new("NymBrokerHealthChecksBuilderExtensions.AddNymBroker", "Parameters", 5,
+        new("NymBroker.Core/NymBroker.Core.DI.NymBrokerHealthChecksBuilderExtensions.AddNymBroker(IHealthChecksBuilder, string, HealthStatus?, IEnumerable<string>?, TimeSpan?)",
+            "Parameters", 5,
             ShippedApi + "It mirrors the AddCheck convention of Microsoft.Extensions.Diagnostics.HealthChecks " +
             "(name, failureStatus, tags, timeout), so it reads like every other health-check registration."),
-        new("EndpointHandler.InvokeAsync", "Parameters", 5,
+        new("NymBroker.Core/NymBroker.Core.Endpoint.EndpointHandler.InvokeAsync(Func<byte[], CancellationToken, Task<ProcessResult>>, byte[], ILogger, string, CancellationToken, object?)",
+            "Parameters", 5,
             ShippedApi + "Every custom endpoint calls it; the handler and payload run the message, and the logger, " +
             "endpoint name and optional message id are what its error log line needs."),
-        new("HealthCheckResult.FromProbeAsync", "Parameters", 5,
+        new("NymBroker.Core/NymBroker.Core.Endpoint.HealthCheck.HealthCheckResult.FromProbeAsync(string, string, ILogger, Func<CancellationToken, Task>, TimeSpan?, CancellationToken)",
+            "Parameters", 5,
             ShippedApi + "Every endpoint health check calls it: kind, name and logger for the log line, the probe, " +
             "and an optional timeout."),
-        new("HealthCheckResult.FromProbe", "Parameters", 5,
+        new("NymBroker.Core/NymBroker.Core.Endpoint.HealthCheck.HealthCheckResult.FromProbe(string, string, ILogger, Func<CancellationToken, Task>, TimeSpan?)",
+            "Parameters", 5,
             ShippedApi + "The blocking form of FromProbeAsync, with the same parameters."),
-        new("NymBrokerImpl.PostBatchAsync", "Parameters", 5,
+        new("NymBroker.Core/NymBroker.Core.Impl.NymBrokerImpl.PostBatchAsync`1(string, IEnumerable<T>, CancellationToken, int?, bool, Guid?)",
+            "Parameters", 5,
             ShippedApi + "It implements INymBroker.PostBatchAsync, whose optional splitThresholdBytes, compress and " +
             "correlationId match the other post methods."),
-        new("PostgresQueueSql.CreateSchema", "Lines", 39, SqlScript),
-        new("SqlServerQueueSql.CreateSchema", "Lines", 45, SqlScript),
-        new("SqlServerIdempotencySql.CreateSchema", "Lines", 41, SqlScript),
-        new("SqlServerOutboxSql.CreateSchema", "Lines", 46, SqlScript),
-        new("SqlServerScheduleSql.CreateSchema", "Lines", 32, SqlScript),
-        new("SqlServerScheduleSql.Claim", "Lines", 36, SqlScript +
+        new("NymBroker.Endpoint.Postgres/NymBroker.Endpoint.Postgres.PostgresQueueSql.CreateSchema(string)",
+            "Lines", 39, SqlScript),
+        new("NymBroker.Endpoint.SqlServer/NymBroker.Endpoint.SqlServer.SqlServerQueueSql.CreateSchema(string)",
+            "Lines", 45, SqlScript),
+        new("NymBroker.Idempotency.SqlServer/NymBroker.Idempotency.SqlServer.SqlServerIdempotencySql.CreateSchema(string)",
+            "Lines", 41, SqlScript),
+        new("NymBroker.Outbox.SqlServer/NymBroker.Outbox.SqlServer.SqlServerOutboxSql.CreateSchema(string)",
+            "Lines", 46, SqlScript),
+        new("NymBroker.Scheduling.SqlServer/NymBroker.Scheduling.SqlServer.SqlServerScheduleSql.CreateSchema(string)",
+            "Lines", 32, SqlScript),
+        new("NymBroker.Scheduling.SqlServer/NymBroker.Scheduling.SqlServer.SqlServerScheduleSql.Claim(string)",
+            "Lines", 36, SqlScript +
             " It is one atomic claim (update, else insert, with the duplicate-key race handled in T-SQL)."),
     ];
 
-    /// <summary>
-    /// A type that was already above the limit when partial classes began to be added up (#259). A ratchet like
-    /// <see cref="Exceptions"/>: <paramref name="Max"/> is the current size and only goes down, and no type is added.
-    /// </summary>
-    internal sealed record LargeType(string Name, int Max, string Reason);
-
     internal static readonly LargeType[] LargeTypes =
     [
-        new("SqliteEndPoint", 557,
+        new("NymBroker.Endpoint.Sqlite/NymBroker.Endpoint.Sqlite.SqliteEndPoint", 557,
             "Existing debt: the endpoint also holds its connection and schema migration, which can " +
             "become a class of their own. Not done with #259, which is about the broker."),
     ];
@@ -99,16 +77,11 @@ public sealed class CodeHealthTests
     {
         WriteRequestedOutputs();
 
-        var violations = ProductionMethods
-            .Select(m => (Method: m, Broken: BrokenLimits(m)))
-            .Where(x => x.Broken.Length > 0)
-            .OrderBy(x => x.Method.Location, StringComparer.Ordinal)
-            .Select(x => $"  {x.Method.Location} {Key(x.Method)}: {string.Join(", ", x.Broken)}")
-            .ToList();
+        var violations = CodeHealthGate.MethodViolations(ProductionMethods, Exceptions);
 
         Assert.True(violations.Count == 0,
             $"{violations.Count} production method(s) are above the acceptable band " +
-            $"({string.Join(", ", MethodMetrics.Select(x => $"{x.Name.ToLowerInvariant()} {x.Acceptable}"))}). " +
+            $"({string.Join(", ", CodeHealthGate.Metrics.Select(x => $"{x.Name.ToLowerInvariant()} {x.Acceptable}"))}). " +
             "Split them up (docs/architecture.md#code-health). An exception needs a reason why splitting would make " +
             "the code worse, in CodeHealthTests.Exceptions.\n" + string.Join("\n", violations));
     }
@@ -116,37 +89,26 @@ public sealed class CodeHealthTests
     [Fact]
     public void Exceptions_AreJustified_AndStillNeeded()
     {
-        var methods = ProductionMethods.ToList();
-        var problems = new List<string>();
-        foreach (var exception in Exceptions)
-        {
-            var metric = MethodMetrics.SingleOrDefault(m => m.Name == exception.Metric);
-            var matches = methods.Where(m => Key(m) == exception.Method).ToList();
-            if (metric is null)
-                problems.Add($"  {exception.Method}: unknown metric '{exception.Metric}'.");
-            else if (matches.Count == 0)
-                problems.Add($"  {exception.Method}: no such production method; remove the exception.");
-            else if (matches.Max(metric.Value) is var worst && worst <= metric.Acceptable)
-                problems.Add($"  {exception.Method}: {exception.Metric.ToLowerInvariant()} {worst} is acceptable now; remove the exception.");
-            else if (worst < exception.Max)
-                problems.Add($"  {exception.Method}: {exception.Metric.ToLowerInvariant()} dropped to {worst}; lower Max from {exception.Max}.");
-
-            if (exception.Reason.Trim().Length < 60)
-                problems.Add($"  {exception.Method}: the reason must explain why splitting would make the code worse.");
-        }
-
-        var duplicates = Exceptions.GroupBy(e => (e.Method, e.Metric)).Where(g => g.Count() > 1).Select(g => $"  {g.Key}: listed twice.");
-        problems.AddRange(duplicates);
+        var problems = CodeHealthGate.ExceptionProblems(ProductionMethods.ToList(), Exceptions);
 
         Assert.True(problems.Count == 0, "Code-health exceptions to update:\n" + string.Join("\n", problems));
     }
 
     [Fact]
+    public void ProductionIdentities_AreUnique()
+    {
+        // Otherwise an exception could cover a method or type that it was not written for.
+        var repeated = ProductionMethods.Select(m => (m.Id, m.Location)).Concat(ProductionTypes.Select(t => (t.Id, Location: t.File)))
+            .GroupBy(x => x.Id).Where(g => g.Count() > 1)
+            .Select(g => $"  {g.Key}: {string.Join(", ", g.Select(x => x.Location))}").ToList();
+
+        Assert.True(repeated.Count == 0, "Code-health identities that name more than one target:\n" + string.Join("\n", repeated));
+    }
+
+    [Fact]
     public void ProductionTypes_StayWithinSizeLimit()
     {
-        var violations = ProductionTypes.Where(t => t.Lines > TypeLimit(t.Name))
-            .Select(t => $"  {t.File} {t.Kind} {t.Name}: {t.Lines} lines in {t.Declarations} declaration(s), limit {TypeLimit(t.Name)}")
-            .ToList();
+        var violations = CodeHealthGate.TypeViolations(ProductionTypes, LargeTypes);
 
         Assert.True(violations.Count == 0,
             $"{violations.Count} production type(s) are too large. Split the responsibilities into smaller types " +
@@ -154,18 +116,10 @@ public sealed class CodeHealthTests
             string.Join("\n", violations));
     }
 
-    private static int TypeLimit(string name) => LargeTypes.SingleOrDefault(t => t.Name == name)?.Max ?? TypeAcceptable;
-
     [Fact]
     public void LargeTypes_AreStillNeeded_AndShrink()
     {
-        var problems = LargeTypes
-            .Select(large => (large, Lines: ProductionTypes.Where(t => t.Name == large.Name).Select(t => t.Lines).DefaultIfEmpty(0).Max()))
-            .Where(x => x.Lines < x.large.Max)
-            .Select(x => x.Lines <= TypeAcceptable
-                ? $"  {x.large.Name}: {x.Lines} lines is within the limit (or the type is gone); remove the entry."
-                : $"  {x.large.Name}: down to {x.Lines} lines; lower Max from {x.large.Max}.")
-            .ToList();
+        var problems = CodeHealthGate.LargeTypeProblems(ProductionTypes.ToList(), LargeTypes);
 
         Assert.True(problems.Count == 0, "Large types to update:\n" + string.Join("\n", problems));
     }
@@ -174,8 +128,8 @@ public sealed class CodeHealthTests
     public void ProductionCode_DuplicationStaysWithinLimit()
     {
         var report = Report.Value;
-        Assert.True(report.DuplicationPercent <= DuplicationAcceptable,
-            $"{report.DuplicationPercent:F2} % of the production code is duplicated (limit {DuplicationAcceptable} %). " +
+        Assert.True(report.DuplicationPercent <= CodeHealthGate.DuplicationAcceptable,
+            $"{report.DuplicationPercent:F2} % of the production code is duplicated (limit {CodeHealthGate.DuplicationAcceptable} %). " +
             "Move shared code between packages to shared/ — see docs/architecture.md#code-health.\n" +
             string.Join("\n", report.Duplicates.Select(d => "  " + string.Join("  =  ", d.FirstLines))));
     }
@@ -191,22 +145,6 @@ public sealed class CodeHealthTests
         Assert.DoesNotContain(Report.Value.Methods, m => m.File.Contains("/obj/", StringComparison.Ordinal));
         Assert.True(Report.Value.ProductionCodeLines > 5000, $"Only {Report.Value.ProductionCodeLines} production code lines found.");
     }
-
-    private static string Key(MethodMetrics m) => $"{m.Type}.{m.Name}";
-
-    private static string[] BrokenLimits(MethodMetrics m)
-        => MethodMetrics
-            .Where(metric => !(metric.Name == "Parameters" && m.Name == ".ctor"))
-            .Select(metric => (metric, Value: metric.Value(m), Ceiling: Ceiling(m, metric)))
-            .Where(x => x.Value > x.Ceiling)
-            .Select(x => x.Ceiling == x.metric.Acceptable
-                ? $"{x.metric.Name.ToLowerInvariant()} {x.Value} > {x.Ceiling}"
-                : $"{x.metric.Name.ToLowerInvariant()} {x.Value} > {x.Ceiling} (its exception's ceiling)")
-            .ToArray();
-
-    /// <summary>The acceptable bound, or the exception's ceiling for a listed method.</summary>
-    private static int Ceiling(MethodMetrics m, MethodMetric metric)
-        => Exceptions.FirstOrDefault(e => e.Method == Key(m) && e.Metric == metric.Name)?.Max ?? metric.Acceptable;
 
     private static void WriteRequestedOutputs()
     {
@@ -227,7 +165,7 @@ public sealed class CodeHealthTests
         sb.AppendLine($"{methods.Count} methods, {types.Count} types, {report.ProductionCodeLines} code lines. Targets: issue #112. " +
             $"Gate: the top of the acceptable band; {Exceptions.Length} justified exceptions.").AppendLine();
         sb.AppendLine("| Metric | Good | Acceptable | Warning | Worst | Gate |").AppendLine("|---|---|---|---|---|---|");
-        foreach (var metric in MethodMetrics)
+        foreach (var metric in CodeHealthGate.Metrics)
         {
             var values = methods.Select(metric.Value).ToList();
             var worst = methods.MaxBy(metric.Value)!;
@@ -237,9 +175,9 @@ public sealed class CodeHealthTests
         }
         var typeLines = types.Select(t => t.Lines).ToList();
         var biggest = types.MaxBy(t => t.Lines)!;
-        sb.AppendLine($"| Type size | {Band(typeLines, v => v <= TypeGood)} | {Band(typeLines, v => v > TypeGood && v <= TypeAcceptable)} | " +
-            $"{Band(typeLines, v => v > TypeAcceptable)} | {biggest.Lines} (`{biggest.Name}`) | {TypeAcceptable} |");
-        sb.AppendLine($"| Duplication | | | | {report.DuplicationPercent:F2} % ({report.Duplicates.Count} blocks) | {DuplicationAcceptable} % |");
+        sb.AppendLine($"| Type size | {Band(typeLines, v => v <= CodeHealthGate.TypeGood)} | {Band(typeLines, v => v > CodeHealthGate.TypeGood && v <= CodeHealthGate.TypeAcceptable)} | " +
+            $"{Band(typeLines, v => v > CodeHealthGate.TypeAcceptable)} | {biggest.Lines} (`{biggest.Name}`) | {CodeHealthGate.TypeAcceptable} |");
+        sb.AppendLine($"| Duplication | | | | {report.DuplicationPercent:F2} % ({report.Duplicates.Count} blocks) | {CodeHealthGate.DuplicationAcceptable} % |");
 
         sb.AppendLine().AppendLine("| Top cognitive | Lines | Cyclomatic | Cognitive | Location |").AppendLine("|---|---|---|---|---|");
         foreach (var m in methods.OrderByDescending(m => m.Cognitive).ThenByDescending(m => m.Cyclomatic).Take(10))

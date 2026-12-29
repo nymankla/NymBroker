@@ -19,7 +19,9 @@ internal sealed record MethodMetrics(
     [property: JsonPropertyName("cognitive")] int Cognitive,
     [property: JsonPropertyName("nesting")] int Nesting,
     [property: JsonPropertyName("parameters")] int Parameters,
-    [property: JsonPropertyName("awaits")] int Awaits)
+    [property: JsonPropertyName("awaits")] int Awaits,
+    // Names one method in the repository: project, namespace, containing types and parameter types, but no line number.
+    [property: JsonPropertyName("id")] string Id)
 {
     public string Location => $"{File}:{Line}";
 }
@@ -35,7 +37,8 @@ internal sealed record TypeMetrics(
     [property: JsonPropertyName("methods")] int Methods,
     [property: JsonPropertyName("fields")] int Fields,
     [property: JsonPropertyName("ctorParams")] int CtorParams,
-    [property: JsonPropertyName("declarations")] int Declarations);
+    [property: JsonPropertyName("declarations")] int Declarations,
+    [property: JsonPropertyName("id")] string Id);
 
 internal sealed record FileMetrics(
     [property: JsonPropertyName("file")] string File,
@@ -93,7 +96,11 @@ internal static class CodeMetrics
         }));
 
     /// <summary>One file to measure; <paramref name="Area"/> is its top-level folder.</summary>
-    internal sealed record Source(string File, string Area, string Text);
+    internal sealed record Source(string File, string Area, string Text)
+    {
+        /// <summary>The folder of its project, which starts every identity: the area, except that each sample is a project of its own.</summary>
+        public string Project => Area == "samples" && File.Split('/') is [_, var sample, _, ..] ? $"{Area}/{sample}" : Area;
+    }
 
     public static CodeHealthReport Analyze(IEnumerable<Source> sources)
     {
@@ -102,8 +109,9 @@ internal static class CodeMetrics
         var files = new List<FileMetrics>();
         var windows = new Dictionary<string, List<Window>>();
 
-        foreach (var (rel, area, text) in sources)
+        foreach (var source in sources)
         {
+            var (rel, area, text) = source;
             var lines = text.Split('\n');
             files.Add(new FileMetrics(rel, area, lines.Length,
                 lines.Count(l => l.Trim() is { Length: > 0 } t && !t.StartsWith("//", StringComparison.Ordinal))));
@@ -112,8 +120,8 @@ internal static class CodeMetrics
                 AddWindows(windows, rel, lines);
 
             var syntaxRoot = CSharpSyntaxTree.ParseText(text).GetRoot();
-            types.AddRange(MeasureDeclarations(syntaxRoot, rel, area));
-            methods.AddRange(MeasureMethods(syntaxRoot, rel, area));
+            types.AddRange(MeasureDeclarations(syntaxRoot, source));
+            methods.AddRange(MeasureMethods(syntaxRoot, source));
         }
 
         var duplicated = windows.Values.Where(v => v.Count > 1).SelectMany(v => v)
@@ -125,12 +133,13 @@ internal static class CodeMetrics
     private sealed record Window(string File, int[] Lines);
 
     /// <summary>Measures the methods in one source text (used by the analyzer's own tests).</summary>
-    public static IReadOnlyList<MethodMetrics> MeasureMethods(string source, string file = "Test.cs")
-        => MeasureMethods(CSharpSyntaxTree.ParseText(source).GetRoot(), file, "test").ToList();
+    public static IReadOnlyList<MethodMetrics> MeasureMethods(string source, string project = "test")
+        => MeasureMethods(CSharpSyntaxTree.ParseText(source).GetRoot(), new Source($"{project}/Test.cs", project, source)).ToList();
 
     /// <summary>Measures the types in several source texts of one project (used by the analyzer's own tests).</summary>
     public static IReadOnlyList<TypeMetrics> MeasureTypes(params string[] sources)
-        => AddUpPartials(sources.SelectMany((source, i) => MeasureDeclarations(CSharpSyntaxTree.ParseText(source).GetRoot(), $"Test{i}.cs", "test")));
+        => AddUpPartials(sources.SelectMany((source, i) => MeasureDeclarations(
+            CSharpSyntaxTree.ParseText(source).GetRoot(), new Source($"test/Test{i}.cs", "test", source))));
 
     private static IEnumerable<string> SourceFiles(string root)
         => Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
@@ -155,34 +164,24 @@ internal static class CodeMetrics
             })
             .ToList();
 
-    /// <summary>The type's project, namespace, enclosing types and arity; for a type that isn't partial also its place.</summary>
-    private static string Identity(TypeDeclarationSyntax type, string file, string area)
-    {
-        var names = type.AncestorsAndSelf().Reverse().Select(n => n switch
-        {
-            BaseNamespaceDeclarationSyntax ns => ns.Name.ToString(),
-            TypeDeclarationSyntax t => $"{t.Identifier.Text}`{t.TypeParameterList?.Parameters.Count ?? 0}",
-            _ => null
-        }).OfType<string>();
-        var place = type.Modifiers.Any(m => m.IsKind(SyntaxKind.PartialKeyword)) ? "" : $"@{file}:{type.SpanStart}";
-        return $"{area}/{string.Join('.', names)}{place}";
-    }
-
-    private static IEnumerable<TypeDeclaration> MeasureDeclarations(SyntaxNode root, string file, string area)
+    private static IEnumerable<TypeDeclaration> MeasureDeclarations(SyntaxNode root, Source source)
     {
         foreach (var t in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
         {
             var primaryCtor = t.ParameterList?.Parameters.Count ?? 0;
-            yield return new TypeDeclaration(Identity(t, file, area), new TypeMetrics(file, area, t.Identifier.Text, t.Keyword.Text, LineCount(t),
+            var id = CodeIdentity.Of(t, source.Project);
+            // Only the parts of a partial type are added up, so any other type is kept apart by its place.
+            var parts = t.Modifiers.Any(m => m.IsKind(SyntaxKind.PartialKeyword)) ? id : $"{id}@{source.File}:{t.SpanStart}";
+            yield return new TypeDeclaration(parts, new TypeMetrics(source.File, source.Area, t.Identifier.Text, t.Keyword.Text, LineCount(t),
                 t.Members.Count,
                 t.Members.OfType<BaseMethodDeclarationSyntax>().Count(),
                 t.Members.OfType<FieldDeclarationSyntax>().Sum(f => f.Declaration.Variables.Count),
                 t.Members.OfType<ConstructorDeclarationSyntax>().Select(c => c.ParameterList.Parameters.Count)
-                    .DefaultIfEmpty(primaryCtor).Max(), Declarations: 1));
+                    .DefaultIfEmpty(primaryCtor).Max(), Declarations: 1, id));
         }
     }
 
-    private static IEnumerable<MethodMetrics> MeasureMethods(SyntaxNode root, string file, string area)
+    private static IEnumerable<MethodMetrics> MeasureMethods(SyntaxNode root, Source source)
     {
         foreach (var m in root.DescendantNodes())
         {
@@ -191,11 +190,11 @@ internal static class CodeMetrics
             // Local functions are measured on their own, so their bodies do not count towards the enclosing method.
             var nodes = body.DescendantNodesAndSelf(n => n == body || n is not LocalFunctionStatementSyntax).ToList();
             var (cognitive, nesting) = Cognitive(body);
-            var metrics = new MethodMetrics(file, area,
+            var metrics = new MethodMetrics(source.File, source.Area,
                 m.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
                 m.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault()?.Identifier.Text ?? "",
-                Name(m), LineCount(m), 1 + nodes.Count(IsDecisionPoint), cognitive, nesting, ParameterCount(m),
-                nodes.Count(n => n is AwaitExpressionSyntax));
+                CodeIdentity.Name(m), LineCount(m), 1 + nodes.Count(IsDecisionPoint), cognitive, nesting, ParameterCount(m),
+                nodes.Count(n => n is AwaitExpressionSyntax), CodeIdentity.Of(m, source.Project));
             if (m is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax || !IsTrivial(metrics))
                 yield return metrics;
         }
@@ -215,24 +214,6 @@ internal static class CodeMetrics
         PropertyDeclarationSyntax p => p.ExpressionBody,
         IndexerDeclarationSyntax i => i.ExpressionBody,
         _ => null,
-    };
-
-    private static string Name(SyntaxNode m) => m switch
-    {
-        MethodDeclarationSyntax md => md.Identifier.Text,
-        ConstructorDeclarationSyntax => ".ctor",
-        LocalFunctionStatementSyntax lf => "local:" + lf.Identifier.Text,
-        AccessorDeclarationSyntax ad => PropertyName(ad.Parent?.Parent) + "." + ad.Keyword.Text,
-        BasePropertyDeclarationSyntax p => PropertyName(p) + ".get",   // the accessor that `=>` stands for
-        OperatorDeclarationSyntax od => "op" + od.OperatorToken.Text,
-        _ => m.Kind().ToString(),
-    };
-
-    private static string PropertyName(SyntaxNode? property) => property switch
-    {
-        PropertyDeclarationSyntax p => p.Identifier.Text,
-        EventDeclarationSyntax e => e.Identifier.Text,
-        _ => "this[]",
     };
 
     /// <summary>
