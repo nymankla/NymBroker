@@ -27,30 +27,45 @@ internal class QueueTableListener(string endpointName, ILeasedQueueSettings sett
     : LeasedQueueListener(endpointName, settings, logger)
 {
     private IReadOnlyList<QueueMessage> _claimed = [];   // only the loop uses it
-    private volatile bool _loopEnded;
-    private volatile bool _stopping;
+    private volatile LoopState _state;
+
+    private enum LoopState
+    {
+        /// <summary>Running, or not started: nothing to report.</summary>
+        Expected,
+        /// <summary>The loop ended without <see cref="StopListeningAsync"/>.</summary>
+        EndedUnexpectedly,
+        /// <summary><see cref="StopListeningAsync"/> is ending the loop.</summary>
+        Stopping
+    }
 
     /// <summary><see cref="LeasedQueueListener.StopAsync"/>, after which an ended loop is what the health check expects.</summary>
     public async Task StopListeningAsync()
     {
-        _stopping = true;
+        _state = LoopState.Stopping;
         try
         {
             await StopAsync();
-            _loopEnded = false;
+            _state = LoopState.Expected;
         }
-        finally
+        catch
         {
-            _stopping = false;
+            // Only from Stopping: another stop may have ended the listener cleanly meanwhile.
+            Interlocked.CompareExchange(ref _state, LoopState.EndedUnexpectedly, LoopState.Stopping);
+            throw;
         }
     }
 
-    /// <inheritdoc/>
-    protected override ValueTask OnLoopExitAsync()
+    /// <summary>Sealed so a subclass can't leave out the state change; it overrides <see cref="ReleaseLoopResourcesAsync"/>.</summary>
+    protected sealed override ValueTask OnLoopExitAsync()
     {
-        _loopEnded = true;
-        return ValueTask.CompletedTask;
+        // Only from Expected: a loop that ends while stopping ends as asked.
+        Interlocked.CompareExchange(ref _state, LoopState.EndedUnexpectedly, LoopState.Expected);
+        return ReleaseLoopResourcesAsync();
     }
+
+    /// <summary>Called once when the loop ends: releases what only the loop used. Default: nothing.</summary>
+    protected virtual ValueTask ReleaseLoopResourcesAsync() => ValueTask.CompletedTask;
 
     protected override async Task<IReadOnlyList<QueueMessage>> FinalizeAndClaimAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
     {
@@ -119,7 +134,7 @@ internal class QueueTableListener(string endpointName, ILeasedQueueSettings sett
     /// <see cref="HealthCheckResult.FromProbeAsync"/> (5 s timeout, failures logged).
     /// </summary>
     public Task<IHealthCheckResult> CheckHealthAsync(string endpointKind, Func<CancellationToken, Task> probe, CancellationToken cancellationToken)
-        => _loopEnded && !_stopping
+        => _state == LoopState.EndedUnexpectedly
             ? Task.FromResult(HealthCheckResult.Unhealthy($"{endpointKind} endpoint '{EndpointName}' listener stopped unexpectedly"))
             : HealthCheckResult.FromProbeAsync(endpointKind, EndpointName, Logger, probe, cancellationToken: cancellationToken);
 
