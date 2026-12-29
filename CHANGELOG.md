@@ -13,6 +13,8 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 - Two topic subscribers with the same class name in different namespaces were mixed up (#287): the one registered last got the messages of both, without an error, or publishing failed with an `InvalidCastException` when they take different message types. `SubscribeWith` and `AddSubscriber` now throw for the second one, as `AddConsumer` does. An app that has this mix-up today fails when it is configured, until one of the classes is renamed.
 - `SqliteEndPoint.ReadAsync` used up an attempt for every message in the claimed batch when the caller stopped early or cancelled, also for those it never returned (#298). After enough early stops, a listener's first failure moved such a message to Failed. Now only the message that the caller stopped on has used one.
 - `SqliteEndPoint.ReadAsync` handed out messages whose lease had expired when the caller was slow, so they could be handled twice if another reader or listener used the same table (#307). It now stops when half of `LeaseTimeout` has passed and gives the rest back; call it again to get them.
+- A start that failed while a scheduled action was publishing a message without its cancellation token never returned, and stopping the broker then hung too (#302). The message now fails and the action's error is logged, as for any other message received during a failed start.
+- Stopping the broker cancelled a scheduled action only after the one before it had finished, so a slow action let the others go on running (#302). All of them are now cancelled at once. A cancellation callback of an action that throws no longer fails the stop; it is logged.
 
 ## [0.37.0] - 2026-12-26
 

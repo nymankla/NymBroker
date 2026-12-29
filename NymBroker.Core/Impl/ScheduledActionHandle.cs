@@ -18,11 +18,11 @@ internal sealed class ScheduledActionHandle : IAsyncDisposable
     /// <summary>Cancels the schedule and waits for its loop. Never throws because of the action (#51).</summary>
     public async ValueTask DisposeAsync()
     {
-        _cts.Cancel();
-
+        // Async: the action's cancellation callbacks may block or throw, which must not hold up or fail the caller.
+        var cancelled = _cts.CancelAsync();
         try
         {
-            await _task;
+            await Task.WhenAll(cancelled, _task);
         }
         catch (OperationCanceledException)
         {
