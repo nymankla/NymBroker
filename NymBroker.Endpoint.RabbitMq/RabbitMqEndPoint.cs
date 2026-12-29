@@ -24,10 +24,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     /// <summary>The connection the consume channel was last opened on.</summary>
     private IConnection? _consumeConnection;
 
-    // Listener state.
-    private CancellationTokenSource? _listeningCts;
-    private Task? _loop;
-    private volatile bool _stopping;
+    private volatile Listener? _listener;   // null while not listening
     private RabbitMqSubscription? _subscription;
 
     public EndpointMode Mode { get; }
@@ -80,14 +77,13 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     {
         if (string.IsNullOrEmpty(_settings.ReadQueueName))
             throw new InvalidOperationException($"RabbitMQ endpoint '{_name}' has no ReadQueueName configured.");
-        if (_loop is not null)
+        if (_listener is not null)
             throw new InvalidOperationException($"RabbitMQ endpoint '{_name}' is already listening.");
 
         // Our own token: the one passed in is the broker's startup token, which stopping does not cancel.
-        _listeningCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var token = _listeningCts.Token;
-        _stopping = false;
-        _loop = Task.Run(() => RunListenerAsync(handler, token), CancellationToken.None);
+        var listener = new Listener(handler, CancellationTokenSource.CreateLinkedTokenSource(ct));
+        listener.Loop = Task.Run(() => RunListenerAsync(listener), CancellationToken.None);
+        _listener = listener;   // last: a stop on another thread finds its loop too
         return Task.CompletedTask;
     }
 
@@ -98,18 +94,17 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     /// </summary>
     public async Task StopListeningAsync()
     {
-        if (_loop is null) return;
-        _stopping = true;
+        if (_listener is not { } listener) return;
+        listener.Stopping = true;
 
         var subscription = _subscription;
         await CancelConsumerAsync(subscription);
-        _listeningCts?.Cancel();   // the running handler sees the stop; the reconnect loop ends
+        listener.Cancel();   // the running handler sees the stop; the reconnect loop ends
         await FlushAcksOnStopAsync(subscription);
 
-        await _loop;
-        _loop = null;
-        _listeningCts?.Dispose();
-        _listeningCts = null;
+        await listener.Loop;
+        _listener = null;
+        listener.Dispose();
 
         await CloseConsumeChannelAsync();
     }
@@ -149,11 +144,12 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         _subscription = null;
     }
 
-    private async Task RunListenerAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken token)
+    private async Task RunListenerAsync(Listener listener)
     {
+        var token = listener.Token;
         try
         {
-            await _reconnectPolicy.ExecuteAsync(t => new ValueTask(ConsumeUntilLostAsync(handler, token, t)), token);
+            await _reconnectPolicy.ExecuteAsync(t => new ValueTask(ConsumeUntilLostAsync(listener, t)), token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) when (token.IsCancellationRequested)
@@ -171,10 +167,8 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     /// One subscription: opens the consume channel and consumes until the server closes the channel or cancels the
     /// consumer, then throws so the reconnect policy logs it and subscribes again after its delay.
     /// </summary>
-    /// <param name="token">The listener's stop token, passed to handlers.</param>
     /// <param name="attemptToken">The reconnect policy's token for this attempt.</param>
-    private async Task ConsumeUntilLostAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken token,
-        CancellationToken attemptToken)
+    private async Task ConsumeUntilLostAsync(Listener listener, CancellationToken attemptToken)
     {
         var subscription = await OpenSubscriptionAsync(attemptToken);
         var channel = subscription.Channel;
@@ -184,7 +178,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         {
             // A lost connection closes the channel too, but the client library recovers both, with the consumer.
             // Subscribing here as well would leave two consumers.
-            if (!_stopping && _consumeConnection?.IsOpen == true)
+            if (!listener.Stopping && _consumeConnection?.IsOpen == true)
                 lost.TrySetResult($"the server closed the channel: {args.ReplyText}");
             return Task.CompletedTask;
         }
@@ -192,7 +186,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         channel.ChannelShutdownAsync += OnChannelShutdown;
         try
         {
-            await SubscribeAsync(subscription, handler, lost, token, attemptToken);
+            await SubscribeAsync(subscription, listener, lost, attemptToken);
 
             // The policy logs this as a warning and subscribes again after its delay.
             throw new InvalidOperationException(await lost.Task.WaitAsync(attemptToken));
@@ -215,30 +209,29 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     }
 
     /// <summary>Starts the consumer; <paramref name="lost"/> is set when the server cancels it or the channel is already closed.</summary>
-    private async Task SubscribeAsync(RabbitMqSubscription subscription, Func<byte[], CancellationToken, Task<ProcessResult>> handler,
-        TaskCompletionSource<string> lost, CancellationToken token, CancellationToken attemptToken)
+    private async Task SubscribeAsync(RabbitMqSubscription subscription, Listener listener, TaskCompletionSource<string> lost,
+        CancellationToken attemptToken)
     {
         var channel = subscription.Channel;
         var consumer = new AsyncEventingBasicConsumer(channel);
-        consumer.ReceivedAsync += (_, ea) => OnDeliveryAsync(subscription, ea, handler, token);
+        consumer.ReceivedAsync += (_, ea) => OnDeliveryAsync(subscription, ea, listener);
         consumer.UnregisteredAsync += (_, _) =>
         {
-            if (!_stopping) lost.TrySetResult("the server cancelled the consumer");
+            if (!listener.Stopping) lost.TrySetResult("the server cancelled the consumer");
             return Task.CompletedTask;
         };
 
         subscription.ConsumerTag = await channel.BasicConsumeAsync(_settings.ReadQueueName, autoAck: false, consumer: consumer, cancellationToken: attemptToken);
-        if (!channel.IsOpen && !_stopping && _consumeConnection?.IsOpen == true)
+        if (!channel.IsOpen && !listener.Stopping && _consumeConnection?.IsOpen == true)
             lost.TrySetResult("the server closed the channel");   // closed before the handler was attached
     }
 
-    private async Task OnDeliveryAsync(RabbitMqSubscription subscription, BasicDeliverEventArgs ea, Func<byte[], CancellationToken, Task<ProcessResult>> handler,
-        CancellationToken token)
+    private async Task OnDeliveryAsync(RabbitMqSubscription subscription, BasicDeliverEventArgs ea, Listener listener)
     {
         await _deliveryLock.WaitAsync(CancellationToken.None);
         try
         {
-            await HandleDeliveryAsync(subscription, ea, handler, token);
+            await HandleDeliveryAsync(subscription, ea, listener);
         }
         catch (Exception ex)
         {
@@ -251,19 +244,18 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     }
 
     // Must be called while holding _deliveryLock.
-    private async Task HandleDeliveryAsync(RabbitMqSubscription subscription, BasicDeliverEventArgs ea, Func<byte[], CancellationToken, Task<ProcessResult>> handler,
-        CancellationToken token)
+    private async Task HandleDeliveryAsync(RabbitMqSubscription subscription, BasicDeliverEventArgs ea, Listener listener)
     {
         // Already dispatched before the consumer was cancelled or the channel closed: leave it unacked, RabbitMQ
         // requeues it on close (handling it now would run it twice).
-        if (_stopping || !subscription.Channel.IsOpen) return;
+        if (listener.Stopping || !subscription.Channel.IsOpen) return;
 
         ProcessResult result;
         try
         {
-            result = await EndpointHandler.InvokeAsync(handler, ea.Body.ToArray(), _logger, _name, token, ea.DeliveryTag);
+            result = await EndpointHandler.InvokeAsync(listener.Handler, ea.Body.ToArray(), _logger, _name, listener.Token, ea.DeliveryTag);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        catch (OperationCanceledException) when (listener.Token.IsCancellationRequested)
         {
             return;   // the handler stopped because we are stopping: unsettled, requeued when the channel closes
         }
@@ -304,7 +296,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
             try
             {
                 // A replaced or stopped subscription has already been flushed, and its channel closed.
-                if (!_stopping && ReferenceEquals(_subscription, subscription) && subscription.Channel.IsOpen)
+                if (_listener is { Stopping: false } && ReferenceEquals(_subscription, subscription) && subscription.Channel.IsOpen)
                     await subscription.FlushAcksAsync();
             }
             finally
@@ -486,4 +478,27 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
             CertPassphrase = settings.ClientCertificatePassword ?? string.Empty
         }
     };
+
+    /// <summary>
+    /// One run of the listener, from <see cref="StartListeningAsync"/> to <see cref="StopListeningAsync"/>. The delivery and
+    /// channel callbacks keep the run they belong to, so one that comes late never sees the state of the next.
+    /// </summary>
+    private sealed class Listener(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationTokenSource cancellation) : IDisposable
+    {
+        private volatile bool _stopping;
+
+        public Func<byte[], CancellationToken, Task<ProcessResult>> Handler { get; } = handler;
+
+        /// <summary>Cancelled when the listener stops; passed to the handler. Kept here, because it is read after the dispose too.</summary>
+        public CancellationToken Token { get; } = cancellation.Token;
+
+        public Task Loop { get; set; } = Task.CompletedTask;
+
+        /// <summary>The stop has begun: a closed channel is no longer a loss, and no further delivery is handled.</summary>
+        public bool Stopping { get => _stopping; set => _stopping = value; }
+
+        public void Cancel() => cancellation.Cancel();
+
+        public void Dispose() => cancellation.Dispose();
+    }
 }
