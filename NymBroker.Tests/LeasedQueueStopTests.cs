@@ -98,4 +98,19 @@ public sealed class LeasedQueueStopTests
 
         Assert.DoesNotContain(logger.Entries, e => e.Exception is not null || e.Level > LogLevel.Debug);
     }
+
+    [Fact]
+    public async Task Listener_StartsOnlyOnce_StopsMoreThanOnce_AndStartsAgain()
+    {
+        var listener = new FailsWhileStopping(FailingCall.Wait, asCancellation: true, new CapturingLogger<LeasedQueueStopTests>());
+        await listener.StopAsync();   // not started: nothing to do
+
+        for (var run = 0; run < 2; run++)
+        {
+            listener.Start((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), Ct);
+            Assert.Throws<InvalidOperationException>(() => listener.Start((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), Ct));
+            await listener.StopAsync().WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            await listener.StopAsync();
+        }
+    }
 }

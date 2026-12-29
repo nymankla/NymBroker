@@ -39,9 +39,11 @@ public abstract class LeasedQueueListener
     // Read once: the batch loop must not change shape while it runs.
     private readonly int _maxConcurrentCalls;
     private readonly TimeSpan _lease;
-    private CancellationTokenSource? _listeningCts;
-    private Task? _loop;
-    private Task? _cleanup;
+    private Listening? _listening;   // null = not listening
+
+    /// <summary>What runs between <see cref="Start"/> and the end of <see cref="StopAsync"/>.</summary>
+    /// <param name="Cleanup">Completed from the start when the listener deletes no old rows.</param>
+    private sealed record Listening(CancellationTokenSource Stop, Task Loop, Task Cleanup);
 
     /// <param name="endpointName">The endpoint's name, used in log messages.</param>
     /// <param name="settings">Batch size, poll interval, lease and retry limit.</param>
@@ -72,38 +74,38 @@ public abstract class LeasedQueueListener
     public void Start(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        if (_loop is not null)
+        if (_listening is not null)
             throw new InvalidOperationException($"Endpoint '{EndpointName}' is already listening.");
 
         if (_maxConcurrentCalls > Settings.BatchSize)
             Logger.LogWarning("Endpoint '{Name}' has MaxConcurrentCalls {MaxConcurrentCalls} but BatchSize {BatchSize}: at most {BatchSize} messages are handled at once. Raise BatchSize to use them all",
                 EndpointName, _maxConcurrentCalls, Settings.BatchSize, Settings.BatchSize);
 
-        _listeningCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var token = _listeningCts.Token;
-        _loop = Task.Run(() => RunAsync(handler, token), CancellationToken.None);
-
+        var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var token = stop.Token;
         var keepsEverything = Settings.CompletedRetention == TimeSpan.Zero && Settings.FailedRetention == TimeSpan.Zero;
-        if (Settings.CleanupInterval > TimeSpan.Zero && !keepsEverything)
-            _cleanup = Task.Run(() => RunCleanupAsync(token), CancellationToken.None);
+        var deletesOldRows = Settings.CleanupInterval > TimeSpan.Zero && !keepsEverything;
+        _listening = new Listening(stop,
+            Loop: Task.Run(() => RunAsync(handler, token), CancellationToken.None),
+            Cleanup: deletesOldRows ? Task.Run(() => RunCleanupAsync(token), CancellationToken.None) : Task.CompletedTask);
     }
 
     /// <summary>Stops polling and waits for the loop to finish, so no handler runs after this returns.</summary>
     public async Task StopAsync()
     {
-        _listeningCts?.Cancel();
-        if (_loop is not null)
+        if (_listening is not { } listening) return;
+
+        listening.Stop.Cancel();
+        try
         {
-            await _loop;
-            _loop = null;
+            await Task.WhenAll(listening.Loop, listening.Cleanup);
         }
-        if (_cleanup is not null)
+        finally
         {
-            await _cleanup;
-            _cleanup = null;
+            // Another stop may have finished first, and the listener may even have started again since.
+            if (Interlocked.CompareExchange(ref _listening, null, listening) == listening)
+                listening.Stop.Dispose();
         }
-        _listeningCts?.Dispose();
-        _listeningCts = null;
     }
 
     /// <summary>
