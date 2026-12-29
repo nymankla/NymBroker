@@ -12,16 +12,16 @@ internal sealed class ScheduledActionRunner(ILogger logger)
     /// <summary>Longest single wait of a schedule loop; <see cref="Task.Delay(TimeSpan, CancellationToken)"/> rejects delays over ~49 days.</summary>
     internal static readonly TimeSpan MaxScheduleDelay = TimeSpan.FromDays(1);
 
-    // Registered start functions, the handles currently running, whether they run, and what Describe reports. All are
-    // guarded by _lock, which is never held across an await.
+    // Both guarded by _lock, which is never held across an await.
     private readonly Lock _lock = new();
-    private ImmutableList<Func<CancellationToken, ScheduledActionHandle>> _actions = [];
-    private ImmutableList<ScheduledActionHandle> _active = [];
-    private ImmutableList<ScheduledActionInfo> _infos = [];
-    private bool _running;
+    private ImmutableList<ScheduledAction> _actions = [];
+    private ImmutableList<ScheduledActionHandle>? _active;   // null = not running
 
-    /// <summary>What <see cref="Describe"/> reports about one scheduled action; <paramref name="Timing"/> gives the next run.</summary>
-    private sealed record ScheduledActionInfo(string? Name, string Schedule, ScheduleTiming? Timing, MissedRunPolicy? MissedRuns);
+    /// <summary>One registered action: what <see cref="Describe"/> reports, and how to start it.</summary>
+    /// <param name="Timing">Gives the next run; null for an action that <see cref="Describe"/> can't give one for.</param>
+    /// <param name="Start">Starts the action's loop and returns its handle.</param>
+    private sealed record ScheduledAction(string? Name, string Schedule, ScheduleTiming? Timing, MissedRunPolicy? MissedRuns,
+        Func<CancellationToken, ScheduledActionHandle> Start);
 
     /// <summary>Where named scheduled actions claim their occurrences. Set by the builder before the start.</summary>
     public IScheduleStore Store { get; set; } = new InMemoryScheduleStore();
@@ -30,8 +30,8 @@ internal sealed class ScheduledActionRunner(ILogger logger)
     public void Add(TimeSpan interval, Func<CancellationToken, Task> action)
     {
         ArgumentNullException.ThrowIfNull(action);
-        Register(new ScheduledActionInfo(null, $"every {interval}", null, null),
-            ct => StartIntervalScheduledAction(interval, interval, action, ct));
+        Register(new ScheduledAction(null, $"every {interval}", null, null,
+            ct => StartIntervalScheduledAction(interval, interval, action, ct)));
     }
 
     /// <summary>An action that runs at each occurrence of a cron expression.</summary>
@@ -42,8 +42,8 @@ internal sealed class ScheduledActionRunner(ILogger logger)
 
         var timing = new CronTiming(CronSchedule.Parse(expression));
         logger.LogInformation("Scheduled cron action set up, first occurrence at {NextOccurrence}", timing.Next(DateTimeOffset.Now));
-        Register(new ScheduledActionInfo(null, timing.ToString(), timing, null),
-            ct => StartTimedScheduledAction(timing, (_, token) => InvokeScheduledActionAsync(action, token), ct));
+        Register(new ScheduledAction(null, timing.ToString(), timing, null,
+            ct => StartTimedScheduledAction(timing, (_, token) => InvokeScheduledActionAsync(action, token), ct)));
     }
 
     /// <summary>
@@ -60,9 +60,9 @@ internal sealed class ScheduledActionRunner(ILogger logger)
 
         logger.LogInformation("Scheduled action {Name} ({Schedule}) set up, first occurrence at {NextOccurrence}, missed runs: {MissedRuns}",
             name, timing, timing.Next(DateTimeOffset.Now), missedRuns);
-        Register(new ScheduledActionInfo(name, DescribeTiming(timing), timing, missedRuns),
+        Register(new ScheduledAction(name, DescribeTiming(timing), timing, missedRuns,
             ct => StartTimedScheduledAction(timing, (occurrence, token) => RunClaimedOccurrenceAsync(name, occurrence, action, token), ct,
-            missedRuns == MissedRunPolicy.RunOnce ? token => RunMissedOccurrenceAsync(name, timing, maxCatchUp, action, token) : null));
+            missedRuns == MissedRunPolicy.RunOnce ? token => RunMissedOccurrenceAsync(name, timing, maxCatchUp, action, token) : null)));
     }
 
     /// <summary>
@@ -76,16 +76,15 @@ internal sealed class ScheduledActionRunner(ILogger logger)
     /// <c>AddScheduledAction</c> non-blocking and safe to call from a consumer or another scheduled action
     /// while <c>StopAsync</c> is waiting for them.
     /// </remarks>
-    private void Register(ScheduledActionInfo info, Func<CancellationToken, ScheduledActionHandle> start)
+    private void Register(ScheduledAction action)
     {
         lock (_lock)
         {
-            _actions = _actions.Add(start);
-            _infos = _infos.Add(info);
+            _actions = _actions.Add(action);
 
-            if (_running)
+            if (_active is not null)
             {
-                _active = _active.Add(start(CancellationToken.None));
+                _active = _active.Add(action.Start(CancellationToken.None));
                 logger.LogDebug("Broker already started — scheduled action started immediately");
             }
         }
@@ -96,14 +95,14 @@ internal sealed class ScheduledActionRunner(ILogger logger)
     {
         lock (_lock)
         {
-            if (_running)
+            if (_active is not null)
                 return;
 
             // Mark running first: if a start throws, the handles already started are still tracked
             // and StopAsync (the caller's rollback) disposes them.
-            _running = true;
-            foreach (var start in _actions)
-                _active = _active.Add(start(ct));
+            _active = [];
+            foreach (var action in _actions)
+                _active = _active.Add(action.Start(ct));
         }
     }
 
@@ -113,9 +112,8 @@ internal sealed class ScheduledActionRunner(ILogger logger)
         ImmutableList<ScheduledActionHandle> handles;
         lock (_lock)
         {
-            handles = _active;
-            _active = [];
-            _running = false;
+            handles = _active ?? [];
+            _active = null;
         }
 
         foreach (var handle in handles)
@@ -126,14 +124,14 @@ internal sealed class ScheduledActionRunner(ILogger logger)
     public List<ScheduledActionDescription> Describe(DateTimeOffset now)
     {
         // Read under the lock, computed outside it: the list is immutable.
-        ImmutableList<ScheduledActionInfo> infos;
-        lock (_lock) infos = _infos;
-        return [.. infos.Select(info => new ScheduledActionDescription
+        ImmutableList<ScheduledAction> actions;
+        lock (_lock) actions = _actions;
+        return [.. actions.Select(action => new ScheduledActionDescription
         {
-            Name = info.Name,
-            Schedule = info.Schedule,
-            MissedRuns = info.MissedRuns,
-            NextRun = info.Timing?.Next(now)
+            Name = action.Name,
+            Schedule = action.Schedule,
+            MissedRuns = action.MissedRuns,
+            NextRun = action.Timing?.Next(now)
         })];
     }
 
