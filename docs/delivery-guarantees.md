@@ -23,6 +23,16 @@ Memory and File do not redeliver after handing a message to the broker. Memory r
 
 Graceful shutdown waits for in-flight processing where the endpoint supports it, but it cannot make a consumer's external side effects atomic with transport settlement. A Memory or File handler that still runs 40 seconds after the stop began (30 to finish, 10 after its cancellation) is abandoned: it may complete later, also after the endpoint has been started again, and its message is not delivered again. Abrupt termination follows the crash behavior above. For SQL queues, use a lease timeout of at least twice the longest handler duration; a handler that outlives its lease can overlap a later delivery ([Slow batches](#slow-batches-on-the-sql-endpoints)).
 
+### When the broker fails to start
+
+If one endpoint fails to start, for example because its server can't be reached, `StartAsync` stops the endpoints that had already started and throws. Messages those endpoints had received by then are not processed. What happens to them depends on the endpoint:
+
+- **Memory: they are lost**, and so is everything else queued on the endpoint, including messages you posted before `StartAsync` and deferred ones. Each is logged. They don't go to the broker's dead-letter endpoint, and a later successful `StartAsync` doesn't bring them back.
+- **File:** a file read before the endpoint had stopped is logged and stays in the folder, with its extension replaced by `.processed`. Give it its old name to have it read again. Files not read yet are picked up by the next start.
+- **All others** keep the message and deliver it again.
+
+If a message must survive a failed start, use a durable endpoint, or post to the Memory endpoint only after `StartAsync` has returned.
+
 ### Slow batches on the SQL endpoints
 
 The messages of a claimed batch share one lease (`LeaseTimeout`), and their outcomes are written together when the batch is done. So that a batch doesn't outlast its lease, the endpoint starts no more of its messages once half of the lease has passed. It finishes the ones already started, writes their outcomes and gives the rest back to the queue. A message given back has not been handled, and it doesn't use up one of its `MaxRetryCount` attempts.
