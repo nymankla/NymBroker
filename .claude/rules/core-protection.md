@@ -3,6 +3,7 @@ paths:
   - "NymBroker.Core/Protection/**"
   - "NymBroker.Core/Impl/EndpointProtection.cs"
   - "NymBroker.Core/Factory/NymBrokerBuilder.Protection.cs"
+  - "NymBroker.Core/Factory/BuildValidator.cs"
 ---
 
 ## Payload protection (`Protection/`, `EndpointProtection`, #135)

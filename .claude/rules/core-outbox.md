@@ -4,6 +4,7 @@ paths:
   - "NymBroker.Core/Idempotency/IInbox.cs"
   - "NymBroker.Core/Impl/MessageSender.cs"
   - "NymBroker.Core/Factory/NymBrokerBuilder.Outbox.cs"
+  - "NymBroker.Core/Factory/BrokerServices.cs"
   - "NymBroker.Outbox.*/**"
   - "shared/Outbox/**"
 ---
