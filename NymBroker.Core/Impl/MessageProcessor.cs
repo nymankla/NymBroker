@@ -360,7 +360,7 @@ internal sealed class MessageProcessor(
     private async ValueTask<ProcessResult> DispatchToConsumerAsync(byte[] raw, RawMessageContext context, Type messageType, ProcessingRun run, CancellationToken ct)
     {
         // Checked before deserializing: the payload is untrusted, so it is only turned into an object that a consumer takes.
-        if (!consumers.HasConsumer(messageType))
+        if (consumers.Find(messageType) is not { } consumer)
         {
             logger.LogWarning("No consumer registered for message type '{MessageType}' from {Source}", messageType.Name, run.Source);
             return ProcessResult.Completed.Instance;
@@ -371,13 +371,13 @@ internal sealed class MessageProcessor(
 
         try
         {
-            await consumers.InvokeAsync(messageType, message, context, ct);
+            await consumers.InvokeAsync(consumer, message, context, ct);
             return ProcessResult.Completed.Instance;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             run.RecordFailure(ex);
-            var settlement = DeadLetterHandler.SettlementFor(run, retryOff: !consumers.RetriesOnFailure(messageType));
+            var settlement = DeadLetterHandler.SettlementFor(run, retryOff: !consumer.RetryOnFailure);
             logger.LogError(ex, "Consumer failed for message type {MessageType} — {NextStep}", messageType.Name, DeadLetterHandler.NextStep(settlement));
             return await deadLetters.SettleFailureAsync(settlement, raw, run, DeadLetterCause.Of(ex is ConsumerTimeoutException ? DeadLetterReasons.ConsumerTimedOut : DeadLetterReasons.ConsumerFailed, ex), ct);
         }

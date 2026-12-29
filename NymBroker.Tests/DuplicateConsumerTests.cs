@@ -103,14 +103,15 @@ public sealed class DuplicateConsumerTests
     }
 
     [Fact]
-    public void Dispatcher_RegisterConsumer_SameKeyAgain_IsNoOp_DifferentKeyThrows()
+    public void Dispatcher_Register_SameKeyAgain_IsNoOp_DifferentKeyThrows()
     {
         var services = new ServiceCollection().BuildServiceProvider();
-        var dispatcher = new ConsumerDispatcher(services.GetRequiredService<IServiceScopeFactory>(), NullLogger<ConsumerDispatcher>.Instance);
+        var dispatcher = new ConsumerDispatcher(services.GetRequiredService<IServiceScopeFactory>());
+        static RegisteredConsumer For(string consumer) => new(typeof(DupOrder), consumer, Call: null, RetryOnFailure: true, ConsumerResilience.None);
 
-        dispatcher.RegisterConsumer(typeof(DupOrder), nameof(BillingConsumer));
-        dispatcher.RegisterConsumer(typeof(DupOrder), nameof(BillingConsumer));
+        dispatcher.Register(For(nameof(BillingConsumer)));
+        dispatcher.Register(For(nameof(BillingConsumer)));
 
-        Assert.Throws<InvalidOperationException>(() => dispatcher.RegisterConsumer(typeof(DupOrder), nameof(ShippingConsumer)));
+        Assert.Throws<InvalidOperationException>(() => dispatcher.Register(For(nameof(ShippingConsumer))));
     }
 }

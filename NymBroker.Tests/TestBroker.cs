@@ -22,7 +22,7 @@ internal static class TestBroker
             serializer ?? new MessageSerializerJson(),
             new AggregatorImpl(NullLogger<AggregatorImpl>.Instance),
             new MessageTypeRegistry(),
-            new ConsumerDispatcher(scopes, NullLogger<ConsumerDispatcher>.Instance),
+            new ConsumerDispatcher(scopes),
             new SubscriberDispatcher(scopes, NullLogger<SubscriberDispatcher>.Instance),
             logger ?? NullLogger<NymBrokerImpl>.Instance,
             compressor: compressor,

@@ -67,6 +67,29 @@ public sealed partial class ThrottlingTests
         }
     }
 
+    [MessageName("tests.throttling.other-job")]
+    public sealed class OtherJob;
+
+    /// <summary>Consumes two message types; <see cref="HoldCalls"/> holds every call until it is released.</summary>
+    public sealed class TwoTypeConsumer(HoldCalls hold) : IConsume<Job>, IConsume<OtherJob>
+    {
+        public Task ConsumeAsync(Job message, IMessageContext context, CancellationToken ct = default) => hold.WaitAsync(ct);
+        public Task ConsumeAsync(OtherJob message, IMessageContext context, CancellationToken ct = default) => hold.WaitAsync(ct);
+    }
+
+    public sealed class HoldCalls
+    {
+        private int _calls;
+        public int Calls => Volatile.Read(ref _calls);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task WaitAsync(CancellationToken ct)
+        {
+            Interlocked.Increment(ref _calls);
+            return Release.Task.WaitAsync(ct);
+        }
+    }
+
     private sealed class FakeEndPoint(bool usesNativeDeadLetter) : IEndPointEventDriven
     {
         public ConcurrentQueue<byte[]> Posted { get; } = new();
@@ -125,6 +148,27 @@ public sealed partial class ThrottlingTests
     }
 
     // --- Consumer limits ---
+
+    [Fact]
+    public async Task ConsumerConcurrencyLimit_IsSharedByTheConsumersMessageTypes()
+    {
+        var hold = new HoldCalls();
+        var h = Build(b =>
+        {
+            b.Services.AddSingleton(hold);
+            b.AddConsumer<TwoTypeConsumer>(o => o.ConcurrencyLimit = 1);
+        });
+
+        var first = h.ProcessAsync(Native);
+        var other = h.Broker.ProcessAsync(MessageSerializerJson.SerializeToBytes(new MessageContext<OtherJob> { Message = new OtherJob() }), Native, Ct);
+        await AssertStillWaitingAsync(other);
+        Assert.Equal(1, hold.Calls);
+
+        hold.Release.SetResult();
+        Assert.Equal(ProcessResult.Completed.Instance, await first);
+        Assert.Equal(ProcessResult.Completed.Instance, await other);
+        Assert.Equal(2, hold.Calls);
+    }
 
     [Fact]
     public async Task ConsumerRateLimit_AMessageOverTheLimitWaits_ThenIsConsumed()

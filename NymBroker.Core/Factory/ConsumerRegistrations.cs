@@ -101,5 +101,4 @@ internal sealed class ConsumerRegistrations(IServiceCollection services)
 
 /// <summary>One message type of a registered consumer.</summary>
 /// <param name="Dispatcher">Calls the consumer without reflection; null for one registered through discovery of its <c>IConsume&lt;T&gt;</c> interfaces.</param>
-internal sealed record ConsumerRegistration(Type ConsumerType, Type MessageType, ConsumerSettings Settings,
-    Func<IMessageConsumer, object, IMessageContext, CancellationToken, Task>? Dispatcher);
+internal sealed record ConsumerRegistration(Type ConsumerType, Type MessageType, ConsumerSettings Settings, ConsumerCall? Dispatcher);
