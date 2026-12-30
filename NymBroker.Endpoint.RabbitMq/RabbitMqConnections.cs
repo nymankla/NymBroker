@@ -51,7 +51,7 @@ internal sealed class RabbitMqConnections(ILogger logger, Func<RabbitMqConnectio
             }
 
             var name = clientName(role);
-            var connection = await RabbitMqEndPoint.CreateConnectionFactory(settings, name).CreateConnectionAsync(ct);
+            var connection = await CreateConnectionFactory(settings, name).CreateConnectionAsync(ct);
             _connections[key] = connection;
             logger.LogInformation("RabbitMQ connection '{Connection}' opened to {Host}:{Port}{Tls}", name, settings.HostName, settings.Port,
                 settings.UseTls ? " (TLS)" : "");
@@ -91,6 +91,24 @@ internal sealed class RabbitMqConnections(ILogger logger, Func<RabbitMqConnectio
             logger.LogWarning(ex, "Closing RabbitMQ connection '{Connection}' failed", connection.ClientProvidedName);
         }
     }
+
+    internal static ConnectionFactory CreateConnectionFactory(RabbitMqSettings settings, string? connectionName = null) => new()
+    {
+        ClientProvidedName = connectionName,
+        HostName = settings.HostName,
+        Port = settings.Port,
+        UserName = settings.User,
+        Password = settings.Password,
+        VirtualHost = settings.VirtualHost,
+        // AcceptablePolicyErrors stays None: an untrusted, expired or mismatched server certificate fails the connection.
+        Ssl = new SslOption
+        {
+            Enabled = settings.UseTls,
+            ServerName = settings.TlsServerName ?? settings.HostName,
+            CertPath = settings.ClientCertificatePath ?? string.Empty,
+            CertPassphrase = settings.ClientCertificatePassword ?? string.Empty
+        }
+    };
 
     /// <summary>Everything that makes two connections different; the password only as a hash.</summary>
     internal static string Key(RabbitMqSettings s, RabbitMqConnectionRole role)
