@@ -19,15 +19,15 @@ node .claude/skills/code-health/scripts/summarize.js "$R"
 
 (PowerShell: `$env:NYMBROKER_CODE_HEALTH_REPORT = $R` first.) The test writes the report before asserting, so it is there even when the gate fails. `NYMBROKER_CODE_HEALTH_SUMMARY=<file>` appends the Markdown summary CI puts in the job summary.
 
-The report has every method (`lines`, `cc`, `cognitive`, `nesting`, `parameters`, `awaits`, `file:line`), type (lines, members, fields, largest constructor), file (lines, code lines) and duplicated 10-line block across production files.
+What counts as production code, and how `#if` and generated files are treated: [docs/architecture.md#code-health](../../../docs/architecture.md#code-health). The report has every method, including property code that isn't trivial (`lines`, `cc`, `cognitive`, `nesting`, `parameters`, `awaits`, `file:line`, and the `id` that an exception refers to), type (lines, members, fields, largest constructor), file (lines, code lines), duplicated block of 10 or more code lines in production code (`lines`, and `locations` with the range of each copy), and code that could not be measured (`unmeasured`).
 
 ## 2. Judge
 
 Report production code (Core, endpoints, stores, `shared/`) separately from `NymBroker.Tests` and `samples/`; only production drives recommendations.
 
-- **Target bands and the gate** are the `MethodMetrics` table and constants in `CodeHealthTests` (good / acceptable per metric, type size, duplication %); the gate is the top of the acceptable band. Anything above it that is not in `CodeHealthTests.Exceptions` fails the build — name it first.
+- **Target bands and the gate** are the `Metrics` table and constants in `CodeHealthGate` (good / acceptable per metric, type size, duplication %); the gate is the top of the acceptable band. Anything above it that is not in `CodeHealthTests.Exceptions` fails the build — name it first.
 - **Exceptions**: each has a reason why splitting would make the code worse (shipped public API parameter lists, single SQL scripts). Check each is still needed and its ceiling still equals the method's value; never propose a new exception where a split works. `CodeHealthTests.LargeTypes` is the same kind of ratchet for the types that were too large when partial classes began to be added up; `SqliteEndPoint` in it is a candidate to split.
-- **Upper acceptable band** (close to the gate): the refactoring candidates. Count per metric how many methods are good / acceptable / warning; that shows whether a problem is a few hotspots or spread out. Compare with the baselines below.
+- **Upper acceptable band** (close to the gate): the refactoring candidates. Count per metric how many methods are good / acceptable / warning (for parameters without constructors, which aren't gated on them); that shows whether a problem is a few hotspots or spread out. Compare with the baselines below.
 
 | When | Methods | Max lines | Max cc | Max cognitive | Max nesting | Largest type | Duplication |
 |---|---|---|---|---|---|---|---|
@@ -37,6 +37,7 @@ Report production code (Core, endpoints, stores, `shared/`) separately from `Nym
 | Gate at the acceptable band (Nov 2026) | 1144 | 30 (46 in an SQL exception) | 10 | 10 (`FileEndPoint.ProcessChannelAsync`) | 2 | 466 | 0.74 % |
 | `NymBrokerImpl` split (#259); partial classes added up (Dec 2026) | 1531 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 925 (`NymBrokerBuilder`; `NymBrokerImpl` 446) | 0.35 % |
 | `NymBrokerBuilder` split (#281) (Dec 2026) | 1568 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 662 (`SqliteEndPoint`; `NymBrokerBuilder` 496) | 0.34 % |
+| Property code measured (#336: 21 more methods, none near a limit); duplicates compared by tokens (#338: 0.34 % → 0.41 %, the same code) (Dec 2026) | 1592 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 557 (`SqliteEndPoint`) | 0.41 % |
 
 ## 3. Read before recommending
 
@@ -54,4 +55,4 @@ Open every method in the top ~6 by cognitive complexity and length; never recomm
 2. Production scorecard table, plus one line each for tests and samples.
 3. Ranked refactoring opportunities with clickable `file:line`, metrics, and the specific change.
 4. Refactors touching the broker pipeline, an endpoint or a store need `./scripts/test-all.ps1`; hot-path changes the benchmark before and after ([docs/benchmarks.md](../../../docs/benchmarks.md)).
-5. If a refactor brought an exception's method down, lower its ceiling in `CodeHealthTests.Exceptions`, or remove the entry once it is within the band; add a baseline row above.
+5. If a refactor renamed or moved an excepted method, or changed its parameters, correct the identity in its entry. If it brought the method down, lower its ceiling in `CodeHealthTests.Exceptions`, or remove the entry once it is within the band; add a baseline row above.

@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json.Serialization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -7,7 +5,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace NymBroker.Tests.CodeHealth;
 
-/// <summary>Per method, accessor (5+ lines) and local function. JSON names are what the code-health skill's summarize.js reads.</summary>
+/// <summary>Per method, local function and piece of property code that isn't trivial (<see cref="CodeMetrics.IsTrivial"/>). JSON names are what the code-health skill's summarize.js reads.</summary>
 internal sealed record MethodMetrics(
     [property: JsonPropertyName("file")] string File,
     [property: JsonPropertyName("area")] string Area,
@@ -19,7 +17,9 @@ internal sealed record MethodMetrics(
     [property: JsonPropertyName("cognitive")] int Cognitive,
     [property: JsonPropertyName("nesting")] int Nesting,
     [property: JsonPropertyName("parameters")] int Parameters,
-    [property: JsonPropertyName("awaits")] int Awaits)
+    [property: JsonPropertyName("awaits")] int Awaits,
+    // Names one method in the repository: project, namespace, containing types and parameter types, but no line number.
+    [property: JsonPropertyName("id")] string Id)
 {
     public string Location => $"{File}:{Line}";
 }
@@ -35,7 +35,8 @@ internal sealed record TypeMetrics(
     [property: JsonPropertyName("methods")] int Methods,
     [property: JsonPropertyName("fields")] int Fields,
     [property: JsonPropertyName("ctorParams")] int CtorParams,
-    [property: JsonPropertyName("declarations")] int Declarations);
+    [property: JsonPropertyName("declarations")] int Declarations,
+    [property: JsonPropertyName("id")] string Id);
 
 internal sealed record FileMetrics(
     [property: JsonPropertyName("file")] string File,
@@ -43,19 +44,20 @@ internal sealed record FileMetrics(
     [property: JsonPropertyName("lines")] int Lines,
     [property: JsonPropertyName("code")] int Code);
 
-internal sealed record DuplicateGroup(
-    [property: JsonPropertyName("files")] string[] Files,
-    [property: JsonPropertyName("windows")] int Windows,
-    [property: JsonPropertyName("firstLines")] string[] FirstLines);
+/// <summary>Code that occurs more than once: its length in compared lines, and each copy as <c>file:first-last</c>.</summary>
+internal sealed record DuplicateBlock(
+    [property: JsonPropertyName("lines")] int Lines,
+    [property: JsonPropertyName("locations")] string[] Locations);
 
 internal sealed record CodeHealthReport(
     [property: JsonPropertyName("methods")] IReadOnlyList<MethodMetrics> Methods,
     [property: JsonPropertyName("types")] IReadOnlyList<TypeMetrics> Types,
     [property: JsonPropertyName("files")] IReadOnlyList<FileMetrics> Files,
-    [property: JsonPropertyName("duplicates")] IReadOnlyList<DuplicateGroup> Duplicates,
-    [property: JsonPropertyName("duplicatedLines")] int DuplicatedLines)
+    [property: JsonPropertyName("duplicates")] IReadOnlyList<DuplicateBlock> Duplicates,
+    [property: JsonPropertyName("duplicatedLines")] int DuplicatedLines,
+    [property: JsonPropertyName("unmeasured")] IReadOnlyList<UnmeasuredCode> Unmeasured)
 {
-    /// <summary>Production code lines (non-blank, non-comment) in the measured files.</summary>
+    /// <summary>Lines with code on them (not blank, not only a comment) in the measured production files.</summary>
     [JsonPropertyName("productionCodeLines")]
     public int ProductionCodeLines => Files.Where(f => CodeMetrics.IsProduction(f.Area)).Sum(f => f.Code);
 
@@ -70,9 +72,6 @@ internal sealed record CodeHealthReport(
 /// </summary>
 internal static class CodeMetrics
 {
-    /// <summary>Code lines hashed per window when looking for duplicated blocks across files.</summary>
-    private const int DuplicateWindow = 10;
-
     /// <summary>Production = the packaged libraries and <c>shared/</c>; tests and samples are measured but not gated.</summary>
     public static bool IsProduction(string area) => area is not ("NymBroker.Tests" or "samples");
 
@@ -80,57 +79,54 @@ internal static class CodeMetrics
     public static string FindRepoRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "NymBroker.slnx")))
+            if (File.Exists(Path.Combine(dir.FullName, SourceScope.Solution)))
                 return dir.FullName;
-        throw new InvalidOperationException($"NymBroker.slnx not found above {AppContext.BaseDirectory}.");
+        throw new InvalidOperationException($"{SourceScope.Solution} not found above {AppContext.BaseDirectory}.");
     }
 
     public static CodeHealthReport Analyze(string root)
+        => Analyze(SourceScope.Files(root).Select(file => new Source(file, file.Split('/')[0], File.ReadAllText(Path.Combine(root, file)))));
+
+    /// <summary>One file to measure; <paramref name="Area"/> is its top-level folder.</summary>
+    internal sealed record Source(string File, string Area, string Text)
+    {
+        /// <summary>The folder of its project, which starts every identity: the area, except that each sample is a project of its own.</summary>
+        public string Project => Area == "samples" && File.Split('/') is [_, var sample, _, ..] ? $"{Area}/{sample}" : Area;
+    }
+
+    public static CodeHealthReport Analyze(IEnumerable<Source> sources)
     {
         var methods = new List<MethodMetrics>();
         var types = new List<TypeDeclaration>();
         var files = new List<FileMetrics>();
-        var windows = new Dictionary<string, List<Window>>();
+        var production = new List<(string File, List<CodeLine> Code)>();
+        var unmeasured = new List<UnmeasuredCode>();
 
-        foreach (var path in SourceFiles(root))
+        foreach (var source in sources)
         {
-            var rel = Path.GetRelativePath(root, path).Replace('\\', '/');
-            var area = rel.Split('/')[0];
-            var text = File.ReadAllText(path);
-            var lines = text.Split('\n');
-            files.Add(new FileMetrics(rel, area, lines.Length,
-                lines.Count(l => l.Trim() is { Length: > 0 } t && !t.StartsWith("//", StringComparison.Ordinal))));
-
+            var (rel, area, text) = source;
+            var syntaxRoot = SourceScope.Parse(text);
+            unmeasured.AddRange(SourceScope.Unmeasured(syntaxRoot, rel, area));
+            var code = CodeLine.Of(syntaxRoot);
+            files.Add(new FileMetrics(rel, area, text.Split('\n').Length, code.Count));
             if (IsProduction(area))
-                AddWindows(windows, rel, lines);
-
-            var syntaxRoot = CSharpSyntaxTree.ParseText(text).GetRoot();
-            types.AddRange(MeasureDeclarations(syntaxRoot, rel, area));
-            methods.AddRange(MeasureMethods(syntaxRoot, rel, area));
+                production.Add((rel, code));
+            types.AddRange(MeasureDeclarations(syntaxRoot, source));
+            methods.AddRange(MeasureMethods(syntaxRoot, source));
         }
 
-        var duplicated = windows.Values.Where(v => v.Count > 1).SelectMany(v => v)
-            .SelectMany(w => w.Lines.Select(line => (w.File, line))).Distinct().Count();
-        return new CodeHealthReport(methods, AddUpPartials(types), files, GroupDuplicates(windows), duplicated);
+        var (blocks, duplicatedLines) = DuplicateFinder.Find(production);
+        return new CodeHealthReport(methods, AddUpPartials(types), files, blocks, duplicatedLines, unmeasured);
     }
 
-    /// <summary>A run of <see cref="DuplicateWindow"/> code lines in one file, by their line numbers.</summary>
-    private sealed record Window(string File, int[] Lines);
-
     /// <summary>Measures the methods in one source text (used by the analyzer's own tests).</summary>
-    public static IReadOnlyList<MethodMetrics> MeasureMethods(string source, string file = "Test.cs")
-        => MeasureMethods(CSharpSyntaxTree.ParseText(source).GetRoot(), file, "test").ToList();
+    public static IReadOnlyList<MethodMetrics> MeasureMethods(string source, string project = "test")
+        => MeasureMethods(SourceScope.Parse(source), new Source($"{project}/Test.cs", project, source)).ToList();
 
     /// <summary>Measures the types in several source texts of one project (used by the analyzer's own tests).</summary>
     public static IReadOnlyList<TypeMetrics> MeasureTypes(params string[] sources)
-        => AddUpPartials(sources.SelectMany((source, i) => MeasureDeclarations(CSharpSyntaxTree.ParseText(source).GetRoot(), $"Test{i}.cs", "test")));
-
-    private static IEnumerable<string> SourceFiles(string root)
-        => Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
-            // Matched on the path below root, so a root inside .claude/worktrees still works.
-            .Where(f => Path.GetRelativePath(root, f).Split(Path.DirectorySeparatorChar)
-                .SkipLast(1).All(d => d is not ("bin" or "obj" or ".claude" or ".git")))
-            .Order(StringComparer.Ordinal);
+        => AddUpPartials(sources.SelectMany((source, i) => MeasureDeclarations(
+            SourceScope.Parse(source), new Source($"test/Test{i}.cs", "test", source))));
 
     /// <summary>One declaration of a type. <paramref name="Type"/> is the same for the parts of a partial type, and only for them.</summary>
     private sealed record TypeDeclaration(string Type, TypeMetrics Metrics);
@@ -148,73 +144,58 @@ internal static class CodeMetrics
             })
             .ToList();
 
-    /// <summary>The type's project, namespace, enclosing types and arity; for a type that isn't partial also its place.</summary>
-    private static string Identity(TypeDeclarationSyntax type, string file, string area)
+    private static IEnumerable<TypeDeclaration> MeasureDeclarations(SyntaxNode root, Source source)
     {
-        var names = type.AncestorsAndSelf().Reverse().Select(n => n switch
-        {
-            BaseNamespaceDeclarationSyntax ns => ns.Name.ToString(),
-            TypeDeclarationSyntax t => $"{t.Identifier.Text}`{t.TypeParameterList?.Parameters.Count ?? 0}",
-            _ => null
-        }).OfType<string>();
-        var place = type.Modifiers.Any(m => m.IsKind(SyntaxKind.PartialKeyword)) ? "" : $"@{file}:{type.SpanStart}";
-        return $"{area}/{string.Join('.', names)}{place}";
-    }
-
-    private static IEnumerable<TypeDeclaration> MeasureDeclarations(SyntaxNode root, string file, string area)
-    {
-        foreach (var t in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
+        // An extension block is a declaration without a name, not a type; its lines count in the class around it.
+        foreach (var t in root.DescendantNodes().OfType<TypeDeclarationSyntax>().Where(t => t.Identifier.Text.Length > 0))
         {
             var primaryCtor = t.ParameterList?.Parameters.Count ?? 0;
-            yield return new TypeDeclaration(Identity(t, file, area), new TypeMetrics(file, area, t.Identifier.Text, t.Keyword.Text, LineCount(t),
+            var id = CodeIdentity.Of(t, source.Project);
+            // Only the parts of a partial type are added up, so any other type is kept apart by its place.
+            var parts = t.Modifiers.Any(m => m.IsKind(SyntaxKind.PartialKeyword)) ? id : $"{id}@{source.File}:{t.SpanStart}";
+            yield return new TypeDeclaration(parts, new TypeMetrics(source.File, source.Area, t.Identifier.Text, t.Keyword.Text, LineCount(t),
                 t.Members.Count,
                 t.Members.OfType<BaseMethodDeclarationSyntax>().Count(),
                 t.Members.OfType<FieldDeclarationSyntax>().Sum(f => f.Declaration.Variables.Count),
                 t.Members.OfType<ConstructorDeclarationSyntax>().Select(c => c.ParameterList.Parameters.Count)
-                    .DefaultIfEmpty(primaryCtor).Max(), Declarations: 1));
+                    .DefaultIfEmpty(primaryCtor).Max(), Declarations: 1, id));
         }
     }
 
-    private static IEnumerable<MethodMetrics> MeasureMethods(SyntaxNode root, string file, string area)
+    private static IEnumerable<MethodMetrics> MeasureMethods(SyntaxNode root, Source source)
     {
-        foreach (var m in root.DescendantNodes().Where(n => n is BaseMethodDeclarationSyntax or AccessorDeclarationSyntax or LocalFunctionStatementSyntax))
+        foreach (var m in root.DescendantNodes())
         {
             if (Body(m) is not { } body) continue;
-            var lines = LineCount(m);
-            if (m is AccessorDeclarationSyntax && lines < 5) continue;
 
             // Local functions are measured on their own, so their bodies do not count towards the enclosing method.
             var nodes = body.DescendantNodesAndSelf(n => n == body || n is not LocalFunctionStatementSyntax).ToList();
             var (cognitive, nesting) = Cognitive(body);
-            yield return new MethodMetrics(file, area,
+            var metrics = new MethodMetrics(source.File, source.Area,
                 m.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
-                m.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault()?.Identifier.Text ?? "",
-                Name(m), lines, 1 + nodes.Count(IsDecisionPoint), cognitive, nesting, ParameterCount(m),
-                nodes.Count(n => n is AwaitExpressionSyntax));
+                // An extension block has no name; its members are shown with the class around it.
+                m.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault(t => t.Identifier.Text.Length > 0)?.Identifier.Text ?? "",
+                CodeIdentity.Name(m), LineCount(m), 1 + nodes.Count(IsDecisionPoint), cognitive, nesting, ParameterCount(m),
+                nodes.Count(n => n is AwaitExpressionSyntax), CodeIdentity.Of(m, source.Project));
+            if (m is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax || !IsTrivial(metrics))
+                yield return metrics;
         }
     }
+
+    /// <summary>
+    /// Property code (an accessor, or an expression-bodied property or indexer) that is short and has no branch. It is
+    /// left out: hundreds of <c>=&gt; _field</c> would count as good methods and hide a change in the percentages.
+    /// </summary>
+    internal static bool IsTrivial(MethodMetrics m) => m is { Lines: < 5, Cyclomatic: 1, Cognitive: 0 };
 
     private static SyntaxNode? Body(SyntaxNode m) => m switch
     {
         BaseMethodDeclarationSyntax b => (SyntaxNode?)b.Body ?? b.ExpressionBody,
         AccessorDeclarationSyntax a => (SyntaxNode?)a.Body ?? a.ExpressionBody,
         LocalFunctionStatementSyntax l => (SyntaxNode?)l.Body ?? l.ExpressionBody,
+        PropertyDeclarationSyntax p => p.ExpressionBody,
+        IndexerDeclarationSyntax i => i.ExpressionBody,
         _ => null,
-    };
-
-    private static string Name(SyntaxNode m) => m switch
-    {
-        MethodDeclarationSyntax md => md.Identifier.Text,
-        ConstructorDeclarationSyntax => ".ctor",
-        LocalFunctionStatementSyntax lf => "local:" + lf.Identifier.Text,
-        AccessorDeclarationSyntax ad => (ad.Parent?.Parent as BasePropertyDeclarationSyntax) switch
-        {
-            PropertyDeclarationSyntax p => p.Identifier.Text,
-            EventDeclarationSyntax e => e.Identifier.Text,
-            _ => "this[]",
-        } + "." + ad.Keyword.Text,
-        OperatorDeclarationSyntax od => "op" + od.OperatorToken.Text,
-        _ => m.Kind().ToString(),
     };
 
     /// <summary>
@@ -291,30 +272,4 @@ internal static class CodeMetrics
             }
         }
     }
-
-    private static void AddWindows(Dictionary<string, List<Window>> windows, string file, string[] lines)
-    {
-        var code = lines.Select((l, i) => (Text: l.Trim(), Line: i + 1))
-            .Where(x => x.Text.Length > 2 && !x.Text.StartsWith("//", StringComparison.Ordinal)
-                        && !x.Text.StartsWith("using ", StringComparison.Ordinal)
-                        && x.Text is not ("{" or "}" or "};" or "});" or ")" or ");"))
-            .ToList();
-        for (var i = 0; i + DuplicateWindow <= code.Count; i++)
-        {
-            var window = code.Skip(i).Take(DuplicateWindow).ToList();
-            var block = string.Join("\n", window.Select(x => x.Text));
-            var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(block)));
-            if (!windows.TryGetValue(key, out var list)) windows[key] = list = [];
-            list.Add(new Window(file, window.Select(x => x.Line).ToArray()));
-        }
-    }
-
-    /// <summary>Windows seen more than once, grouped by the set of files they occur in.</summary>
-    private static List<DuplicateGroup> GroupDuplicates(Dictionary<string, List<Window>> windows)
-        => windows.Values.Where(v => v.Count > 1)
-            .GroupBy(v => string.Join("|", v.Select(x => x.File).Order(StringComparer.Ordinal)))
-            .Select(g => new DuplicateGroup(g.Key.Split('|').Distinct().ToArray(), g.Count(),
-                g.First().Select(x => $"{x.File}:{x.Lines[0]}").ToArray()))
-            .OrderByDescending(g => g.Windows)
-            .ToList();
 }
