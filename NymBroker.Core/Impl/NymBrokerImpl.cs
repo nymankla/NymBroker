@@ -45,6 +45,7 @@ internal sealed partial class NymBrokerImpl : INymBroker
             splitter ?? new SplitterImpl(), compressor ?? new ZstandardCompressor(),
             timeProvider ?? TimeProvider.System);   // the broker's clock: envelopes, TTL, deferral, dead letters and outbox due times
         _messageTypes = messageTypeRegistry;
+        _lifecycle = new LifecycleRequests(StartInTurnAsync, StopInTurnAsync, logger);
     }
 
     /// <summary>Sends to endpoints; the outbox makes and sends its messages with it.</summary>

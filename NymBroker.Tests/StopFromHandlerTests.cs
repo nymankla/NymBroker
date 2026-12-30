@@ -78,6 +78,154 @@ public sealed class StopFromHandlerTests : IAsyncDisposable
     }
 
     [Fact]
+    public Task RestartAwaitedByAConsumer_OnMemory_BrokerRunsAgain()
+        => StopFromHandlerContract.AwaitedRestart_TheBrokerRunsAgain(new MemoryQueueEndPoint("queue"));
+
+    [Fact]
+    public async Task TwoRestartsAtOnce_BrokerRunsAgain()
+    {
+        _broker.HandlerStopWait = TimeSpan.FromMilliseconds(50);
+        var memory = new MemoryQueueEndPoint("memory");   // hands over what is queued while it stops, so both handlers ask for a restart
+        _broker.AddEndpoint("memory", memory);
+        var restarts = 0;
+        _consumer.Handle = async text =>
+        {
+            if (text != "restart") return;
+            await _broker.StopAsync(Ct);
+            await _broker.StartAsync(Ct);
+            Interlocked.Increment(ref restarts);
+        };
+        await _broker.PostAsync("memory", new Command { Text = "restart" }, Ct);
+        await _broker.PostAsync("memory", new Command { Text = "restart" }, Ct);
+        await _broker.StartAsync(Ct);
+
+        await TestWait.UntilAsync(() => Task.FromResult(_logger.Entries.Count(e => e.Message == "Broker started") == 3), Timeout);
+
+        Assert.Equal(2, Volatile.Read(ref restarts));
+        Assert.True(_broker.Describe().Started);
+        await _broker.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task StartByAHandler_OnARunningBroker_DoesNothing()
+    {
+        var thrown = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _consumer.Handle = async _ => thrown.SetResult(await Record.ExceptionAsync(() => _broker.StartAsync(Ct)));
+        await PostAndStartAsync("start");
+
+        Assert.Null(await thrown.Task.WaitAsync(Timeout, Ct));
+        await _broker.StopAsync(Ct).WaitAsync(Timeout, Ct);
+        Assert.Equal(1, _logger.Entries.Count(e => e.Message == "Broker started"));
+    }
+
+    [Fact]
+    public async Task StopWhileAHandlersRestartHangs_CancelsTheStart()
+    {
+        _broker.HandlerStopWait = TimeSpan.FromMilliseconds(50);
+        _broker.HandlerStartGrace = TimeSpan.FromMilliseconds(50);
+        var unreachable = new HangingOnItsSecondStart();
+        _broker.AddEndpoint("unreachable", unreachable);
+        _consumer.Handle = async _ =>
+        {
+            await _broker.StopAsync(Ct);
+            await _broker.StartAsync(Ct).WaitAsync(Timeout, CancellationToken.None);
+        };
+        await PostAndStartAsync("restart");
+        await unreachable.Hanging.Task.WaitAsync(Timeout, Ct);
+
+        await _broker.StopAsync(Ct).WaitAsync(Timeout, Ct);
+
+        Assert.False(_broker.Describe().Started);
+    }
+
+    [Fact]
+    public async Task StartByAHandler_WhileSomebodyElseStopsTheBroker_Throws()
+    {
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thrown = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _consumer.Handle = async text =>
+        {
+            running.SetResult();
+            await stopping.Task;
+            _ = _broker.StopAsync(Ct);   // its own stop doesn't change that the host wants the broker stopped
+            thrown.SetResult(await Record.ExceptionAsync(() => _broker.StartAsync(Ct).WaitAsync(Timeout, CancellationToken.None)));
+        };
+        await PostAndStartAsync("restart");
+        await running.Task.WaitAsync(Timeout, Ct);
+
+        var stop = _broker.StopAsync(Ct);
+        stopping.SetResult();
+        await stop.WaitAsync(Timeout, Ct);
+
+        Assert.IsType<InvalidOperationException>(await thrown.Task.WaitAsync(Timeout, Ct));
+        Assert.False(_broker.Describe().Started);
+    }
+
+    [Fact]
+    public async Task RestartByWorkAHandlerLeftBehind_CanBeAwaited_ButNotAfterAStopFromOutside()
+    {
+        ExecutionContext? leftBehind = null;
+        _consumer.Handle = _ =>
+        {
+            leftBehind = ExecutionContext.Capture();
+            return Task.CompletedTask;
+        };
+        await PostAndStartAsync("first");
+        await TestWait.UntilAsync(async () => (await _endpoint.GetCountsAsync(Ct)).Completed == 1, Timeout);
+
+        await LeftBehind(() => _broker.StopAsync(Ct));
+        Assert.False(_broker.Describe().Started);
+        await LeftBehind(() => _broker.StartAsync(Ct));
+        Assert.True(_broker.Describe().Started);
+
+        await _broker.StopAsync(Ct).WaitAsync(Timeout, Ct);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => LeftBehind(() => _broker.StartAsync(Ct)));
+        Assert.False(_broker.Describe().Started);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _broker.StartAsync(new CancellationToken(canceled: true)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => LeftBehind(() => _broker.StartAsync(Ct)));   // that start never ran
+
+        await _broker.StartAsync(Ct);   // from outside: allowed again
+        await LeftBehind(() => _broker.StopAsync(Ct));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => LeftBehind(() => _broker.StartAsync(new CancellationToken(canceled: true))));
+        await LeftBehind(() => _broker.StartAsync(Ct));
+        Assert.True(_broker.Describe().Started);
+        await _broker.StopAsync(Ct).WaitAsync(Timeout, Ct);
+
+        async Task LeftBehind(Func<Task> request)
+        {
+            Task? requested = null;
+            ExecutionContext.Run(leftBehind!, _ => requested = request(), null);
+            await requested!.WaitAsync(Timeout, Ct);
+        }
+    }
+
+    [Fact]
+    public async Task StopAfterAHandlersRestart_KeepsTheBrokerStopped()
+    {
+        _broker.HandlerStopWait = TimeSpan.FromMilliseconds(50);
+        var restarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _consumer.Handle = async _ =>
+        {
+            await _broker.StopAsync(Ct);
+            await _broker.StartAsync(Ct).WaitAsync(Timeout, CancellationToken.None);
+            restarted.SetResult();
+            await release.Task;
+        };
+        await PostAndStartAsync("restart");
+        await restarted.Task.WaitAsync(Timeout, Ct);
+
+        var stop = _broker.StopAsync(Ct);   // as the host does when the application shuts down
+        release.SetResult();
+        await stop.WaitAsync(Timeout, Ct);
+
+        await TestWait.UntilAsync(() => Task.FromResult(_logger.Entries.Any(e => e.Message.StartsWith("The broker does not start as a message handler had asked", StringComparison.Ordinal))), Timeout);
+        Assert.False(_broker.Describe().Started);
+    }
+
+    [Fact]
     public async Task StopStartedButNotAwaited_FinishesAfterTheHandler_WithoutAWarning()
     {
         var stopping = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -158,6 +306,25 @@ public sealed class StopFromHandlerTests : IAsyncDisposable
         public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
         public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct) => Task.CompletedTask;
         public Task StopListeningAsync() => throw new InvalidOperationException("broken");
+    }
+
+    private sealed class HangingOnItsSecondStart : IEndPointEventDriven
+    {
+        private int _starts;
+
+        public TaskCompletionSource Hanging { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public EndpointMode Mode => EndpointMode.ReadOnly;
+        public Task PostAsync(byte[] message, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult(HealthCheckResult.Healthy());
+        [Obsolete("Call HealthCheckAsync.")]
+        public IHealthCheckResult HealthCheck() => HealthCheckResult.Healthy();
+        public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
+        {
+            if (Interlocked.Increment(ref _starts) == 1) return Task.CompletedTask;
+            Hanging.TrySetResult();
+            return Task.Delay(System.Threading.Timeout.InfiniteTimeSpan, ct);
+        }
+        public Task StopListeningAsync() => Task.CompletedTask;
     }
 
     public async ValueTask DisposeAsync()

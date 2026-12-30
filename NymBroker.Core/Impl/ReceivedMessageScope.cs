@@ -8,9 +8,9 @@ internal sealed class ReceivedMessageScope
 {
     private readonly AsyncLocal<Handling?> _current = new();
 
-    /// <summary>The endpoint of the message being handled, or null outside a handler. Also null in work that a handler left
-    /// running once the handler itself has returned: no listener waits for that.</summary>
-    public string? CurrentEndpoint => _current.Value is { Ended: false } handling ? handling.Endpoint : null;
+    /// <summary>The handling of the message, or null outside a handler. In work that a handler left running it has
+    /// <see cref="Handling.Ended"/> once the handler itself has returned: no listener waits for that work.</summary>
+    public Handling? Latest => _current.Value;
 
     /// <summary>Marks the calling async method, and all it calls, as handling a message until the result is disposed.</summary>
     public Handling Enter(string endpoint) => _current.Value = new Handling(endpoint);

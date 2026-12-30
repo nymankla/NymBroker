@@ -166,6 +166,10 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RestartAwaitedByAConsumer_BrokerRunsAgain()
+        => await StopFromHandlerContract.AwaitedRestart_TheBrokerRunsAgain(CreateEndPoint(await CreateQueueAsync()));
+
+    [Fact]
     public void Encode_Envelope_IsSentAsTextUnchanged()
     {
         var bytes = Encoding.UTF8.GetBytes("""{"id":"1","message":{"text":"åäö 😀"}}""");
