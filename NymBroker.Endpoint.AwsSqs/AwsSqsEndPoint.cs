@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Endpoint.HealthCheck;
 using NymBroker.Core.Resilience;
+using NymBroker.Shared;
 
 namespace NymBroker.Endpoint.AwsSqs;
 
@@ -30,6 +31,7 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
     private readonly RetryPolicy _receivePolicy;
     // Held while the endpoint starts, stops or is disposed. Never disposed: a call that waited for the dispose still releases it.
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
+    private readonly ListenerHandlers _handlers;
 
     private string? _queueUrl;
     private Listener? _listener;
@@ -51,6 +53,7 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
         _settings = settings;
         _logger = logger;
         _client = client;
+        _handlers = new ListenerHandlers(name, logger);
         Mode = mode;
         _queueUrl = settings.QueueUrl;
 
@@ -59,21 +62,23 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
                 "AWS SQS endpoint '{Name}': PostDeferredAsync holds {Which} in this process's memory, and those still waiting are lost when the process stops or crashes",
                 name, settings.IsFifo ? "every message, because a FIFO queue has no per-message delay," : "a message deferred over 15 minutes, the SQS limit,");
 
-        _receivePolicy = new RetryPolicy(new RetryOptions
-        {
-            MaxRetryAttempts = int.MaxValue,
-            Delay = TimeSpan.FromSeconds(1),
-            MaxDelay = TimeSpan.FromSeconds(30),
-            BackoffType = RetryBackoffType.Exponential,
-            UseJitter = true,
-            OnRetry = args =>
-            {
-                _logger.LogError(args.Exception, "AWS SQS endpoint '{Name}' receive failed (attempt {Attempt}); retrying in {Delay}",
-                    _name, args.AttemptNumber + 1, args.Delay);
-                return ValueTask.CompletedTask;
-            }
-        });
+        _receivePolicy = CreateReceivePolicy();
     }
+
+    private RetryPolicy CreateReceivePolicy() => new(new RetryOptions
+    {
+        MaxRetryAttempts = int.MaxValue,
+        Delay = TimeSpan.FromSeconds(1),
+        MaxDelay = TimeSpan.FromSeconds(30),
+        BackoffType = RetryBackoffType.Exponential,
+        UseJitter = true,
+        OnRetry = args =>
+        {
+            _logger.LogError(args.Exception, "AWS SQS endpoint '{Name}' receive failed (attempt {Attempt}); retrying in {Delay}",
+                _name, args.AttemptNumber + 1, args.Delay);
+            return ValueTask.CompletedTask;
+        }
+    });
 
     public EndpointMode Mode { get; }
 
@@ -158,18 +163,19 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
 
     public async Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
     {
+        if (_handlers.IsCalledByHandler) ThrowIfListening();   // it can't wait for a stop, which waits for it
         await _lifecycleLock.WaitAsync(ct);
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_listener is not null)
-                throw new InvalidOperationException($"AWS SQS endpoint '{_name}' is already listening.");
+            ThrowIfListening();
 
             // Our own token: the one passed in is the broker's startup token, which stopping does not cancel.
             var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var token = cancellation.Token;
+            var marked = _handlers.Mark(handler);
             _loopFailed = false;
-            _listener = new Listener(cancellation, Task.Run(() => RunListenerAsync(handler, token), CancellationToken.None));
+            _listener = new Listener(cancellation, Task.Run(() => RunListenerAsync(marked, token), CancellationToken.None));
             _logger.LogInformation("AWS SQS endpoint '{Name}' listening on '{Queue}'", _name, _settings.DisplayName);
         }
         finally
@@ -178,11 +184,20 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
         }
     }
 
+    private void ThrowIfListening()
+    {
+        if (_listener is not null)
+            throw new InvalidOperationException($"AWS SQS endpoint '{_name}' is already listening.");
+    }
+
     /// <summary>
     /// Stops receiving and waits for the batch in progress: handled messages are settled, messages not yet handled are
-    /// made visible again at once, so no handler runs after this returns.
+    /// made visible again at once, so no handler runs after this returns. Called by one of this endpoint's
+    /// handlers it returns after 3 seconds at the latest, and the stop goes on in the background.
     /// </summary>
-    public async Task StopListeningAsync()
+    public Task StopListeningAsync() => _handlers.StopAsync(StopInTurnAsync);
+
+    private async Task StopInTurnAsync()
     {
         await _lifecycleLock.WaitAsync();
         try

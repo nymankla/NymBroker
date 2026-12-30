@@ -166,6 +166,10 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task StopAwaitedByItsOwnHandler_ReturnsAndTheEndpointStops()
+        => await StopFromHandlerContract.AwaitedStopOfItsOwnEndpoint_ReturnsAndTheEndpointStops(CreateEndPoint(await CreateQueueAsync()));
+
+    [Fact]
     public async Task RestartAwaitedByAConsumer_BrokerRunsAgain()
         => await StopFromHandlerContract.AwaitedRestart_TheBrokerRunsAgain(CreateEndPoint(await CreateQueueAsync()));
 

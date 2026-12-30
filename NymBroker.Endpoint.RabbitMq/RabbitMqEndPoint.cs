@@ -1,5 +1,6 @@
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Endpoint.HealthCheck;
+using NymBroker.Shared;
 using Microsoft.Extensions.Logging;
 using RabbitMQ.Client;
 
@@ -15,6 +16,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     private readonly bool _ownsConnections;
     private readonly RabbitMqPublisher _publisher;
     private readonly RabbitMqConsumer _consumer;
+    private readonly ListenerHandlers _handlers;
 
     public EndpointMode Mode { get; }
 
@@ -44,6 +46,7 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
         Mode = mode;
         _settings = settings;
         _publisher = new RabbitMqPublisher(name, settings, connections, logger);
+        _handlers = new ListenerHandlers(name, logger);
         _consumer = new RabbitMqConsumer(name, settings, connections, logger);
     }
 
@@ -51,14 +54,15 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
     public bool UsesNativeDeadLetter => _settings.UseNativeDeadLetter;
 
     public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
-        => _consumer.StartAsync(handler, ct);
+        => _consumer.StartAsync(_handlers.Mark(handler), ct);
 
     /// <summary>
     /// Stops deliveries, waits for the message being handled, acks the pending batch, then closes the consume channel and
     /// waits for the listener loop — so no handler runs after this returns and no handled message is redelivered.
-    /// Prefetched messages that were not handled are requeued by RabbitMQ when the channel closes.
+    /// Prefetched messages that were not handled are requeued by RabbitMQ when the channel closes. Called by one of this endpoint's
+    /// handlers it returns after 3 seconds at the latest, and the stop goes on in the background.
     /// </summary>
-    public Task StopListeningAsync() => _consumer.StopAsync();
+    public Task StopListeningAsync() => _handlers.StopAsync(_consumer.StopAsync);
 
     public Task PostAsync(byte[] message, CancellationToken ct = default) => _publisher.PostAsync(message, ct);
 

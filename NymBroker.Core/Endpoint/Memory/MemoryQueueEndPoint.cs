@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using NymBroker.Core.Endpoint.HealthCheck;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using NymBroker.Shared;
 
 namespace NymBroker.Core.Endpoint.Memory;
 
@@ -28,6 +29,7 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
     private volatile Listener? _listener;
     // Held while the endpoint starts or stops, so they run one at a time, in the order they were called.
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
+    private readonly ListenerHandlers _handlers;
 
     public EndpointMode Mode { get; }
 
@@ -40,6 +42,7 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
         Mode = mode;
         _capacity = capacity;
         _logger = logger ?? NullLogger<MemoryQueueEndPoint>.Instance;
+        _handlers = new ListenerHandlers(name, _logger);
         _channel = NewChannel();
         _deferred = new DeferredQueue<DeferredMessage>(DeliverDueAsync, LogDropped, _logger, name);
     }
@@ -97,7 +100,7 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
         try
         {
             ThrowIfListening();
-            Start(handler, ct);
+            Start(_handlers.Mark(handler), ct);
         }
         finally
         {
@@ -161,9 +164,12 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
     /// Refuses new messages, drops those still waiting for their time, then handles what is already queued and returns, so
     /// no handler runs after this. After 30 seconds the running handler is cancelled and what is left stays queued. A
     /// handler that ignores that is abandoned after 10 more seconds: it may still be running, also beside the handler of a
-    /// later start, but takes no further message.
+    /// later start, but takes no further message. Called by one of this endpoint's
+    /// handlers it returns after 3 seconds at the latest, and the stop goes on in the background.
     /// </summary>
-    public async Task StopListeningAsync()
+    public Task StopListeningAsync() => _handlers.StopAsync(StopInTurnAsync);
+
+    private async Task StopInTurnAsync()
     {
         await _lifecycleLock.WaitAsync();
         try

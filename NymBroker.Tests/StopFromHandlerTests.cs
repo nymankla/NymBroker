@@ -78,8 +78,66 @@ public sealed class StopFromHandlerTests : IAsyncDisposable
     }
 
     [Fact]
+    public Task StopAwaitedByItsOwnHandler_OnMemory_ReturnsAndTheEndpointStops()
+        => StopFromHandlerContract.AwaitedStopOfItsOwnEndpoint_ReturnsAndTheEndpointStops(new MemoryQueueEndPoint("queue"));
+
+    [Fact]
+    public async Task StopAwaitedByItsOwnHandler_OnFile_ReturnsAndTheEndpointStops()
+    {
+        var folder = Directory.CreateTempSubdirectory("nymbroker-stop-").FullName;
+        try
+        {
+            await StopFromHandlerContract.AwaitedStopOfItsOwnEndpoint_ReturnsAndTheEndpointStops(new FileEndPoint("queue",
+                new FileSettings { ReadPath = folder, PostPath = folder, IsAbsolutePath = true, PollInterval = TimeSpan.FromMilliseconds(10) }, NullLogger<FileEndPoint>.Instance));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StopOfItsOwnEndpointNotAwaited_NoFurtherMessageIsHandled()
+    {
+        var handled = 0;
+        Task? stop = null;
+        for (var i = 0; i < 3; i++) await _endpoint.PostAsync("{}"u8.ToArray(), Ct);
+        await _endpoint.StartListeningAsync((_, _) =>
+        {
+            Interlocked.Increment(ref handled);
+            Volatile.Write(ref stop, _endpoint.StopListeningAsync());
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
+        }, Ct);
+
+        await TestWait.UntilAsync(() => Task.FromResult(Volatile.Read(ref stop) is { IsCompleted: true }), Timeout);
+        await _endpoint.StopListeningAsync().WaitAsync(Timeout, Ct);
+
+        Assert.Equal(1, Volatile.Read(ref handled));
+        Assert.Equal(1, (await _endpoint.GetCountsAsync(Ct)).Completed);
+    }
+
+    [Fact]
     public Task RestartAwaitedByAConsumer_OnMemory_BrokerRunsAgain()
         => StopFromHandlerContract.AwaitedRestart_TheBrokerRunsAgain(new MemoryQueueEndPoint("queue"));
+
+    /// <summary>An endpoint waits only 3 seconds for a stop that its own handler asked for, but the broker's stop is not that.</summary>
+    [Fact]
+    public async Task StopAwaitedByAConsumerThatWorksOn_BrokerIsNotStoppedBeforeItHasReturned()
+    {
+        _broker.HandlerStopWait = TimeSpan.FromMilliseconds(50);
+        var stoppedEarly = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _consumer.Handle = async _ =>
+        {
+            await _broker.StopAsync(Ct);
+            await Task.Delay(TimeSpan.FromSeconds(3.5), CancellationToken.None);
+            stoppedEarly.SetResult(_logger.Entries.Any(e => e.Message == "Broker stopped"));
+        };
+        await PostAndStartAsync("stop");
+
+        Assert.False(await stoppedEarly.Task.WaitAsync(Timeout, Ct));
+        await _broker.StopAsync(Ct).WaitAsync(Timeout, Ct);
+        Assert.Equal(1, (await _endpoint.GetCountsAsync(Ct)).Completed);
+    }
 
     [Fact]
     public async Task TwoRestartsAtOnce_BrokerRunsAgain()

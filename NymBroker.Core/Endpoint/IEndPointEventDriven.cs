@@ -14,9 +14,14 @@ public interface IEndPointEventDriven : IEndPoint
     Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct);
 
     /// <summary>
-    /// Stops receiving and waits for the messages being handled. A handler must not await it for its own endpoint: each
-    /// would wait for the other. <see cref="INymBroker.StopAsync"/> can be called from a handler.
+    /// Stops receiving and waits for the messages being handled.
     /// </summary>
+    /// <remarks>
+    /// Called by the handler of one of the endpoint's own messages, it can't wait for that handler. NymBroker's endpoints then
+    /// return after 3 seconds at the latest, with a logged warning, and finish stopping once the handler has returned. With another
+    /// endpoint it may never return. A handler must not await the dispose of its own endpoint, and handlers of two endpoints must
+    /// not each await the stop of the other: they would wait for ever. To stop the whole broker from a handler, call <see cref="INymBroker.StopAsync"/>.
+    /// </remarks>
     Task StopListeningAsync();
 
     /// <summary>

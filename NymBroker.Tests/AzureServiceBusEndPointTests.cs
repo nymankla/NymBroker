@@ -509,6 +509,13 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task StopAwaitedByItsOwnHandler_ReturnsAndTheEndpointStops()
+    {
+        RequireServiceBus();
+        await StopFromHandlerContract.AwaitedStopOfItsOwnEndpoint_ReturnsAndTheEndpointStops(CreateEndPoint());
+    }
+
+    [Fact]
     public async Task RestartAwaitedByAConsumer_BrokerRunsAgain()
     {
         RequireServiceBus();
