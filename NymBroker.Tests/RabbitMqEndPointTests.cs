@@ -105,24 +105,12 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
     public Task AfterDispose_StopAndDisposeDoNothing_AndStartThrows()
         => OverlappingStopContract.AfterDispose_StopAndDisposeDoNothing_AndStartThrows(CreateUnreachable());
 
+    /// <summary>
+    /// The dispose waited until the attempt timed out, and then for an attempt by each post that was waiting. The server accepts
+    /// and never answers: a refused connection fails at once on Linux, so the next post would already be connecting.
+    /// </summary>
     [Fact]
-    public async Task Dispose_WhilePostsWaitForAConnection_MakesThemFailAtOnce()
-    {
-        // Each post that waited made a connection attempt of its own first, and the dispose waited for them all.
-        var ep = CreateUnreachable();
-        var posts = Enumerable.Range(0, 5).Select(_ => ep.PostAsync("m"u8.ToArray(), TestContext.Current.CancellationToken)).ToArray();
-
-        await ep.DisposeAsync().AsTask().WaitAsync(Timeout, TestContext.Current.CancellationToken);
-
-        // Only the first may already have been connecting.
-        foreach (var waiting in posts.Skip(1))
-            await Assert.ThrowsAsync<ObjectDisposedException>(() => waiting);
-        Assert.NotNull(await Record.ExceptionAsync(() => posts[0]));
-    }
-
-    /// <summary>The dispose waited until the attempt timed out.</summary>
-    [Fact]
-    public async Task Dispose_WhileAPostIsConnecting_EndsTheAttempt()
+    public async Task Dispose_WhileAPostIsConnecting_EndsTheAttempt_AndThoseWaiting()
     {
         var ct = TestContext.Current.CancellationToken;
         using var silentServer = new TcpListener(IPAddress.Loopback, 0);
@@ -131,7 +119,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         {
             HostName = "127.0.0.1", Port = ((IPEndPoint)silentServer.LocalEndpoint).Port, ReadQueueName = "q", WriteQueueName = "q"
         }, new CapturingLogger<RabbitMqEndPoint>());
-        var post = ep.PostAsync("m"u8.ToArray(), CancellationToken.None);
+        var posts = Enumerable.Range(0, 5).Select(_ => ep.PostAsync("m"u8.ToArray(), CancellationToken.None)).ToArray();
         using var connection = await silentServer.AcceptTcpClientAsync(ct).AsTask().WaitAsync(Timeout, ct);
 
         await Task.Delay(300, ct);   // the client waits for the server's first answer now
@@ -139,7 +127,8 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         // The client takes 5 seconds to close a cancelled connection that the server doesn't answer on.
         await ep.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), ct);
 
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => post.WaitAsync(Timeout, ct));
+        foreach (var post in posts)
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => post.WaitAsync(Timeout, ct));
     }
 
     private static RabbitMqEndPoint CreateUnreachable() => new("RabbitTest",
