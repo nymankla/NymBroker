@@ -26,8 +26,7 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
     private volatile bool _stopped;
     private Channel<byte[]> _channel;
     private volatile Listener? _listener;
-    // Held while the endpoint starts or stops. A stop also closes the channel of an endpoint that is not listening, so
-    // it must not run beside a start, which opens a new one.
+    // Held while the endpoint starts or stops, so they run one at a time, in the order they were called.
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
     public EndpointMode Mode { get; }
@@ -166,13 +165,10 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
     /// </summary>
     public async Task StopListeningAsync()
     {
-        var listener = _listener;
         await _lifecycleLock.WaitAsync();
         try
         {
-            // Not if the endpoint has started again since: this stop asked for the listener before that to end.
-            if (ReferenceEquals(_listener, listener))
-                await StopAsync(listener);
+            await StopAsync();
         }
         finally
         {
@@ -181,14 +177,14 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
     }
 
     // Must be called while holding _lifecycleLock.
-    private async Task StopAsync(Listener? listener)
+    private async Task StopAsync()
     {
         _stopped = true;
         if (!await _deferred.StopAsync(DeferredStopTimeout))
             _logger.LogWarning("Memory endpoint '{Name}' was still queueing a deferred message {Timeout} after it began to stop", _name, DeferredStopTimeout);
         _channel.Writer.TryComplete();
 
-        if (listener is null) return;   // never started, or stopped already
+        if (_listener is not { } listener) return;
 
         try
         {

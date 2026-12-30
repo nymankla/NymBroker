@@ -37,6 +37,7 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
     private readonly Lazy<NpgsqlDataSource> _dataSource;
     // False when the data source was passed in (the builder's shared one, or the application's): its owner disposes it.
     private readonly bool _ownsDataSource;
+    private volatile bool _disposed;
 
     public EndpointMode Mode { get; }
 
@@ -143,9 +144,16 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
 
     public async ValueTask DisposeAsync()
     {
-        await StopListeningAsync();
-        if (_ownsDataSource && _dataSource.IsValueCreated)
-            await _dataSource.Value.DisposeAsync();
+        try
+        {
+            await StopListeningAsync();
+        }
+        finally
+        {
+            _disposed = true;   // after the stop: a handler that it waits for may still post
+            if (_ownsDataSource && _dataSource.IsValueCreated)
+                await _dataSource.Value.DisposeAsync();
+        }
     }
 
     /// <summary>
@@ -266,8 +274,12 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
         }
     }
 
+    /// <summary>Throws once disposed, before it creates a data source that nothing would dispose.</summary>
     private Task<NpgsqlConnection> OpenConnectionAsync(CancellationToken ct)
-        => _schema.OpenAsync(_dataSource.Value.CreateConnection(), ct);
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _schema.OpenAsync(_dataSource.Value.CreateConnection(), ct);
+    }
 
     /// <summary>The data source this endpoint opens its connections from (tests check it is the shared one).</summary>
     internal NpgsqlDataSource DataSource => _dataSource.Value;

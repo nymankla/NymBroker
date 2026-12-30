@@ -10,7 +10,7 @@ namespace NymBroker.Endpoint.RabbitMq;
 /// Consumes the endpoint's read queue: keeps a subscription open while listening, hands each delivery to the handler and
 /// settles it by its result.
 /// </summary>
-internal sealed class RabbitMqConsumer(string name, RabbitMqSettings settings, RabbitMqConnections connections, ILogger logger) : IDisposable
+internal sealed class RabbitMqConsumer(string name, RabbitMqSettings settings, RabbitMqConnections connections, ILogger logger) : IAsyncDisposable
 {
     private readonly RetryPolicy _reconnectPolicy = new(new RetryOptions
     {
@@ -24,12 +24,17 @@ internal sealed class RabbitMqConsumer(string name, RabbitMqSettings settings, R
         }
     });
 
+    // The locks are never disposed: a stop or a callback that overlaps the endpoint's dispose may still have to release one.
+
     // Held while a delivery is handled and settled, so StopAsync can wait for it and flush the ack batch.
     private readonly SemaphoreSlim _deliveryLock = new(1, 1);
 
-    // One stop at a time: another one waits for it, then finds its listener stopped. Never disposed, because a stop that
-    // overlaps the endpoint's dispose may still have to release it.
+    // One stop at a time: another one waits for it, then finds its listener stopped.
     private readonly SemaphoreSlim _stopLock = new(1, 1);
+
+    // Makes a start one step for the dispose: it either throws, or the dispose finds its listener.
+    private readonly Lock _startLock = new();
+    private bool _disposed;
 
     private IConnection? _connection;
     private volatile Listener? _listener;   // null while not listening
@@ -41,20 +46,28 @@ internal sealed class RabbitMqConsumer(string name, RabbitMqSettings settings, R
     /// <summary>For the tests.</summary>
     public IChannel? Channel => _subscription?.Channel;
 
-    /// <summary>Call after <see cref="StopAsync"/>.</summary>
-    public void Dispose() => _deliveryLock.Dispose();
+    /// <summary>Refuses to start again, and stops.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        lock (_startLock) _disposed = true;
+        await StopAsync();
+    }
 
     public Task StartAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(settings.ReadQueueName))
             throw new InvalidOperationException($"RabbitMQ endpoint '{name}' has no ReadQueueName configured.");
-        if (_listener is not null)
-            throw new InvalidOperationException($"RabbitMQ endpoint '{name}' is already listening.");
+        lock (_startLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, typeof(RabbitMqEndPoint));
+            if (_listener is not null)
+                throw new InvalidOperationException($"RabbitMQ endpoint '{name}' is already listening.");
 
-        // Our own token: the one passed in is the broker's startup token, which stopping does not cancel.
-        var listener = new Listener(handler, CancellationTokenSource.CreateLinkedTokenSource(ct));
-        listener.Loop = Task.Run(() => RunListenerAsync(listener), CancellationToken.None);
-        _listener = listener;   // last: a stop on another thread finds its loop too
+            // Our own token: the one passed in is the broker's startup token, which stopping does not cancel.
+            var listener = new Listener(handler, CancellationTokenSource.CreateLinkedTokenSource(ct));
+            listener.Loop = Task.Run(() => RunListenerAsync(listener), CancellationToken.None);
+            _listener = listener;   // last: a stop on another thread finds its loop too
+        }
         return Task.CompletedTask;
     }
 
@@ -83,7 +96,19 @@ internal sealed class RabbitMqConsumer(string name, RabbitMqSettings settings, R
 
         var subscription = _subscription;
         await CancelConsumerAsync(subscription);
-        listener.Cancel();   // the running handler sees the stop; the reconnect loop ends
+        try
+        {
+            listener.Cancel();   // the running handler sees the stop; the reconnect loop ends. Throws when a callback of the handler does
+        }
+        finally
+        {
+            await EndListenerAsync(listener, subscription);
+        }
+    }
+
+    /// <summary>Waits for the running handler and the loop, acks what was handled and closes the channel.</summary>
+    private async Task EndListenerAsync(Listener listener, RabbitMqSubscription? subscription)
+    {
         await FlushAcksOnStopAsync(subscription);
 
         await listener.Loop;

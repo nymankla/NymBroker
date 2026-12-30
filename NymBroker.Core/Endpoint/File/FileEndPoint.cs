@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO.Enumeration;
-using System.Runtime.ExceptionServices;
 using System.Threading.Channels;
 using NymBroker.Core.Endpoint.HealthCheck;
 using Microsoft.Extensions.Logging;
@@ -25,8 +24,8 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
     private readonly RetryPolicy _fileReadyPolicy;
     private readonly string _name;
     private volatile Listener? _listener;
-    // One stop at a time: another one waits for it, then finds its listener stopped.
-    private readonly SemaphoreSlim _stopLock = new(1, 1);
+    // Held while the endpoint starts or stops, so they run one at a time, in the order they were called.
+    private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
     public EndpointMode Mode { get; }
 
@@ -170,11 +169,30 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
 
     /// <summary>Starts reading on the thread pool and returns.</summary>
     /// <exception cref="InvalidOperationException">The endpoint is already listening.</exception>
-    public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
+    public async Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
+    {
+        ThrowIfListening();   // at once, also while a stop waits for the running handler
+        await _lifecycleLock.WaitAsync(CancellationToken.None);
+        try
+        {
+            ThrowIfListening();
+            await StartAsync(handler, ct);
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+    }
+
+    private void ThrowIfListening()
     {
         if (_listener is not null)
             throw new InvalidOperationException($"File endpoint '{_name}' is already listening.");
+    }
 
+    // Must be called while holding _lifecycleLock.
+    private async Task StartAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
+    {
         var listener = _listener = new Listener(ct);
 
         // Single reader loop — only this task reads from the channel, so files are processed one at
@@ -185,19 +203,13 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         try
         {
             StartWatching(listener);
-            return Task.CompletedTask;
         }
-        catch (Exception ex)
+        catch
         {
-            return StopAfterFailedStartAsync(ex);
+            // The folder could not be watched or read (it may be gone): stop the reader loop again, so the endpoint can be started later.
+            await StopAsync();
+            throw;
         }
-    }
-
-    /// <summary>The folder could not be watched or read (it may be gone): stop the reader loop again, so the endpoint can be started later.</summary>
-    private async Task StopAfterFailedStartAsync(Exception startFailure)
-    {
-        await StopListeningAsync();
-        ExceptionDispatchInfo.Throw(startFailure);
     }
 
     private void StartWatching(Listener listener)
@@ -264,24 +276,22 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
     /// </summary>
     public async Task StopListeningAsync()
     {
-        if (_listener is not { } listener) return;
-
-        await _stopLock.WaitAsync();
+        await _lifecycleLock.WaitAsync();
         try
         {
-            // Not if the endpoint has started again since: this stop asked for the listener before that to end.
-            if (ReferenceEquals(_listener, listener))
-                await StopAsync(listener);
+            await StopAsync();
         }
         finally
         {
-            _stopLock.Release();
+            _lifecycleLock.Release();
         }
     }
 
-    // Must be called while holding _stopLock.
-    private async Task StopAsync(Listener listener)
+    // Must be called while holding _lifecycleLock.
+    private async Task StopAsync()
     {
+        if (_listener is not { } listener) return;
+
         listener.StopQueueing();
         await listener.StopReadingAsync();
         await listener.Poll;

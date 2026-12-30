@@ -40,6 +40,7 @@ public abstract class LeasedQueueListener
     private readonly int _maxConcurrentCalls;
     private readonly TimeSpan _lease;
     private Listening? _listening;   // null = not listening
+    private readonly Lock _startLock = new();
 
     /// <summary>What runs between <see cref="Start"/> and the end of <see cref="StopAsync"/>.</summary>
     /// <param name="Cleanup">Completed from the start when the listener deletes no old rows.</param>
@@ -74,9 +75,16 @@ public abstract class LeasedQueueListener
     public void Start(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        if (_listening is not null)
-            throw new InvalidOperationException($"Endpoint '{EndpointName}' is already listening.");
+        lock (_startLock)
+        {
+            if (_listening is not null)
+                throw new InvalidOperationException($"Endpoint '{EndpointName}' is already listening.");
+            _listening = StartLoops(handler, ct);
+        }
+    }
 
+    private Listening StartLoops(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
+    {
         if (_maxConcurrentCalls > Settings.BatchSize)
             Logger.LogWarning("Endpoint '{Name}' has MaxConcurrentCalls {MaxConcurrentCalls} but BatchSize {BatchSize}: at most {BatchSize} messages are handled at once. Raise BatchSize to use them all",
                 EndpointName, _maxConcurrentCalls, Settings.BatchSize, Settings.BatchSize);
@@ -85,7 +93,7 @@ public abstract class LeasedQueueListener
         var token = stop.Token;
         var keepsEverything = Settings.CompletedRetention == TimeSpan.Zero && Settings.FailedRetention == TimeSpan.Zero;
         var deletesOldRows = Settings.CleanupInterval > TimeSpan.Zero && !keepsEverything;
-        _listening = new Listening(stop,
+        return new Listening(stop,
             Loop: Task.Run(() => RunAsync(handler, token), CancellationToken.None),
             Cleanup: deletesOldRows ? Task.Run(() => RunCleanupAsync(token), CancellationToken.None) : Task.CompletedTask);
     }
@@ -95,7 +103,18 @@ public abstract class LeasedQueueListener
     {
         if (_listening is not { } listening) return;
 
-        listening.Stop.Cancel();
+        try
+        {
+            listening.Stop.Cancel();   // throws when a callback that a handler registered does
+        }
+        finally
+        {
+            await EndAsync(listening);
+        }
+    }
+
+    private async Task EndAsync(Listening listening)
+    {
         try
         {
             await Task.WhenAll(listening.Loop, listening.Cleanup);

@@ -221,6 +221,33 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task StopThatFails_StillWaitsForTheHandler()
+    {
+        await using var ep = new SqliteEndPoint("failing-stop",
+            new SqliteSettings { ConnectionString = "Data Source=:memory:", AutoCreateTable = true, PollInterval = TimeSpan.Zero },
+            NullLogger<SqliteEndPoint>.Instance);
+
+        await OverlappingStopContract.StopThatFails_StillWaitsForTheHandler(ep, static ep => ep.StopListeningAsync());
+    }
+
+    [Fact]
+    public async Task DisposeWhoseStopFails_StillClosesTheConnection()
+    {
+        var ep = new SqliteEndPoint("failing-dispose",
+            new SqliteSettings { ConnectionString = "Data Source=:memory:", AutoCreateTable = true, PollInterval = TimeSpan.Zero },
+            NullLogger<SqliteEndPoint>.Instance);
+
+        await OverlappingStopContract.StopThatFails_StillWaitsForTheHandler(ep, static ep => ep.DisposeAsync().AsTask());
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => ep.PostAsync("late"u8.ToArray(), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public Task StartsAtOnce_OnlyOneSucceeds()
+        => OverlappingStopContract.StartsAtOnce_OnlyOneSucceeds(static () => new SqliteEndPoint("start-test",
+            new SqliteSettings { ConnectionString = "Data Source=:memory:", AutoCreateTable = true }, NullLogger<SqliteEndPoint>.Instance));
+
+    [Fact]
     public async Task StartListeningAsync_DeliversMessages()
     {
         await using var ep = new SqliteEndPoint("listen-test",

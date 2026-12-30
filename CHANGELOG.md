@@ -11,6 +11,12 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 - Stopping a RabbitMQ endpoint twice at the same time, for example with `StopListeningAsync` and `DisposeAsync`, could throw an `ObjectDisposedException` or log a warning that the consume channel could not be closed. The second stop now waits until the first has finished. A start while a stop was still closing the channel could have its new channel closed; it now throws, as for any endpoint that is still listening.
 - `AwsSqsEndPoint` and `AzureServiceBusEndPoint` threw an `ObjectDisposedException` when they were disposed twice, or when `StopListeningAsync` was called while they were being disposed. Both are now harmless. Starting a disposed endpoint still throws.
 - A Memory or File endpoint that was stopped twice at the same time and started again as soon as one stop had returned could lose track of the new listener, which then went on handling messages and could not be stopped. On a Memory endpoint, the other stop could also close the new queue, so posting threw a `ChannelClosedException`.
+- A RabbitMQ endpoint that was started while `DisposeAsync` waited for another stop kept its listener running after the dispose, and it could no longer be stopped. Starting an endpoint that is being disposed, or has been, now throws an `ObjectDisposedException`.
+- When a cancellation callback that a message handler had registered threw while a SQL, RabbitMQ or SQS endpoint was stopping, the stop threw at once without waiting for the handler. It now waits, settles the message, and then throws.
+- `RabbitMqEndPoint`, `AwsSqsEndPoint`, `AzureServiceBusEndPoint`, `SqliteEndPoint` and `PostgresEndPoint` left their connection open when stopping failed during `DisposeAsync`. The connection is now closed, and the failure is still thrown.
+- A post on a RabbitMQ endpoint that overlapped `DisposeAsync` could leave its channel open on the shared connection.
+- Two starts of a Memory, File, RabbitMQ or SQL endpoint at the same time could both succeed, and one of the listeners could then never be stopped. The second now throws.
+- An `AzureServiceBusEndPoint` or `PostgresEndPoint` that had not used its connection before it was disposed opened one for a later post or health check, and nothing closed it. The post now throws an `ObjectDisposedException`, and the health check reports the endpoint as unhealthy.
 
 ## [0.38.0] - 2026-12-29
 

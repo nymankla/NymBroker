@@ -45,6 +45,52 @@ internal static class OverlappingStopContract
     }
 
     /// <summary>
+    /// A stop fails when a cancellation callback that the handler registered throws. It must still wait for the handler, and
+    /// throw only then: a message handled meanwhile is settled, and a dispose doesn't close the connection under it.
+    /// </summary>
+    public static async Task StopThatFails_StillWaitsForTheHandler<T>(T ep, Func<T, Task> stop) where T : IEndPointEventDriven
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = false;
+        await ep.StartListeningAsync(async (_, ct) =>
+        {
+            ct.Register(static () => throw new InvalidOperationException("callback failed"));
+            started.TrySetResult();
+            while (!ct.IsCancellationRequested) await Task.Delay(10, CancellationToken.None);
+            await Task.Delay(300, CancellationToken.None);   // finishes its work after the stop has begun
+            Volatile.Write(ref finished, true);
+            return ProcessResult.Completed.Instance;
+        }, Ct);
+        await ep.PostAsync("in-flight"u8.ToArray(), Ct);
+        await started.Task.WaitAsync(Timeout, Ct);
+
+        var failure = await Record.ExceptionAsync(() => stop(ep).WaitAsync(Timeout, Ct));
+
+        Assert.Contains("callback failed", failure?.ToString());
+        Assert.True(Volatile.Read(ref finished), "The stop must wait for the running handler.");
+    }
+
+    /// <summary>Of several starts at once, one succeeds and the others throw. Two listeners would share one reference, so one could never be stopped.</summary>
+    public static async Task StartsAtOnce_OnlyOneSucceeds(Func<IEndPointEventDriven> create)
+    {
+        for (var round = 0; round < Rounds; round++)
+        {
+            var ep = create();
+            using var together = new Barrier(4);
+            var starts = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Factory.StartNew(() =>
+            {
+                together.SignalAndWait(Ct);
+                return Record.ExceptionAsync(() => ep.StartListeningAsync(Complete, Ct)).AsTask();
+            }, Ct, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap()));
+
+            Assert.Single(starts, static failure => failure is null);
+            Assert.All(starts.Where(static failure => failure is not null), static failure => Assert.IsType<InvalidOperationException>(failure));
+            await ep.StopListeningAsync().WaitAsync(Timeout, Ct);
+            if (ep is IAsyncDisposable disposable) await disposable.DisposeAsync();
+        }
+    }
+
+    /// <summary>
     /// Two stops overlap, and the endpoint is started again as soon as one of them has returned. The other must leave that
     /// listener running, and must not lose track of it: it could never be stopped then.
     /// </summary>

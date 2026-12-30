@@ -267,6 +267,25 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
         => OverlappingStopContract.AfterDispose_StopAndDisposeDoNothing_AndStartThrows(CreateUnreachable());
 
     [Fact]
+    public async Task DisposeWhoseClientFailsToClose_DoesNotBlockLaterCalls()
+    {
+        var ep = new AwsSqsEndPoint("SqsTest", UnreachableSettings(), new CapturingLogger<AwsSqsEndPoint>(), EndpointMode.ReadWrite, new FailingCloseClient());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ep.DisposeAsync().AsTask());
+
+        await ep.StopListeningAsync().WaitAsync(Timeout, Ct);
+    }
+
+    private sealed class FailingCloseClient() : AmazonSQSClient(LocalCredentials, new AmazonSQSConfig { ServiceURL = "http://127.0.0.1:1", AuthenticationRegion = "us-east-1" })
+    {
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing) throw new InvalidOperationException("close failed");
+        }
+    }
+
+    [Fact]
     public async Task HealthCheck_UnreachableServer_ReturnsUnhealthyWithoutThrowing()
     {
         var logger = new CapturingLogger<AwsSqsEndPoint>();
@@ -497,6 +516,18 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
 
         Assert.Equal(1, Volatile.Read(ref calls));
         Assert.Equal(0, await CountAsync(queue.Url));   // settled although stopping
+    }
+
+    [Fact]
+    public async Task DisposeWhoseStopFails_SettlesTheMessage_AndReleasesTheClient()
+    {
+        var queue = await CreateQueueAsync();
+        var ep = CreateEndPoint(queue);
+
+        await OverlappingStopContract.StopThatFails_StillWaitsForTheHandler(ep, static ep => ep.DisposeAsync().AsTask());
+
+        Assert.Equal(0, await CountAsync(queue.Url));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => ep.PostAsync("after"u8.ToArray(), Ct));
     }
 
     [Fact]

@@ -174,6 +174,10 @@ public sealed class FileEndPointQueueTests : IDisposable
     }
 
     [Fact]
+    public Task StartsAtOnce_OnlyOneSucceeds()
+        => OverlappingStopContract.StartsAtOnce_OnlyOneSucceeds(() => CreateEndPoint(TimeSpan.Zero));
+
+    [Fact]
     public Task RestartAfterOneOfTwoStops_KeepsTheNewListener()
         => OverlappingStopContract.RestartAfterOneOfTwoStops_KeepsTheNewListener(() =>
         {

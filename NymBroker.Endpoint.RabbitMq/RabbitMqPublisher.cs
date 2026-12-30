@@ -10,7 +10,9 @@ internal sealed class RabbitMqPublisher(string name, RabbitMqSettings settings, 
     private static readonly BasicProperties PersistentMessage = new() { Persistent = true };
     private static readonly BasicProperties TransientMessage = new();
 
+    // Never disposed: a post that waited for the dispose still has to release it.
     private readonly SemaphoreSlim _channelLock = new(1, 1);
+    private volatile bool _disposed;
     private IConnection? _connection;
     private IChannel? _channel;
 
@@ -22,8 +24,16 @@ internal sealed class RabbitMqPublisher(string name, RabbitMqSettings settings, 
 
     public async ValueTask DisposeAsync()
     {
-        if (_channel is not null) await _channel.DisposeAsync();
-        _channelLock.Dispose();
+        _disposed = true;   // before the wait: the posts that wait for the lock too fail at once instead of connecting in turn
+        await _channelLock.WaitAsync();   // a post may be opening the channel
+        try
+        {
+            if (_channel is not null) await _channel.DisposeAsync();
+        }
+        finally
+        {
+            _channelLock.Release();
+        }
     }
 
     public async Task PostAsync(byte[] message, CancellationToken ct = default)
@@ -117,6 +127,7 @@ internal sealed class RabbitMqPublisher(string name, RabbitMqSettings settings, 
         await _channelLock.WaitAsync(ct);
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, typeof(RabbitMqEndPoint));
             if (_channel?.IsOpen == true) return _channel;
 
             await DisposeClosedChannelAsync();

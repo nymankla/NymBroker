@@ -91,6 +91,36 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         Assert.Equal("rabbit.example.com", ssl.ServerName);
     }
 
+    [Fact]
+    public Task StopListening_WhileDisposing_Succeeds()
+        => OverlappingStopContract.CallWhileDisposing_Succeeds(CreateUnreachable, static ep => ep.StopListeningAsync());
+
+    [Fact]
+    public Task Dispose_TwiceAtOnce_Succeeds()
+        => OverlappingStopContract.CallWhileDisposing_Succeeds(CreateUnreachable, static ep => ep.DisposeAsync().AsTask());
+
+    [Fact]
+    public Task AfterDispose_StopAndDisposeDoNothing_AndStartThrows()
+        => OverlappingStopContract.AfterDispose_StopAndDisposeDoNothing_AndStartThrows(CreateUnreachable());
+
+    [Fact]
+    public async Task Dispose_WhilePostsWaitForAConnection_MakesThemFailAtOnce()
+    {
+        // Each post that waited made a connection attempt of its own first, and the dispose waited for them all.
+        var ep = CreateUnreachable();
+        var posts = Enumerable.Range(0, 5).Select(_ => ep.PostAsync("m"u8.ToArray(), TestContext.Current.CancellationToken)).ToArray();
+
+        await ep.DisposeAsync().AsTask().WaitAsync(Timeout, TestContext.Current.CancellationToken);
+
+        // Only the first may already have been connecting.
+        foreach (var waiting in posts.Skip(1))
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => waiting);
+        Assert.NotNull(await Record.ExceptionAsync(() => posts[0]));
+    }
+
+    private static RabbitMqEndPoint CreateUnreachable() => new("RabbitTest",
+        new RabbitMqSettings { HostName = "127.0.0.1", Port = 1, ReadQueueName = "q", WriteQueueName = "q", ReconnectDelaySeconds = 1 }, new CapturingLogger<RabbitMqEndPoint>());
+
     // --- Integration ---
 
     [Fact]
@@ -223,6 +253,83 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
     {
         RequireRabbitMq();
         await StopFromHandlerContract.AwaitedRestart_TheBrokerRunsAgain(CreateEndPoint());
+    }
+
+    [Fact]
+    public async Task StartListening_WhileDisposeWaitsForAnotherStop_Throws()
+    {
+        // The dispose returned with the new listener still running.
+        RequireRabbitMq();
+        var ep = CreateEndPoint();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await ep.StartListeningAsync(async (_, _) =>
+        {
+            started.TrySetResult();
+            await release.Task;
+            return ProcessResult.Completed.Instance;
+        }, TestContext.Current.CancellationToken);
+        await ep.PostAsync("in-flight"u8.ToArray(), TestContext.Current.CancellationToken);
+        await started.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+
+        var stop = ep.StopListeningAsync();
+        var dispose = ep.DisposeAsync().AsTask();
+        release.SetResult();
+        await stop.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => ep.StartListeningAsync(
+            (_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), TestContext.Current.CancellationToken));
+        await dispose.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Dispose_TwiceAtOnce_WithOpenChannels_Succeeds()
+    {
+        RequireRabbitMq();
+        for (var round = 0; round < 10; round++)
+        {
+            var logger = new CapturingLogger<RabbitMqEndPoint>();
+            var ep = CreateEndPoint(logger);
+            await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), TestContext.Current.CancellationToken);
+            await ep.PostAsync("m"u8.ToArray(), TestContext.Current.CancellationToken);
+
+            await Task.WhenAll(ep.DisposeAsync().AsTask(), ep.DisposeAsync().AsTask()).WaitAsync(Timeout, TestContext.Current.CancellationToken);
+            Assert.DoesNotContain(logger.Entries, e => e.Level >= LogLevel.Warning);
+        }
+    }
+
+    [Fact]
+    public async Task DisposeWhoseStopFails_SettlesTheMessage_AndClosesTheConnection()
+    {
+        RequireRabbitMq();
+        var ep = CreateEndPoint();
+
+        await OverlappingStopContract.StopThatFails_StillWaitsForTheHandler(ep, static ep => ep.DisposeAsync().AsTask());
+
+        Assert.False(ep.PublishConnection!.IsOpen);
+        Assert.Equal(0u, await ReadyMessageCountAsync());
+    }
+
+    [Fact]
+    public async Task PostThatOverlapsTheDispose_LeavesNoChannelOpen()
+    {
+        // On the builder's shared connection, which stays open, so an abandoned channel does too.
+        RequireRabbitMq();
+        await using var connections = RabbitMqConnections.Shared(new CapturingLogger<RabbitMqEndPoint>());
+        var settings = new RabbitMqSettings { HostName = Host!, ReadQueueName = _queue, WriteQueueName = _queue };
+        await connections.GetAsync(settings, RabbitMqConnectionRole.Publish, TestContext.Current.CancellationToken);
+
+        for (var round = 0; round < 10; round++)
+        {
+            var ep = new RabbitMqEndPoint("RabbitTest", settings, new CapturingLogger<RabbitMqEndPoint>(), EndpointMode.ReadWrite, connections);
+            var post = ep.PostAsync("m"u8.ToArray(), TestContext.Current.CancellationToken);
+            await ep.DisposeAsync().AsTask().WaitAsync(Timeout, TestContext.Current.CancellationToken);
+
+            // The post may have been sent just before the dispose, or have failed because of it.
+            _ = await Record.ExceptionAsync(() => post.WaitAsync(Timeout, TestContext.Current.CancellationToken));
+            Assert.False(ep.PublishChannel?.IsOpen == true, "The post left its channel open.");
+            var late = await Assert.ThrowsAsync<ObjectDisposedException>(() => ep.PostAsync("late"u8.ToArray(), TestContext.Current.CancellationToken));
+            Assert.Contains(nameof(RabbitMqEndPoint), late.ObjectName);
+        }
     }
 
     [Fact]

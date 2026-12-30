@@ -183,7 +183,18 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
         if (_disposed) return;
         _disposed = true;
 
-        await StopListeningAsync();
+        try
+        {
+            await StopListeningAsync();
+        }
+        finally
+        {
+            await CloseConnectionAsync();
+        }
+    }
+
+    private async Task CloseConnectionAsync()
+    {
         _commands?.Dispose();
         _commands = null;
         if (_connection is not null)

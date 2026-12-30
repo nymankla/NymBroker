@@ -189,6 +189,72 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
     public Task AfterDispose_StopAndDisposeDoNothing_AndStartThrows()
         => OverlappingStopContract.AfterDispose_StopAndDisposeDoNothing_AndStartThrows(CreateUnreachable());
 
+    /// <summary>An endpoint that had not used its client yet opened one after the dispose, which nothing closed.</summary>
+    [Fact]
+    public async Task AfterDispose_NothingOpensAClient()
+    {
+        var ep = CreateUnreachable();
+        await ep.DisposeAsync();
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => ep.PostAsync("late"u8.ToArray(), TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => ep.PostDeferredAsync("late"u8.ToArray(), DateTimeOffset.UtcNow.AddHours(1), TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => ep.PostBatchAsync(["late"u8.ToArray()], TestContext.Current.CancellationToken));
+        Assert.False((await ep.HealthCheckAsync(TestContext.Current.CancellationToken)).IsHealthy);
+        Assert.Throws<ObjectDisposedException>(() => ep.Client);
+    }
+
+    [Fact]
+    public async Task DisposeWhoseStopFails_StillClosesTheClient()
+    {
+        var client = new FailingStopClient();
+        var ep = new AzureServiceBusEndPoint("SbTest", new AzureServiceBusSettings { ConnectionString = UnreachableConnectionString, QueueName = "q" },
+            new CapturingLogger<AzureServiceBusEndPoint>(), EndpointMode.ReadWrite, new ServiceBusClients(_ => client), ownsClients: true);
+        await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), TestContext.Current.CancellationToken);
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => ep.DisposeAsync().AsTask());
+
+        Assert.Equal("stop failed", failure.Message);
+        Assert.True(client.Disposed);
+    }
+
+    [Fact]
+    public async Task DisposeWhoseClientFailsToClose_DoesNotBlockLaterCalls()
+    {
+        var client = new FailingStopClient { FailsToClose = true };
+        var ep = new AzureServiceBusEndPoint("SbTest", new AzureServiceBusSettings { ConnectionString = UnreachableConnectionString, QueueName = "q" },
+            new CapturingLogger<AzureServiceBusEndPoint>(), EndpointMode.ReadWrite, new ServiceBusClients(_ => client), ownsClients: true);
+        _ = ep.Client;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ep.DisposeAsync().AsTask());
+
+        await ep.StopListeningAsync().WaitAsync(Timeout, TestContext.Current.CancellationToken);
+    }
+
+    private sealed class FailingStopClient : ServiceBusClient
+    {
+        public bool FailsToClose { get; init; }
+
+        public bool Disposed { get; private set; }
+
+        public override ServiceBusProcessor CreateProcessor(string queueName, ServiceBusProcessorOptions options) => new FailingStopProcessor();
+
+        public override ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            return FailsToClose ? ValueTask.FromException(new InvalidOperationException("close failed")) : ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class FailingStopProcessor : ServiceBusProcessor
+    {
+        public override Task StartProcessingAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public override Task StopProcessingAsync(CancellationToken cancellationToken = default)
+            => Task.FromException(new InvalidOperationException("stop failed"));
+
+        public override Task CloseAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
     [Fact]
     public async Task HealthCheck_UnreachableNamespace_ReturnsUnhealthyWithoutThrowing()
     {

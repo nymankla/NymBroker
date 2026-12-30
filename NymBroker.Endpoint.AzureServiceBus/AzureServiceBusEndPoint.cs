@@ -19,29 +19,30 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
     private readonly AzureServiceBusSettings _settings;
     private readonly ILogger<AzureServiceBusEndPoint> _logger;
     private readonly Lazy<ServiceBusClient> _client;
-    // False when the client comes from the builder's shared ServiceBusClients (#138), which disposes it.
-    private readonly bool _ownsClient;
+    // Null when the client comes from the builder's shared ServiceBusClients (#138), which the container disposes.
+    private readonly ServiceBusClients? _ownClients;
     private readonly Lazy<ServiceBusSender> _sender;
     private readonly DeadLetterQueueRetries? _deadLetterQueueRetries;
     // Held while the endpoint starts, stops or is disposed. Never disposed: a call that waited for the dispose still releases it.
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
     private ServiceBusProcessor? _processor;
-    private bool _disposed;   // only used while holding _lifecycleLock
+    private volatile bool _disposed;   // set while holding _lifecycleLock
 
     /// <summary>Creates the endpoint with a <see cref="ServiceBusClient"/> (one AMQP connection) of its own.</summary>
     public AzureServiceBusEndPoint(string name, AzureServiceBusSettings settings, ILogger<AzureServiceBusEndPoint> logger,
         EndpointMode mode = EndpointMode.ReadWrite)
-        : this(name, settings, logger, mode, clients: null)
+        : this(name, settings, logger, mode, new ServiceBusClients(), ownsClients: true)
     {
     }
 
     /// <summary>
     /// Creates the endpoint on the client <paramref name="clients"/> holds for its namespace; <c>AddAzureServiceBusEndPoint</c>
-    /// passes the container's shared instance, which disposes the clients. Null: a client of its own.
+    /// passes the container's shared instance, which disposes the clients.
     /// </summary>
+    /// <param name="ownsClients">True when <paramref name="clients"/> is this endpoint's own, to dispose with it.</param>
     internal AzureServiceBusEndPoint(string name, AzureServiceBusSettings settings, ILogger<AzureServiceBusEndPoint> logger,
-        EndpointMode mode, ServiceBusClients? clients)
+        EndpointMode mode, ServiceBusClients clients, bool ownsClients = false)
     {
         settings.Validate(name);
         _name = name;
@@ -50,8 +51,8 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
         _logger = logger;
         Mode = mode;
 
-        _ownsClient = clients is null;
-        _client = new Lazy<ServiceBusClient>(() => clients?.Get(settings) ?? ServiceBusClients.Create(settings), LazyThreadSafetyMode.ExecutionAndPublication);
+        _ownClients = ownsClients ? clients : null;
+        _client = new Lazy<ServiceBusClient>(() => clients.Get(settings), LazyThreadSafetyMode.ExecutionAndPublication);
         _sender = new Lazy<ServiceBusSender>(() => _client.Value.CreateSender(_settings.SendEntity), LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
@@ -60,15 +61,25 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
     /// <summary>Service Bus has its own dead-letter queue per queue / subscription.</summary>
     public bool UsesNativeDeadLetter => _settings.UseNativeDeadLetter;
 
+    /// <summary>Opened by the first post. Throws once disposed, so a late post opens nothing that would stay open.</summary>
+    private ServiceBusSender Sender
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _sender.Value;
+        }
+    }
+
     public Task PostAsync(byte[] message, CancellationToken ct = default)
-        => _sender.Value.SendMessageAsync(CreateMessage(message), ct);
+        => Sender.SendMessageAsync(CreateMessage(message), ct);
 
     /// <summary>Sent with <see cref="ServiceBusMessage.ScheduledEnqueueTime"/>: Service Bus stores it and enqueues it when due.</summary>
     public Task PostDeferredAsync(byte[] message, DateTimeOffset deliverAt, CancellationToken ct = default)
     {
         var scheduled = CreateMessage(message);
         scheduled.ScheduledEnqueueTime = deliverAt;
-        return _sender.Value.SendMessageAsync(scheduled, ct);
+        return Sender.SendMessageAsync(scheduled, ct);
     }
 
     /// <summary>
@@ -79,7 +90,7 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
     {
         if (messages.Count == 0) return;
 
-        var sender = _sender.Value;
+        var sender = Sender;
         var batch = await sender.CreateMessageBatchAsync(ct);
         try
         {
@@ -223,17 +234,34 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
         await _lifecycleLock.WaitAsync();
         try
         {
-            _disposed = true;
-            await StopProcessorAsync();
-            if (_sender.IsValueCreated)
-                await _sender.Value.DisposeAsync();
-            if (_ownsClient && _client.IsValueCreated)
-                await _client.Value.DisposeAsync();
+            await StopAndDisposeClientAsync();
         }
         finally
         {
             _lifecycleLock.Release();
         }
+    }
+
+    // Must be called while holding _lifecycleLock.
+    private async Task StopAndDisposeClientAsync()
+    {
+        try
+        {
+            await StopProcessorAsync();
+        }
+        finally
+        {
+            await DisposeClientAsync();
+        }
+    }
+
+    // Called after the stop: a handler that it waits for may still post.
+    private async Task DisposeClientAsync()
+    {
+        _disposed = true;
+        await using var clients = _ownClients;   // also when disposing the sender fails
+        if (_sender.IsValueCreated)
+            await _sender.Value.DisposeAsync();
     }
 
     private Task SettleAsync(ProcessResult result, ProcessMessageEventArgs args)
@@ -300,6 +328,7 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
 
     private async Task ProbeAsync(CancellationToken ct)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         var options = new ServiceBusReceiverOptions { SubQueue = _settings.ReadDeadLetterQueue ? SubQueue.DeadLetter : SubQueue.None };
         await using var receiver = _settings.QueueName is not null
             ? _client.Value.CreateReceiver(_settings.QueueName, options)

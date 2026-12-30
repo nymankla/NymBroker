@@ -85,10 +85,10 @@ public sealed class RabbitMqEndPoint : IEndPointEventDriven, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await StopListeningAsync();
-        await _publisher.DisposeAsync();
-        if (_ownsConnections) await _connections.DisposeAsync();
-        _consumer.Dispose();
+        // Disposed in reverse order, also when stopping the consumer fails.
+        await using var connections = _ownsConnections ? _connections : null;
+        await using var publisher = _publisher;
+        await _consumer.DisposeAsync();
     }
 
     internal IChannel? ConsumeChannel => _consumer.Channel;
