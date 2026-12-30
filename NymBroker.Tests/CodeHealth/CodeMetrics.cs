@@ -146,7 +146,8 @@ internal static class CodeMetrics
 
     private static IEnumerable<TypeDeclaration> MeasureDeclarations(SyntaxNode root, Source source)
     {
-        foreach (var t in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
+        // An extension block is a declaration without a name, not a type; its lines count in the class around it.
+        foreach (var t in root.DescendantNodes().OfType<TypeDeclarationSyntax>().Where(t => t.Identifier.Text.Length > 0))
         {
             var primaryCtor = t.ParameterList?.Parameters.Count ?? 0;
             var id = CodeIdentity.Of(t, source.Project);

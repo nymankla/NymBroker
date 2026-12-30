@@ -37,7 +37,8 @@ internal sealed record CodeLine(int Number, string Text, bool Compared)
 
 /// <summary>
 /// Finds code that occurs more than once: every window of <see cref="Window"/> consecutive compared lines is looked up
-/// in all files, and windows that follow each other in the same places are joined to one block.
+/// in all files, and each is extended to the whole block that its places have in common. Blocks can overlap, when a part
+/// of one has more copies than the rest.
 /// </summary>
 internal static class DuplicateFinder
 {

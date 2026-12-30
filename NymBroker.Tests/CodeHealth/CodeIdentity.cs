@@ -48,9 +48,9 @@ internal static partial class CodeIdentity
     /// <summary>Two blocks of one method may each have a local function of the same name: the second one is <c>#2</c>.</summary>
     private static string Ordinal(SyntaxNode node, SyntaxNode? parent)
     {
-        if (node is not LocalFunctionStatementSyntax || parent is null) return "";
-        var before = parent.DescendantNodes().OfType<LocalFunctionStatementSyntax>().TakeWhile(l => l != node)
-            .Count(l => l.Ancestors().First(IsPart) == parent && Part(l) == Part(node));
+        if (node is not LocalFunctionStatementSyntax) return "";
+        var before = (parent ?? node.SyntaxTree.GetRoot()).DescendantNodes().OfType<LocalFunctionStatementSyntax>().TakeWhile(l => l != node)
+            .Count(l => l.Ancestors().FirstOrDefault(IsPart) == parent && Part(l) == Part(node));
         return before == 0 ? "" : $"#{before + 1}";
     }
 

@@ -87,6 +87,7 @@ public sealed class CodeHealthGateTests
             """;
 
         Assert.Equal(["P/C.M().local:L()", "P/C.M().local:L().local:L()", "P/C.M().local:L()#2", "P/C.M().local:L2()"], LocalFunctions(source));
+        Assert.Equal(["P/local:L()", "P/local:L()#2"], LocalFunctions("{ void L() { } } { void L() { } }"));   // top-level statements
     }
 
     private static IEnumerable<string> LocalFunctions(string source)
@@ -107,6 +108,7 @@ public sealed class CodeHealthGateTests
 
         Assert.Equal(["P/E.extension(string).M()", "P/E.extension(int).M()"], methods.Select(m => m.Id));
         Assert.All(methods, m => Assert.Equal("E", m.Type));   // the block has no name to show
+        Assert.Equal("E", Assert.Single(CodeMetrics.MeasureTypes(source)).Name);   // and is not a type of its own
     }
 
     [Fact]
