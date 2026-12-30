@@ -124,6 +124,93 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task StopListening_TwiceAtOnce_BothSucceedAndTheEndpointStartsAgain()
+    {
+        // The first stop disposed the listener while the second still waited for the server to cancel the consumer; the
+        // second then threw ObjectDisposedException. Several rounds, because it depends on which one the server answers first.
+        RequireRabbitMq();
+        const int rounds = 20;
+        var ep = CreateEndPoint();
+        var handled = 0;
+
+        for (var round = 1; round <= rounds; round++)
+        {
+            await ep.StartListeningAsync((_, _) =>
+            {
+                Interlocked.Increment(ref handled);
+                return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
+            }, TestContext.Current.CancellationToken);
+            await ep.PostAsync([(byte)round], TestContext.Current.CancellationToken);
+            await WaitUntilAsync(() => Volatile.Read(ref handled) >= round);
+
+            await Task.WhenAll(ep.StopListeningAsync(), ep.StopListeningAsync()).WaitAsync(Timeout, TestContext.Current.CancellationToken);
+            Assert.Null(ep.ConsumeChannel);
+        }
+
+        Assert.Equal(rounds, Volatile.Read(ref handled));
+        Assert.Equal(0u, await ReadyMessageCountAsync());
+    }
+
+    [Fact]
+    public async Task StopListening_StillWaitingWhenTheEndpointStartsAgain_LeavesTheNewListenerRunning()
+    {
+        // The second stop asked for the first listener to end, not for the one started when the first stop returned.
+        RequireRabbitMq();
+        const int rounds = 20;
+        var ep = CreateEndPoint();
+        var handled = 0;
+        Task StartAsync() => ep.StartListeningAsync((_, _) =>
+        {
+            Interlocked.Increment(ref handled);
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
+        }, TestContext.Current.CancellationToken);
+
+        await StartAsync();
+        for (var round = 1; round <= rounds; round++)
+        {
+            var first = ep.StopListeningAsync();
+            var second = ep.StopListeningAsync();
+            await first.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+            await StartAsync();
+            await second.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+
+            await ep.PostAsync([(byte)round], TestContext.Current.CancellationToken);
+            await WaitUntilAsync(() => Volatile.Read(ref handled) >= round);
+        }
+    }
+
+    [Fact]
+    public async Task StopListening_WhileDisposing_BothWaitForTheRunningHandler()
+    {
+        RequireRabbitMq();
+        var logger = new CapturingLogger<RabbitMqEndPoint>();
+        var ep = CreateEndPoint(logger);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await ep.StartListeningAsync(async (_, _) =>
+        {
+            started.TrySetResult();
+            await release.Task;   // ignores the token on purpose: the handler finishes after both stops have begun
+            return ProcessResult.Completed.Instance;
+        }, TestContext.Current.CancellationToken);
+        await ep.PostAsync("in-flight"u8.ToArray(), TestContext.Current.CancellationToken);
+        await started.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+
+        var dispose = ep.DisposeAsync().AsTask();
+        var stop = ep.StopListeningAsync();
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        Assert.False(dispose.IsCompleted, "DisposeAsync must wait for the running handler.");
+        Assert.False(stop.IsCompleted, "StopListeningAsync must wait for the running handler.");
+
+        release.SetResult();
+        await Task.WhenAll(dispose, stop).WaitAsync(Timeout, TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain(logger.Entries, e => e.Level >= LogLevel.Warning);   // the channel was flushed and closed once
+        Assert.Equal(0u, await ReadyMessageCountAsync());
+    }
+
+    [Fact]
     public async Task StopListening_AcksThePendingBatch()
     {
         RequireRabbitMq();

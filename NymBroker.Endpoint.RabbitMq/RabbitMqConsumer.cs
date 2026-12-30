@@ -27,6 +27,10 @@ internal sealed class RabbitMqConsumer(string name, RabbitMqSettings settings, R
     // Held while a delivery is handled and settled, so StopAsync can wait for it and flush the ack batch.
     private readonly SemaphoreSlim _deliveryLock = new(1, 1);
 
+    // One stop at a time: another one waits for it, then finds its listener stopped. Never disposed, because a stop that
+    // overlaps the endpoint's dispose may still have to release it.
+    private readonly SemaphoreSlim _stopLock = new(1, 1);
+
     private IConnection? _connection;
     private volatile Listener? _listener;   // null while not listening
     private RabbitMqSubscription? _subscription;
@@ -58,6 +62,23 @@ internal sealed class RabbitMqConsumer(string name, RabbitMqSettings settings, R
     public async Task StopAsync()
     {
         if (_listener is not { } listener) return;
+
+        await _stopLock.WaitAsync();
+        try
+        {
+            // Another stop may have finished first, and the endpoint may even have started again since.
+            if (ReferenceEquals(_listener, listener))
+                await StopListenerAsync(listener);
+        }
+        finally
+        {
+            _stopLock.Release();
+        }
+    }
+
+    // Must be called while holding _stopLock.
+    private async Task StopListenerAsync(Listener listener)
+    {
         listener.Stopping = true;
 
         var subscription = _subscription;
@@ -66,10 +87,15 @@ internal sealed class RabbitMqConsumer(string name, RabbitMqSettings settings, R
         await FlushAcksOnStopAsync(subscription);
 
         await listener.Loop;
-        _listener = null;
-        listener.Dispose();
-
-        await CloseConsumeChannelAsync();
+        try
+        {
+            await CloseConsumeChannelAsync();
+        }
+        finally
+        {
+            _listener = null;   // last: a start before the channel is closed would have its new subscription closed
+            listener.Dispose();
+        }
     }
 
     private async Task CancelConsumerAsync(RabbitMqSubscription? subscription)
