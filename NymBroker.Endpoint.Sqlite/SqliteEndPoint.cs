@@ -28,9 +28,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
     private SqliteConnection? _connection;
     private SqlitePreparedCommands? _commands;
     private readonly QueueTableListener _listener;
-    private readonly Lock _disposeLock = new();
-    private bool _disposed;   // guarded by _disposeLock: no more starts
-    private bool _closed;     // guarded by _dbLock: no more connections
+    private volatile bool _closed;   // set while holding _dbLock: no more connections
 
     public EndpointMode Mode { get; }
 
@@ -53,14 +51,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
     public bool UsesNativeDeadLetter => _settings.UseNativeDeadLetter;
 
     public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
-    {
-        lock (_disposeLock)
-        {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            _listener.Start(handler, ct);
-        }
-        return Task.CompletedTask;
-    }
+        => _listener.StartListeningAsync(this, handler, ct);
 
     /// <summary>Stops polling and waits for the loop to finish, so no handler runs after this returns.</summary>
     public Task StopListeningAsync() => _listener.StopListeningAsync();
@@ -173,6 +164,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
     public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken cancellationToken = default)
         => _listener.CheckHealthAsync("SQLite", async ct =>
         {
+            ObjectDisposedException.ThrowIf(_closed, this);
             if (_connection?.State == System.Data.ConnectionState.Open)
                 return;
 
@@ -187,15 +179,9 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
 
     public async ValueTask DisposeAsync()
     {
-        lock (_disposeLock)
-        {
-            if (_disposed) return;
-            _disposed = true;
-        }
-
         try
         {
-            await StopListeningAsync();
+            await _listener.StopForDisposeAsync();
         }
         finally
         {

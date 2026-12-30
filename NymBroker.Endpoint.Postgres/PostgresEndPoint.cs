@@ -37,10 +37,9 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
     private readonly Lazy<NpgsqlDataSource> _dataSource;
     // False when the data source was passed in (the builder's shared one, or the application's): its owner disposes it.
     private readonly bool _ownsDataSource;
-    // Makes a check of the two flags and what depends on it one step for DisposeAsync.
-    private readonly Lock _disposeLock = new();
-    private bool _disposing;   // no more starts
-    private bool _disposed;    // no more connections
+    // Makes the check of _disposed and the creation of the data source one step for DisposeAsync.
+    private readonly Lock _dataSourceLock = new();
+    private bool _disposed;
 
     public EndpointMode Mode { get; }
 
@@ -90,14 +89,7 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
     public bool UsesNativeDeadLetter => _settings.UseNativeDeadLetter;
 
     public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
-    {
-        lock (_disposeLock)
-        {
-            ObjectDisposedException.ThrowIf(_disposing, this);
-            _listener.Start(handler, ct);
-        }
-        return Task.CompletedTask;
-    }
+        => _listener.StartListeningAsync(this, handler, ct);
 
     /// <summary>Stops polling and waits for the loop to finish, so no handler runs after this returns.</summary>
     public Task StopListeningAsync() => _listener.StopListeningAsync();
@@ -151,14 +143,13 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
 
     public async ValueTask DisposeAsync()
     {
-        lock (_disposeLock) _disposing = true;
         try
         {
-            await StopListeningAsync();
+            await _listener.StopForDisposeAsync();
         }
         finally
         {
-            lock (_disposeLock) _disposed = true;   // after the stop: a handler that it waits for may still post
+            lock (_dataSourceLock) _disposed = true;   // after the stop: a handler that it waits for may still post
             if (_ownsDataSource && _dataSource.IsValueCreated)
                 await _dataSource.Value.DisposeAsync();
         }
@@ -286,7 +277,7 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
     private Task<NpgsqlConnection> OpenConnectionAsync(CancellationToken ct)
     {
         NpgsqlDataSource dataSource;
-        lock (_disposeLock)
+        lock (_dataSourceLock)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             dataSource = _dataSource.Value;   // creating it doesn't connect

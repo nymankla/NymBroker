@@ -50,7 +50,16 @@ internal sealed class RabbitMqConsumer(string name, RabbitMqSettings settings, R
     public async ValueTask DisposeAsync()
     {
         lock (_startLock) _disposed = true;
-        await StopAsync();
+        try
+        {
+            await StopAsync();
+        }
+        catch (Exception ex)
+        {
+            // Logged as well: a failure in the cleanup that follows would replace it.
+            logger.LogError(ex, "Stopping RabbitMQ endpoint '{Name}' failed while it was being disposed", name);
+            throw;
+        }
     }
 
     public Task StartAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)

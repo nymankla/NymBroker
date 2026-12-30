@@ -42,11 +42,6 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
     }
 
     [Fact]
-    public Task AfterDispose_StopAndDisposeDoNothing_AndStartThrows()
-        => OverlappingStopContract.AfterDispose_StopAndDisposeDoNothing_AndStartThrows(new PostgresEndPoint("Unreachable",
-            new PostgresSettings { ConnectionString = "Host=127.0.0.1;Port=1;Database=nymbroker;Username=x;Password=x;Timeout=1" }, new CapturingLogger<PostgresEndPoint>()));
-
-    [Fact]
     public async Task DisposeWhoseStopFails_StillDisposesTheDataSource()
     {
         RequirePostgres();

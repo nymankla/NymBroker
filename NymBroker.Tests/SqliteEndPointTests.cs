@@ -1,5 +1,6 @@
 using System.Text;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NymBroker.Endpoint.Sqlite;
 using NymBroker.Core.Endpoint;
@@ -220,10 +221,35 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
         Assert.True(result.IsHealthy);
     }
 
+    /// <summary>The second dispose returned at once, while the handler was still running.</summary>
     [Fact]
-    public Task AfterDispose_StopAndDisposeDoNothing_AndStartThrows()
-        => OverlappingStopContract.AfterDispose_StopAndDisposeDoNothing_AndStartThrows(new SqliteEndPoint("disposed",
-            new SqliteSettings { ConnectionString = "Data Source=:memory:", AutoCreateTable = true }, NullLogger<SqliteEndPoint>.Instance));
+    public async Task Dispose_WhileDisposing_WaitsForTheHandler()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var ep = new SqliteEndPoint("two-disposes",
+            new SqliteSettings { ConnectionString = "Data Source=:memory:", AutoCreateTable = true, PollInterval = TimeSpan.Zero },
+            NullLogger<SqliteEndPoint>.Instance);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await ep.StartListeningAsync(async (_, _) =>
+        {
+            started.TrySetResult();
+            await release.Task;
+            return ProcessResult.Completed.Instance;
+        }, ct);
+        await ep.PostAsync("{}"u8.ToArray(), ct);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
+
+        var first = ep.DisposeAsync().AsTask();
+        var second = ep.DisposeAsync().AsTask();
+        await Task.WhenAny(first, second, Task.Delay(200, ct));
+        Assert.False(first.IsCompleted);
+        Assert.False(second.IsCompleted);
+
+        release.SetResult();
+        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(15), ct);
+        Assert.False((await ep.HealthCheckAsync(ct)).IsHealthy);
+    }
 
     /// <summary>
     /// Posts that overlap the dispose are stored, or throw <see cref="ObjectDisposedException"/>. They used the connection
@@ -269,12 +295,13 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
     [Fact]
     public async Task DisposeWhoseStopFails_StillClosesTheConnection()
     {
+        var logger = new CapturingLogger<SqliteEndPoint>();
         var ep = new SqliteEndPoint("failing-dispose",
-            new SqliteSettings { ConnectionString = "Data Source=:memory:", AutoCreateTable = true, PollInterval = TimeSpan.Zero },
-            NullLogger<SqliteEndPoint>.Instance);
+            new SqliteSettings { ConnectionString = "Data Source=:memory:", AutoCreateTable = true, PollInterval = TimeSpan.Zero }, logger);
 
         await OverlappingStopContract.StopThatFails_StillWaitsForTheHandler(ep, static ep => ep.DisposeAsync().AsTask());
 
+        Assert.Contains(logger.Entries, static e => e.Level == LogLevel.Error && e.Exception is not null);
         await Assert.ThrowsAsync<ObjectDisposedException>(() => ep.PostAsync("late"u8.ToArray(), TestContext.Current.CancellationToken));
     }
 

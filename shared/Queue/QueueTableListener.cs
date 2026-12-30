@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Microsoft.Extensions.Logging;
+using NymBroker.Core.Endpoint;
 using NymBroker.Core.Endpoint.HealthCheck;
 using NymBroker.Core.Endpoint.Queue;
 
@@ -28,6 +29,8 @@ internal class QueueTableListener(string endpointName, ILeasedQueueSettings sett
 {
     private IReadOnlyList<QueueMessage> _claimed = [];   // only the loop uses it
     private volatile LoopState _state;
+    private readonly Lock _startLock = new();   // makes the check of _disposed and the start one step for a dispose
+    private bool _disposed;
 
     private enum LoopState
     {
@@ -49,7 +52,39 @@ internal class QueueTableListener(string endpointName, ILeasedQueueSettings sett
         }
         finally
         {
-            _state = LoopState.Expected;   // also when it throws: it has ended the loop by then
+            // Also when it throws: it has ended the loop by then. Only from Stopping: another stop may have finished first,
+            // and a listener started since may have ended unexpectedly.
+            Interlocked.CompareExchange(ref _state, LoopState.Expected, LoopState.Stopping);
+        }
+    }
+
+    /// <summary><see cref="LeasedQueueListener.Start"/>, but throws once the endpoint is being disposed: nothing would stop the listener.</summary>
+    /// <param name="endpoint">The endpoint, for the exception.</param>
+    public Task StartListeningAsync(IEndPoint endpoint, Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
+    {
+        lock (_startLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, endpoint);
+            Start(handler, ct);
+        }
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// <see cref="StopListeningAsync"/> for the endpoint's <c>DisposeAsync</c>. A failure is logged as well as thrown, because
+    /// one in the cleanup that follows would replace it.
+    /// </summary>
+    public async Task StopForDisposeAsync()
+    {
+        lock (_startLock) _disposed = true;
+        try
+        {
+            await StopListeningAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Stopping endpoint '{Name}' failed while it was being disposed", EndpointName);
+            throw;
         }
     }
 

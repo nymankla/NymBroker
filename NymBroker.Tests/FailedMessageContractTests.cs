@@ -66,6 +66,14 @@ public abstract class FailedMessageContractTests<TEndPoint> : IAsyncLifetime
         Assert.True((await ep.HealthCheckAsync(Ct)).IsHealthy);
     }
 
+    /// <summary>Not about failed messages either. Nothing would stop a listener that is started after the dispose.</summary>
+    [Fact]
+    public async Task AfterDispose_StopAndDisposeDoNothing_AndStartThrows()
+    {
+        RequireDatabase();
+        await OverlappingStopContract.AfterDispose_StopAndDisposeDoNothing_AndStartThrows(EndPoint());
+    }
+
     /// <summary>Not about failed messages either. A stop that throws has still ended the listener, as asked.</summary>
     [Fact]
     public async Task HealthCheck_WhenRestartedAfterAStopThatFailed_IsHealthy()

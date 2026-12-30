@@ -12,7 +12,7 @@ internal sealed class RabbitMqPublisher(string name, RabbitMqSettings settings, 
 
     // Never disposed: a post that waited for the dispose still has to release it.
     private readonly SemaphoreSlim _channelLock = new(1, 1);
-    private volatile bool _disposed;
+    private readonly CancellationTokenSource _disposing = new();   // never disposed either, it has no timer
     private IConnection? _connection;
     private IChannel? _channel;
 
@@ -24,8 +24,9 @@ internal sealed class RabbitMqPublisher(string name, RabbitMqSettings settings, 
 
     public async ValueTask DisposeAsync()
     {
-        _disposed = true;   // before the wait: the posts that wait for the lock too fail at once instead of connecting in turn
-        await _channelLock.WaitAsync();   // a post may be opening the channel
+        // Ends the attempt of a post that is connecting, which can take a long time, and of those that wait for the lock.
+        await _disposing.CancelAsync();
+        await _channelLock.WaitAsync();
         try
         {
             if (_channel is not null) await _channel.DisposeAsync();
@@ -124,10 +125,23 @@ internal sealed class RabbitMqPublisher(string name, RabbitMqSettings settings, 
     {
         if (_channel?.IsOpen == true) return _channel;
 
+        using var opening = CancellationTokenSource.CreateLinkedTokenSource(ct, _disposing.Token);
+        try
+        {
+            return await OpenChannelOnceAsync(opening.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            ObjectDisposedException.ThrowIf(_disposing.IsCancellationRequested, typeof(RabbitMqEndPoint));
+            throw;
+        }
+    }
+
+    private async Task<IChannel> OpenChannelOnceAsync(CancellationToken ct)
+    {
         await _channelLock.WaitAsync(ct);
         try
         {
-            ObjectDisposedException.ThrowIf(_disposed, typeof(RabbitMqEndPoint));
             if (_channel?.IsOpen == true) return _channel;
 
             await DisposeClosedChannelAsync();

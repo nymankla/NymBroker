@@ -254,6 +254,12 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
         {
             await StopProcessorAsync();
         }
+        catch (Exception ex)
+        {
+            // Logged as well: a failure in the cleanup that follows would replace it.
+            _logger.LogError(ex, "Stopping Azure Service Bus endpoint '{Name}' failed while it was being disposed", _name);
+            throw;
+        }
         finally
         {
             await DisposeClientAsync();

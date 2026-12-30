@@ -16,9 +16,11 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 - `RabbitMqEndPoint`, `AwsSqsEndPoint`, `AzureServiceBusEndPoint`, `SqliteEndPoint` and `PostgresEndPoint` left their connection open when stopping failed during `DisposeAsync`. The connection is now closed, and the failure is still thrown.
 - A SQL endpoint whose stop threw in this way was reported as unhealthy ("listener stopped unexpectedly"), also after it had been started again.
 - A post that overlapped `DisposeAsync` could leave something open: its channel on a RabbitMQ endpoint, its sender on an Azure Service Bus endpoint, or its connection on a SQLite or PostgreSQL endpoint. On SQLite, the post could also throw although the message was stored.
-- `SqliteEndPoint` and `PostgresEndPoint` could be started after they had been disposed, and the listener then logged an error at every poll. `StartListeningAsync` now throws an `ObjectDisposedException`.
+- Disposing a RabbitMQ endpoint while a post was connecting to a server that didn't answer waited until the attempt timed out, which could take more than a minute. The dispose now cancels the attempt, and the post throws an `ObjectDisposedException`.
+- Disposing a `SqliteEndPoint` twice at the same time: the second `DisposeAsync` returned at once, while a handler could still be running. It now waits too.
+- A SQL endpoint could be started after it had been disposed, and nothing stopped its listener. `StartListeningAsync` now throws an `ObjectDisposedException`.
 - Two starts of a Memory, File, RabbitMQ or SQL endpoint at the same time could both succeed, and one of the listeners could then never be stopped. The second now throws.
-- An `AzureServiceBusEndPoint` or `PostgresEndPoint` that had not used its connection before it was disposed opened one for a later post or health check, and nothing closed it. The post now throws an `ObjectDisposedException`, and the health check reports the endpoint as unhealthy.
+- An `AzureServiceBusEndPoint` or `PostgresEndPoint` that had not used its connection before it was disposed opened one for a later post or health check, and nothing closed it. After the dispose, a post now always throws an `ObjectDisposedException` and the health check reports the endpoint as unhealthy, also when the endpoint shares a client or data source that is still open. The health check of a disposed `SqliteEndPoint` does the same.
 
 ## [0.38.0] - 2026-12-29
 

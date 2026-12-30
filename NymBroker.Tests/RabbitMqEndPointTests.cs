@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -116,6 +118,28 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         foreach (var waiting in posts.Skip(1))
             await Assert.ThrowsAsync<ObjectDisposedException>(() => waiting);
         Assert.NotNull(await Record.ExceptionAsync(() => posts[0]));
+    }
+
+    /// <summary>The dispose waited until the attempt timed out.</summary>
+    [Fact]
+    public async Task Dispose_WhileAPostIsConnecting_EndsTheAttempt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var silentServer = new TcpListener(IPAddress.Loopback, 0);
+        silentServer.Start();
+        var ep = new RabbitMqEndPoint("RabbitTest", new RabbitMqSettings
+        {
+            HostName = "127.0.0.1", Port = ((IPEndPoint)silentServer.LocalEndpoint).Port, ReadQueueName = "q", WriteQueueName = "q"
+        }, new CapturingLogger<RabbitMqEndPoint>());
+        var post = ep.PostAsync("m"u8.ToArray(), CancellationToken.None);
+        using var connection = await silentServer.AcceptTcpClientAsync(ct).AsTask().WaitAsync(Timeout, ct);
+
+        await Task.Delay(300, ct);   // the client waits for the server's first answer now
+
+        // The client takes 5 seconds to close a cancelled connection that the server doesn't answer on.
+        await ep.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => post.WaitAsync(Timeout, ct));
     }
 
     private static RabbitMqEndPoint CreateUnreachable() => new("RabbitTest",
