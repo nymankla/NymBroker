@@ -31,6 +31,7 @@ internal class QueueTableListener(string endpointName, ILeasedQueueSettings sett
     private volatile LoopState _state;
     private readonly Lock _startLock = new();   // makes the check of _disposed and the start one step for a dispose
     private bool _disposed;
+    private readonly ListenerHandlers _handlers = new(endpointName, logger);
 
     private enum LoopState
     {
@@ -42,8 +43,11 @@ internal class QueueTableListener(string endpointName, ILeasedQueueSettings sett
         Stopping
     }
 
-    /// <summary><see cref="LeasedQueueListener.StopAsync"/>, after which an ended loop is what the health check expects.</summary>
-    public async Task StopListeningAsync()
+    /// <summary><see cref="LeasedQueueListener.StopAsync"/>, after which an ended loop is what the health check expects.
+    /// In a handler of this endpoint it returns after 3 seconds at the latest, and the stop goes on in the background.</summary>
+    public Task StopListeningAsync() => _handlers.StopAsync(StopAndWaitAsync);
+
+    private async Task StopAndWaitAsync()
     {
         _state = LoopState.Stopping;
         try
@@ -65,21 +69,21 @@ internal class QueueTableListener(string endpointName, ILeasedQueueSettings sett
         lock (_startLock)
         {
             ObjectDisposedException.ThrowIf(_disposed, endpoint);
-            Start(handler, ct);
+            Start(_handlers.Mark(handler), ct);
         }
         return Task.CompletedTask;
     }
 
     /// <summary>
-    /// <see cref="StopListeningAsync"/> for the endpoint's <c>DisposeAsync</c>. A failure is logged as well as thrown, because
-    /// one in the cleanup that follows would replace it.
+    /// <see cref="StopListeningAsync"/> for the endpoint's <c>DisposeAsync</c>, but always waits for the handlers: the cleanup that
+    /// follows closes what they use. A failure is logged as well as thrown, because one in that cleanup would replace it.
     /// </summary>
     public async Task StopForDisposeAsync()
     {
         lock (_startLock) _disposed = true;
         try
         {
-            await StopListeningAsync();
+            await StopAndWaitAsync();
         }
         catch (Exception ex)
         {

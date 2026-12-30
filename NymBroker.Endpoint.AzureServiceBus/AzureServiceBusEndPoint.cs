@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using NymBroker.Core.Endpoint;
 using NymBroker.Core.Endpoint.HealthCheck;
 using NymBroker.Core.Message;
+using NymBroker.Shared;
 
 namespace NymBroker.Endpoint.AzureServiceBus;
 
@@ -26,7 +27,9 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
     // Held while the endpoint starts, stops or is disposed. Never disposed: a call that waited for the dispose still releases it.
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
-    private ServiceBusProcessor? _processor;
+    private readonly ListenerHandlers _handlers;
+
+    private volatile ServiceBusProcessor? _processor;
     private volatile bool _disposed;   // set while holding _lifecycleLock and _senderLock
     // Makes the check of _disposed and the creation of the sender one step for DisposeAsync.
     private readonly Lock _senderLock = new();
@@ -51,6 +54,7 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
         _settings = settings;
         _deadLetterQueueRetries = settings.ReadDeadLetterQueue ? new DeadLetterQueueRetries() : null;
         _logger = logger;
+        _handlers = new ListenerHandlers(name, logger);
         Mode = mode;
 
         _ownClients = ownsClients ? clients : null;
@@ -140,14 +144,14 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
 
     public async Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
     {
+        if (_handlers.IsCalledByHandler) ThrowIfListening();   // it can't wait for a stop, which waits for it
         await _lifecycleLock.WaitAsync(ct);
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_processor is not null)
-                throw new InvalidOperationException($"Azure Service Bus endpoint '{_name}' is already listening.");
+            ThrowIfListening();
 
-            var processor = CreateProcessor(handler);
+            var processor = CreateProcessor(_handlers.Mark(handler));
             await StartProcessorAsync(processor, ct);
             _processor = processor;
             _logger.LogInformation("Azure Service Bus endpoint '{Name}' listening on '{Entity}'{SubQueue}",
@@ -157,6 +161,12 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
         {
             _lifecycleLock.Release();
         }
+    }
+
+    private void ThrowIfListening()
+    {
+        if (_processor is not null)
+            throw new InvalidOperationException($"Azure Service Bus endpoint '{_name}' is already listening.");
     }
 
     private ServiceBusProcessor CreateProcessor(Func<byte[], CancellationToken, Task<ProcessResult>> handler)
@@ -194,8 +204,11 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
         }
     }
 
-    /// <summary>Stops receiving and waits for in-flight handlers, so no handler runs after this returns.</summary>
-    public async Task StopListeningAsync()
+    /// <summary>Stops receiving and waits for in-flight handlers, so no handler runs after this returns. Called by one of this endpoint's
+    /// handlers it returns after 3 seconds at the latest, and the stop goes on in the background.</summary>
+    public Task StopListeningAsync() => _handlers.StopAsync(StopInTurnAsync);
+
+    private async Task StopInTurnAsync()
     {
         await _lifecycleLock.WaitAsync();
         try

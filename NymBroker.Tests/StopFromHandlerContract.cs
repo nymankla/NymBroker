@@ -69,6 +69,44 @@ internal static class StopFromHandlerContract
         Assert.Equal(1, consumer.Restarts);   // the restart command was settled and not delivered again
     }
 
+    /// <summary>
+    /// The handler of an endpoint's message awaits that endpoint's own stop. Starting it again there must not wait for the stop
+    /// either. The message is settled, and the endpoint can be started again once it has stopped.
+    /// </summary>
+    public static async Task AwaitedStopOfItsOwnEndpoint_ReturnsAndTheEndpointStops(IEndPointEventDriven endpoint)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var returned = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var after = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await endpoint.PostAsync("stop"u8.ToArray(), ct);
+        await endpoint.StartListeningAsync(async (_, _) =>
+        {
+            try
+            {
+                await endpoint.StopListeningAsync().WaitAsync(HangAfter, CancellationToken.None);   // bounded, so a hang fails only this test
+                returned.TrySetResult(await Record.ExceptionAsync(() =>
+                    endpoint.StartListeningAsync(static (_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), CancellationToken.None).WaitAsync(HangAfter, CancellationToken.None)));
+            }
+            catch (TimeoutException ex)
+            {
+                returned.TrySetException(ex);
+            }
+            return ProcessResult.Completed.Instance;
+        }, ct);
+
+        Assert.IsType<InvalidOperationException>(await returned.Task.WaitAsync(Timeout, ct));   // still listening, until the handler has returned
+        await endpoint.StopListeningAsync().WaitAsync(Timeout, ct);   // from outside: waits until the first stop has finished
+
+        await endpoint.StartListeningAsync((message, _) =>
+        {
+            after.TrySetResult(System.Text.Encoding.UTF8.GetString(message));
+            return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
+        }, ct);
+        await endpoint.PostAsync("after"u8.ToArray(), ct);
+        Assert.Equal("after", await after.Task.WaitAsync(Timeout, ct));   // not "stop" once more
+        await endpoint.StopListeningAsync().WaitAsync(Timeout, ct);
+    }
+
     private sealed class RestartingConsumer(Func<CancellationToken, Task> restart) : IConsume<StopCommand>
     {
         private int _restarts;

@@ -106,12 +106,13 @@ internal sealed class LifecycleRequests(Func<CancellationToken, Task> start, Fun
         await handlerStarts.CancelAsync();
     }
 
+    /// <summary>Outside the handler: an endpoint whose stop is called by one of its own handlers does not wait for it, and the broker would count as stopped too early.</summary>
     private Task StopWhenItIsItsTurnAsync()
     {
         Task turn;
         lock (_requests)
             turn = _turn.WaitAsync(CancellationToken.None);
-        return InTurnAsync(turn, stop);
+        return RunOutsideTheMessage(() => InTurnAsync(turn, stop));
     }
 
     /// <summary>
@@ -153,7 +154,7 @@ internal sealed class LifecycleRequests(Func<CancellationToken, Task> start, Fun
         return Task.CompletedTask;
     }
 
-    /// <summary>The new listeners must not belong to the trace of the message whose handler asked for them.</summary>
+    /// <summary>For a start as well: the new listeners must not belong to the trace of the message whose handler asked for them.</summary>
     private static Task RunOutsideTheMessage(Func<Task> work)
     {
         using (ExecutionContext.SuppressFlow())

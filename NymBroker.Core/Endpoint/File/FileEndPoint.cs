@@ -5,6 +5,7 @@ using System.Threading.Channels;
 using NymBroker.Core.Endpoint.HealthCheck;
 using Microsoft.Extensions.Logging;
 using NymBroker.Core.Resilience;
+using NymBroker.Shared;
 
 namespace NymBroker.Core.Endpoint.File;
 
@@ -26,6 +27,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
     private volatile Listener? _listener;
     // Held while the endpoint starts or stops, so they run one at a time, in the order they were called.
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
+    private readonly ListenerHandlers _handlers;
 
     public EndpointMode Mode { get; }
 
@@ -38,6 +40,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         Mode = mode;
         _settings = settings;
         _logger = logger;
+        _handlers = new ListenerHandlers(name, logger);
 
         var basePath = settings.IsAbsolutePath
             ? string.Empty
@@ -176,7 +179,7 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
         try
         {
             ThrowIfListening();
-            await StartAsync(handler, ct);
+            await StartAsync(_handlers.Mark(handler), ct);
         }
         finally
         {
@@ -272,9 +275,12 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
     /// <summary>
     /// Waits for the file being handled, so no handler runs after this returns. Files not read yet stay in the folder for
     /// the next start. After 30 seconds the running handler is cancelled. A handler that ignores that is abandoned after 10
-    /// more seconds: it may still be running, also beside the handler of a later start, but takes no further file.
+    /// more seconds: it may still be running, also beside the handler of a later start, but takes no further file. Called by one of this endpoint's
+    /// handlers it returns after 3 seconds at the latest, and the stop goes on in the background.
     /// </summary>
-    public async Task StopListeningAsync()
+    public Task StopListeningAsync() => _handlers.StopAsync(StopInTurnAsync);
+
+    private async Task StopInTurnAsync()
     {
         await _lifecycleLock.WaitAsync();
         try

@@ -60,7 +60,8 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
     public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
         => _listener.StartListeningAsync(this, handler, ct);
 
-    /// <summary>Stops polling and waits for the loop to finish, so no handler runs after this returns.</summary>
+    /// <summary>Stops polling and waits for the loop to finish, so no handler runs after this returns. Called by one of this endpoint's
+    /// handlers it returns after 3 seconds at the latest, and the stop goes on in the background.</summary>
     public Task StopListeningAsync() => _listener.StopListeningAsync();
 
     public async Task PostAsync(byte[] message, CancellationToken ct = default)

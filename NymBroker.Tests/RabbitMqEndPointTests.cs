@@ -262,6 +262,13 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task StopAwaitedByItsOwnHandler_ReturnsAndTheEndpointStops()
+    {
+        RequireRabbitMq();
+        await StopFromHandlerContract.AwaitedStopOfItsOwnEndpoint_ReturnsAndTheEndpointStops(CreateEndPoint());
+    }
+
+    [Fact]
     public async Task RestartAwaitedByAConsumer_BrokerRunsAgain()
     {
         RequireRabbitMq();

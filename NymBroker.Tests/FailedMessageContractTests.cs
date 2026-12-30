@@ -125,6 +125,15 @@ public abstract class FailedMessageContractTests<TEndPoint> : IAsyncLifetime
     }
 
     [Fact]
+    public async Task StopAwaitedByItsOwnHandler_ReturnsAndTheEndpointStops()
+    {
+        RequireDatabase();
+        var ep = EndPoint();
+        await StopFromHandlerContract.AwaitedStopOfItsOwnEndpoint_ReturnsAndTheEndpointStops(ep);
+        Assert.True((await ep.HealthCheckAsync(Ct)).IsHealthy);   // the loop ended as asked
+    }
+
+    [Fact]
     public async Task RestartAwaitedByAConsumer_BrokerRunsAgain()
     {
         RequireDatabase();
