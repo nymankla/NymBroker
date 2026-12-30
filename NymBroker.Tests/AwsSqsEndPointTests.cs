@@ -243,6 +243,18 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
     }
 
     [Fact]
+    public Task StopListening_WhileDisposing_Succeeds()
+        => OverlappingStopContract.CallWhileDisposing_Succeeds(CreateUnreachable, static ep => ep.StopListeningAsync());
+
+    [Fact]
+    public Task Dispose_TwiceAtOnce_Succeeds()
+        => OverlappingStopContract.CallWhileDisposing_Succeeds(CreateUnreachable, static ep => ep.DisposeAsync().AsTask());
+
+    [Fact]
+    public Task AfterDispose_StopAndDisposeDoNothing_AndStartThrows()
+        => OverlappingStopContract.AfterDispose_StopAndDisposeDoNothing_AndStartThrows(CreateUnreachable());
+
+    [Fact]
     public async Task HealthCheck_UnreachableServer_ReturnsUnhealthyWithoutThrowing()
     {
         var logger = new CapturingLogger<AwsSqsEndPoint>();
@@ -613,6 +625,8 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
     /// <summary>Nothing listens on port 1, so connections fail fast.</summary>
     private static AwsSqsSettings UnreachableSettings()
         => new() { QueueUrl = "http://127.0.0.1:1/000000000000/q", ServiceUrl = "http://127.0.0.1:1", Credentials = LocalCredentials };
+
+    private static AwsSqsEndPoint CreateUnreachable() => new("SqsTest", UnreachableSettings(), new CapturingLogger<AwsSqsEndPoint>());
 
     private static AwsSqsSettings Settings(TestQueue queue, bool byName = false, int waitTimeSeconds = 1, string? messageGroupId = null) => new()
     {

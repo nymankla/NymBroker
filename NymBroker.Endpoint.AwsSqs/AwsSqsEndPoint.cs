@@ -28,11 +28,13 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
     private readonly ILogger<AwsSqsEndPoint> _logger;
     private readonly IAmazonSQS _client;
     private readonly RetryPolicy _receivePolicy;
+    // Held while the endpoint starts, stops or is disposed. Never disposed: a call that waited for the dispose still releases it.
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
     private string? _queueUrl;
     private Listener? _listener;
     private volatile bool _loopFailed;
+    private bool _disposed;   // only used while holding _lifecycleLock
 
     /// <summary>What exists only while the endpoint is listening.</summary>
     private sealed record Listener(CancellationTokenSource Cancellation, Task Loop);
@@ -159,6 +161,7 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
         await _lifecycleLock.WaitAsync(ct);
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (_listener is not null)
                 throw new InvalidOperationException($"AWS SQS endpoint '{_name}' is already listening.");
 
@@ -184,16 +187,22 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
         await _lifecycleLock.WaitAsync();
         try
         {
-            if (_listener is not { } listener) return;
-            listener.Cancellation.Cancel();
-            await listener.Loop;
-            _listener = null;
-            listener.Cancellation.Dispose();
+            await StopListenerAsync();
         }
         finally
         {
             _lifecycleLock.Release();
         }
+    }
+
+    // Must be called while holding _lifecycleLock.
+    private async Task StopListenerAsync()
+    {
+        if (_listener is not { } listener) return;
+        listener.Cancellation.Cancel();
+        await listener.Loop;
+        _listener = null;
+        listener.Cancellation.Dispose();
     }
 
     [Obsolete("Call HealthCheckAsync. HealthCheck blocks the calling thread until the check finishes.")]
@@ -214,9 +223,17 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
 
     public async ValueTask DisposeAsync()
     {
-        await StopListeningAsync();
-        _client.Dispose();
-        _lifecycleLock.Dispose();
+        await _lifecycleLock.WaitAsync();
+        try
+        {
+            _disposed = true;
+            await StopListenerAsync();
+            _client.Dispose();
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
     }
 
     private async Task RunListenerAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken token)
