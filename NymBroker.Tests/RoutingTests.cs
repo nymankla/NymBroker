@@ -557,21 +557,17 @@ public sealed class RoutingTests
     {
         var (broker, _, _) = BuildBroker();
         var count = 0;
-        using var ready = new ManualResetEventSlim(false);
-
+        var ran = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         broker.AddScheduledAction(TimeSpan.FromMilliseconds(50), () =>
         {
-            if (Interlocked.Increment(ref count) >= 1)
-                ready.Set();
+            if (Interlocked.Increment(ref count) == 2)
+                ran.SetResult();
         });
+        await broker.StartAsync(TestContext.Current.CancellationToken);
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await broker.StartAsync(cts.Token);
-
-        Assert.True(ready.Wait(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken));
+        await ran.Task.WaitAsync(TestWait.DefaultTimeout, TestContext.Current.CancellationToken);
 
         await broker.StopAsync(TestContext.Current.CancellationToken);
-        Assert.True(count >= 1);
     }
 
     [Fact]
@@ -579,17 +575,14 @@ public sealed class RoutingTests
     {
         var (broker, _, _) = BuildBroker();
         var count = 0;
-        using var ready = new ManualResetEventSlim(false);
-
+        var ran = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         broker.AddScheduledAction(TimeSpan.FromMilliseconds(50), () =>
         {
-            if (Interlocked.Increment(ref count) >= 1)
-                ready.Set();
+            if (Interlocked.Increment(ref count) == 1)
+                ran.SetResult();
         });
-
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await broker.StartAsync(cts.Token);
-        Assert.True(ready.Wait(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken));
+        await broker.StartAsync(TestContext.Current.CancellationToken);
+        await ran.Task.WaitAsync(TestWait.DefaultTimeout, TestContext.Current.CancellationToken);
 
         await broker.StopAsync(TestContext.Current.CancellationToken);
         var beforeWait = count;
@@ -602,27 +595,25 @@ public sealed class RoutingTests
     public async Task StartAsync_IsIdempotent_ForScheduledActions()
     {
         var (broker, _, _) = BuildBroker();
-        var count = 0;
-        using var ready = new ManualResetEventSlim(false);
-
-        broker.AddScheduledAction(TimeSpan.FromMilliseconds(50), () =>
+        var running = 0;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        broker.AddScheduledAction(TimeSpan.FromMilliseconds(50), async _ =>
         {
-            if (Interlocked.Increment(ref count) >= 1)
-                ready.Set();
+            Interlocked.Increment(ref running);
+            entered.TrySetResult();
+            await release.Task;
         });
+        await broker.StartAsync(TestContext.Current.CancellationToken);
+        await broker.StartAsync(TestContext.Current.CancellationToken);
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await broker.StartAsync(cts.Token);
-        await broker.StartAsync(cts.Token);
-
-        Assert.True(ready.Wait(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken));
-        var beforeWait = count;
-        await Task.Delay(150, TestContext.Current.CancellationToken);
-        var afterWait = count;
-
+        await entered.Task.WaitAsync(TestWait.DefaultTimeout, TestContext.Current.CancellationToken);
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        var runningAtOnce = Volatile.Read(ref running);   // runs of one schedule never overlap, so a second run is a second schedule
+        release.SetResult();
         await broker.StopAsync(TestContext.Current.CancellationToken);
 
-        Assert.InRange(afterWait - beforeWait, 1, 4);
+        Assert.Equal(1, runningAtOnce);
     }
 
     [Fact]

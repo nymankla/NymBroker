@@ -68,9 +68,9 @@ public interface INymBroker
     /// Called from a message handler (a consumer, for example), it returns at once and the broker starts in the background, so a
     /// handler can restart the broker by awaiting <see cref="StopAsync"/> and then this method: the start follows once the
     /// handler has returned and the stop has finished. <paramref name="ct"/> has no effect then, and a failure is logged. A stop from outside a handler, such as the host's
-    /// when the application shuts down, wins: the broker then stays stopped.
+    /// when the application shuts down, wins: the broker then stays stopped. The same applies to a scheduled action.
     /// </remarks>
-    /// <exception cref="InvalidOperationException">Called by a message handler after a stop from outside a handler.</exception>
+    /// <exception cref="InvalidOperationException">Called by a message handler or a scheduled action after a stop from outside them.</exception>
     Task StartAsync(CancellationToken ct = default);
 
     /// <summary>Stops the scheduled actions and the listeners, and waits for the messages being processed.</summary>
@@ -79,6 +79,7 @@ public interface INymBroker
     /// after 3 seconds at the latest, with a logged warning, and the broker finishes stopping once the handler has returned. By
     /// then the handler's cancellation token may be cancelled and endpoints may have stopped, so do all other work before the
     /// call. To stop the application from a handler, call <c>IHostApplicationLifetime.StopApplication()</c> instead.
+    /// The same applies to a scheduled action.
     /// </remarks>
     /// <param name="ct">Not used: the broker always stops, even when the token is already cancelled.</param>
     Task StopAsync(CancellationToken ct = default);

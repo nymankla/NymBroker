@@ -4,8 +4,9 @@ using NymBroker.Core.Endpoint;
 namespace NymBroker.Core.Impl;
 
 /// <summary>
-/// Lets the broker's starts and stops take turns, in the order they are asked for. A message handler can't wait for a turn,
-/// because a stop waits for the running handlers: its stop is waited for only briefly, and its start runs in the background.
+/// Lets the broker's starts and stops take turns, in the order they are asked for. A handler can't wait for a turn, because a
+/// stop waits for the running handlers: its stop is waited for only briefly, and its start runs in the background. A handler
+/// is here the handler of a message or a scheduled action.
 /// </summary>
 /// <param name="start">Starts the broker, if it isn't started. Called in turn.</param>
 /// <param name="stop">Stops the broker, if it is started. Called in turn.</param>
@@ -19,11 +20,11 @@ internal sealed class LifecycleRequests(Func<CancellationToken, Task> start, Fun
     private bool _stoppedFromOutside;
     private CancellationTokenSource _handlerStarts = new();   // replaced by a stop from outside: a start with an older one is skipped
 
-    /// <summary>The received messages being handled. A request made during one comes from its handler.</summary>
-    public ReceivedMessageScope Received { get; } = new();
+    /// <summary>The received messages being handled and the scheduled actions being run. A request made during one comes from a handler.</summary>
+    public HandlerScope Handlers { get; } = new();
 
     /// <summary>
-    /// How long a stop that a message handler asked for is waited for. Shorter than <see cref="ConsumerInvoker.StopGrace"/>, so
+    /// How long a stop that a handler asked for is waited for. Shorter than <see cref="ConsumerInvoker.StopGrace"/>, so
     /// a consumer with a timeout can still finish. Settable for the tests.
     /// </summary>
     public TimeSpan HandlerStopWait { get; set; } = TimeSpan.FromSeconds(3);
@@ -33,7 +34,7 @@ internal sealed class LifecycleRequests(Func<CancellationToken, Task> start, Fun
 
     public Task StartAsync(CancellationToken ct)
     {
-        if (Received.Latest is { } handling) return StartFromHandlerAsync(handling, ct);
+        if (Handlers.Latest is { } handling) return StartFromHandlerAsync(handling, ct);
 
         Task turn;
         CancellationTokenSource handlerStarts;
@@ -72,11 +73,11 @@ internal sealed class LifecycleRequests(Func<CancellationToken, Task> start, Fun
     }
 
     /// <summary>Waits for its turn without a token: a stop is never given up.</summary>
-    public Task StopAsync() => Received.Latest switch
+    public Task StopAsync() => Handlers.Latest switch
     {
         null => StopFromOutsideAsync(),
-        { Ended: true } => StopWhenItIsItsTurnAsync(),   // work the handler left behind: no listener waits for it
-        var handling => StopFromHandlerAsync(handling.Endpoint)
+        { Ended: true } => StopWhenItIsItsTurnAsync(),   // work the handler left behind: no stop waits for it
+        var handling => StopFromHandlerAsync(handling.Caller)
     };
 
     private Task StopFromOutsideAsync()
@@ -101,7 +102,7 @@ internal sealed class LifecycleRequests(Func<CancellationToken, Task> start, Fun
     {
         if (await LoopStopTimeouts.EndsWithinAsync(turn, HandlerStartGrace)) return;
 
-        logger.LogInformation("The stop has waited {Grace} for its turn. If a start that a message handler asked for is still running, it is cancelled now", HandlerStartGrace);
+        logger.LogInformation("The stop has waited {Grace} for its turn. If a start that a message handler or scheduled action asked for is still running, it is cancelled now", HandlerStartGrace);
         await handlerStarts.CancelAsync();
     }
 
@@ -117,12 +118,12 @@ internal sealed class LifecycleRequests(Func<CancellationToken, Task> start, Fun
     /// Returns when the stop has finished, or after <see cref="HandlerStopWait"/> at the latest, so the handler can return and
     /// the stop can finish. It waits at all for a handler that only starts the stop, and whose caller then waits for the task.
     /// </summary>
-    private async Task StopFromHandlerAsync(string endpoint)
+    private async Task StopFromHandlerAsync(string caller)
     {
         var stopping = StopWhenItIsItsTurnAsync();
         if (await LoopStopTimeouts.EndsWithinAsync(stopping, HandlerStopWait)) return;
 
-        logger.LogWarning("StopAsync was called by the handler of a message from '{Endpoint}' and returns before the broker has stopped: if that handler awaits it, the broker can't stop until the handler has returned. The stop goes on in the background. To stop the application from a handler, call IHostApplicationLifetime.StopApplication()", endpoint);
+        logger.LogWarning("StopAsync was called by {Caller} and returns before the broker has stopped: if the caller awaits it, the broker can't stop until the caller has returned. The stop goes on in the background. To stop the application from there, call IHostApplicationLifetime.StopApplication()", caller);
         LogIfItFails(stopping, "stop");
     }
 
@@ -130,7 +131,7 @@ internal sealed class LifecycleRequests(Func<CancellationToken, Task> start, Fun
     /// A handler must not wait for the start, and its token is not used, because the stop before this start usually cancels it.
     /// Work that the handler left behind can do both.
     /// </summary>
-    private Task StartFromHandlerAsync(ReceivedMessageScope.Handling handling, CancellationToken ct)
+    private Task StartFromHandlerAsync(HandlerScope.Handling handling, CancellationToken ct)
     {
         var waiting = handling.Ended ? handling : null;
         if (waiting is null) ct = CancellationToken.None;
@@ -147,7 +148,7 @@ internal sealed class LifecycleRequests(Func<CancellationToken, Task> start, Fun
         if (waiting is not null) return starting;
 
         if (!turn.IsCompleted)
-            logger.LogInformation("StartAsync was called by the handler of a message from '{Endpoint}'. The broker starts in the background once the handler has returned and the stop before it has finished", handling.Endpoint);
+            logger.LogInformation("StartAsync was called by {Caller}. The broker starts in the background once the caller has returned and the stop before it has finished", handling.Caller);
         LogIfItFails(starting, "start");
         return Task.CompletedTask;
     }
@@ -159,14 +160,14 @@ internal sealed class LifecycleRequests(Func<CancellationToken, Task> start, Fun
             return Task.Run(work, CancellationToken.None);
     }
 
-    private static InvalidOperationException StoppedFromOutside(ReceivedMessageScope.Handling handling)
-        => new($"The broker was asked to stop from outside a message handler, so the handler of a message from '{handling.Endpoint}' can't start it.");
+    private static InvalidOperationException StoppedFromOutside(HandlerScope.Handling handling)
+        => new($"The broker was asked to stop from outside a message handler or scheduled action, so {handling.Caller} can't start it.");
 
-    private Task StartWhenItIsItsTurnAsync(Task turn, CancellationTokenSource starts, ReceivedMessageScope.Handling? waiting, CancellationToken ct)
+    private Task StartWhenItIsItsTurnAsync(Task turn, CancellationTokenSource starts, HandlerScope.Handling? waiting, CancellationToken ct)
         => InTurnAsync(turn, () => StartUnlessStoppedAsync(starts, waiting, ct));
 
     /// <param name="waiting">Set when the caller waits for the start, and so has to be told that it is skipped.</param>
-    private async Task StartUnlessStoppedAsync(CancellationTokenSource starts, ReceivedMessageScope.Handling? waiting, CancellationToken ct)
+    private async Task StartUnlessStoppedAsync(CancellationTokenSource starts, HandlerScope.Handling? waiting, CancellationToken ct)
     {
         if (starts == Volatile.Read(ref _handlerStarts))
         {
@@ -176,7 +177,7 @@ internal sealed class LifecycleRequests(Func<CancellationToken, Task> start, Fun
         else if (waiting is not null)
             throw StoppedFromOutside(waiting);
         else
-            logger.LogInformation("The broker does not start as a message handler had asked, because it was then asked to stop");
+            logger.LogInformation("The broker does not start as a message handler or scheduled action had asked, because it was then asked to stop");
     }
 
     private async Task InTurnAsync(Task turn, Func<Task> action)
@@ -187,6 +188,6 @@ internal sealed class LifecycleRequests(Func<CancellationToken, Task> start, Fun
     }
 
     private void LogIfItFails(Task background, string request)
-        => _ = background.ContinueWith(failed => logger.LogError(failed.Exception!.GetBaseException(), "The {Request} that a message handler had asked for failed", request),
+        => _ = background.ContinueWith(failed => logger.LogError(failed.Exception!.GetBaseException(), "The {Request} that a message handler or scheduled action had asked for failed", request),
             CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 }
