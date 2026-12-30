@@ -199,10 +199,16 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
     private async Task StopListenerAsync()
     {
         if (_listener is not { } listener) return;
-        listener.Cancellation.Cancel();
-        await listener.Loop;
-        _listener = null;
-        listener.Cancellation.Dispose();
+        try
+        {
+            listener.Cancellation.Cancel();   // throws when a callback that a handler registered does
+        }
+        finally
+        {
+            await listener.Loop;
+            _listener = null;
+            listener.Cancellation.Dispose();
+        }
     }
 
     [Obsolete("Call HealthCheckAsync. HealthCheck blocks the calling thread until the check finishes.")]
@@ -227,8 +233,8 @@ public sealed class AwsSqsEndPoint : IEndPointEventDriven, IDeferredEndPoint, IA
         try
         {
             _disposed = true;
-            await StopListenerAsync();
-            _client.Dispose();
+            using (_client)   // disposed also when the stop fails
+                await StopListenerAsync();
         }
         finally
         {

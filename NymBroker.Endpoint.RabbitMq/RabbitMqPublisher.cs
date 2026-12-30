@@ -10,7 +10,9 @@ internal sealed class RabbitMqPublisher(string name, RabbitMqSettings settings, 
     private static readonly BasicProperties PersistentMessage = new() { Persistent = true };
     private static readonly BasicProperties TransientMessage = new();
 
+    // Never disposed: a post that waited for the dispose still has to release it.
     private readonly SemaphoreSlim _channelLock = new(1, 1);
+    private readonly CancellationTokenSource _disposing = new();   // never disposed either, it has no timer
     private IConnection? _connection;
     private IChannel? _channel;
 
@@ -22,8 +24,17 @@ internal sealed class RabbitMqPublisher(string name, RabbitMqSettings settings, 
 
     public async ValueTask DisposeAsync()
     {
-        if (_channel is not null) await _channel.DisposeAsync();
-        _channelLock.Dispose();
+        // Ends the attempt of a post that is connecting, which can take a long time, and of those that wait for the lock.
+        await _disposing.CancelAsync();
+        await _channelLock.WaitAsync();
+        try
+        {
+            if (_channel is not null) await _channel.DisposeAsync();
+        }
+        finally
+        {
+            _channelLock.Release();
+        }
     }
 
     public async Task PostAsync(byte[] message, CancellationToken ct = default)
@@ -114,6 +125,20 @@ internal sealed class RabbitMqPublisher(string name, RabbitMqSettings settings, 
     {
         if (_channel?.IsOpen == true) return _channel;
 
+        using var opening = CancellationTokenSource.CreateLinkedTokenSource(ct, _disposing.Token);
+        try
+        {
+            return await OpenChannelOnceAsync(opening.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            ObjectDisposedException.ThrowIf(_disposing.IsCancellationRequested, typeof(RabbitMqEndPoint));
+            throw;
+        }
+    }
+
+    private async Task<IChannel> OpenChannelOnceAsync(CancellationToken ct)
+    {
         await _channelLock.WaitAsync(ct);
         try
         {

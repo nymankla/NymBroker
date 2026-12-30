@@ -9,10 +9,12 @@ namespace NymBroker.Endpoint.AzureServiceBus;
 /// One <see cref="ServiceBusClient"/> per namespace, shared by the Service Bus endpoints the builder registers (#138). A
 /// client holds one AMQP connection and is meant to be a singleton; each endpoint creates its own senders, processors
 /// and receivers on it. Clients are keyed by connection string (as a hash), or by namespace and credential instance.
-/// The container owns this instance and disposes the clients; an endpoint created directly keeps a client of its own.
+/// The container owns this instance and disposes the clients; an endpoint created directly has an instance of its own.
 /// </summary>
-internal sealed class ServiceBusClients : IAsyncDisposable
+/// <param name="create">For the tests; null: a real client.</param>
+internal sealed class ServiceBusClients(Func<AzureServiceBusSettings, ServiceBusClient>? create = null) : IAsyncDisposable
 {
+    private readonly Func<AzureServiceBusSettings, ServiceBusClient> _create = create ?? Create;
     private readonly ConcurrentDictionary<object, Lazy<ServiceBusClient>> _clients = new();
     private readonly Lock _lock = new();
     private bool _disposed;
@@ -28,7 +30,7 @@ internal sealed class ServiceBusClients : IAsyncDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             return _clients.GetOrAdd(Key(settings),
-                static (_, s) => new Lazy<ServiceBusClient>(() => Create(s), LazyThreadSafetyMode.ExecutionAndPublication), settings).Value;
+                (_, s) => new Lazy<ServiceBusClient>(() => _create(s), LazyThreadSafetyMode.ExecutionAndPublication), settings).Value;
         }
     }
 
@@ -44,7 +46,7 @@ internal sealed class ServiceBusClients : IAsyncDisposable
         _clients.Clear();
     }
 
-    internal static ServiceBusClient Create(AzureServiceBusSettings settings)
+    private static ServiceBusClient Create(AzureServiceBusSettings settings)
         => settings.ConnectionString is not null
             ? new ServiceBusClient(settings.ConnectionString)
             : new ServiceBusClient(settings.FullyQualifiedNamespace, settings.Credential);

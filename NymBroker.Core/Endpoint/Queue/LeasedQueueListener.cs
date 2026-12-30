@@ -40,10 +40,20 @@ public abstract class LeasedQueueListener
     private readonly int _maxConcurrentCalls;
     private readonly TimeSpan _lease;
     private Listening? _listening;   // null = not listening
+    private readonly Lock _startLock = new();
 
     /// <summary>What runs between <see cref="Start"/> and the end of <see cref="StopAsync"/>.</summary>
     /// <param name="Cleanup">Completed from the start when the listener deletes no old rows.</param>
-    private sealed record Listening(CancellationTokenSource Stop, Task Loop, Task Cleanup);
+    private sealed record Listening(CancellationTokenSource Stop, Task Loop, Task Cleanup)
+    {
+        private bool _stopRequested;
+
+        /// <summary>
+        /// True for the first stop only. That one cancels <see cref="Stop"/> and disposes it, so an overlapping stop can't
+        /// dispose it before it is cancelled.
+        /// </summary>
+        public bool TryRequestStop() => !Interlocked.Exchange(ref _stopRequested, true);
+    }
 
     /// <param name="endpointName">The endpoint's name, used in log messages.</param>
     /// <param name="settings">Batch size, poll interval, lease and retry limit.</param>
@@ -74,9 +84,16 @@ public abstract class LeasedQueueListener
     public void Start(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        if (_listening is not null)
-            throw new InvalidOperationException($"Endpoint '{EndpointName}' is already listening.");
+        lock (_startLock)
+        {
+            if (_listening is not null)
+                throw new InvalidOperationException($"Endpoint '{EndpointName}' is already listening.");
+            _listening = StartLoops(handler, ct);
+        }
+    }
 
+    private Listening StartLoops(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
+    {
         if (_maxConcurrentCalls > Settings.BatchSize)
             Logger.LogWarning("Endpoint '{Name}' has MaxConcurrentCalls {MaxConcurrentCalls} but BatchSize {BatchSize}: at most {BatchSize} messages are handled at once. Raise BatchSize to use them all",
                 EndpointName, _maxConcurrentCalls, Settings.BatchSize, Settings.BatchSize);
@@ -85,7 +102,7 @@ public abstract class LeasedQueueListener
         var token = stop.Token;
         var keepsEverything = Settings.CompletedRetention == TimeSpan.Zero && Settings.FailedRetention == TimeSpan.Zero;
         var deletesOldRows = Settings.CleanupInterval > TimeSpan.Zero && !keepsEverything;
-        _listening = new Listening(stop,
+        return new Listening(stop,
             Loop: Task.Run(() => RunAsync(handler, token), CancellationToken.None),
             Cleanup: deletesOldRows ? Task.Run(() => RunCleanupAsync(token), CancellationToken.None) : Task.CompletedTask);
     }
@@ -94,8 +111,25 @@ public abstract class LeasedQueueListener
     public async Task StopAsync()
     {
         if (_listening is not { } listening) return;
+        if (!listening.TryRequestStop())
+        {
+            await EndAsync(listening);
+            return;
+        }
 
-        listening.Stop.Cancel();
+        using var stop = listening.Stop;
+        try
+        {
+            stop.Cancel();   // throws when a callback that a handler registered does
+        }
+        finally
+        {
+            await EndAsync(listening);
+        }
+    }
+
+    private async Task EndAsync(Listening listening)
+    {
         try
         {
             await Task.WhenAll(listening.Loop, listening.Cleanup);
@@ -103,8 +137,7 @@ public abstract class LeasedQueueListener
         finally
         {
             // Another stop may have finished first, and the listener may even have started again since.
-            if (Interlocked.CompareExchange(ref _listening, null, listening) == listening)
-                listening.Stop.Dispose();
+            Interlocked.CompareExchange(ref _listening, null, listening);
         }
     }
 

@@ -29,6 +29,30 @@ public sealed class PostgresEndPointTests : IAsyncLifetime
 
     // --- Health check (always runs) ---
 
+    /// <summary>An endpoint that had not used its data source yet created one after the dispose, which nothing disposed.</summary>
+    [Fact]
+    public async Task AfterDispose_NothingCreatesADataSource()
+    {
+        var ep = new PostgresEndPoint("Unreachable",
+            new PostgresSettings { ConnectionString = "Host=127.0.0.1;Port=1;Database=nymbroker;Username=x;Password=x;Timeout=1" }, new CapturingLogger<PostgresEndPoint>());
+        await ep.DisposeAsync();
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => ep.PostAsync("late"u8.ToArray(), TestContext.Current.CancellationToken));
+        Assert.False((await ep.HealthCheckAsync(TestContext.Current.CancellationToken)).IsHealthy);
+    }
+
+    [Fact]
+    public async Task DisposeWhoseStopFails_StillDisposesTheDataSource()
+    {
+        RequirePostgres();
+        var ep = CreateEndPoint();
+        var dataSource = ep.DataSource;
+
+        await OverlappingStopContract.StopThatFails_StillWaitsForTheHandler(ep, static ep => ep.DisposeAsync().AsTask());
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => dataSource.OpenConnectionAsync(TestContext.Current.CancellationToken).AsTask());
+    }
+
     [Fact]
     public async Task HealthCheck_UnreachableServer_ReturnsUnhealthyWithoutThrowing()
     {

@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.Extensions.Logging;
 using NymBroker.Core.Endpoint.Memory;
 using NymBroker.Core.Endpoint;
 
@@ -27,6 +28,57 @@ public sealed class MemoryEndPointAdditionalTests
         await foreach (var item in ep.ReadAsync(TestContext.Current.CancellationToken)) items.Add(item);
         Assert.Empty(items);
     }
+
+    [Fact]
+    public Task StartsAtOnce_OnlyOneSucceeds()
+        => OverlappingStopContract.StartsAtOnce_OnlyOneSucceeds(static () => new MemoryQueueEndPoint("start-test"));
+
+    [Fact]
+    public async Task StopCalledWhileAStartWaits_StopsThatListener()
+    {
+        var logger = new BlockingLogger();
+        var ep = new MemoryQueueEndPoint("stop-test", logger: logger);
+        await ep.PostDeferredAsync("later"u8.ToArray(), DateTimeOffset.UtcNow.AddHours(1), TestContext.Current.CancellationToken);
+
+        // The first stop holds the lock while it logs the message it drops, so the start and the second stop have to wait.
+        var firstStop = Task.Run(ep.StopListeningAsync, TestContext.Current.CancellationToken);
+        await logger.Blocked.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var start = ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), TestContext.Current.CancellationToken);
+        var secondStop = ep.StopListeningAsync();
+        logger.Release.Set();
+        await Task.WhenAll(firstStop, start, secondStop).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        // Stopped, so it can be started; it would throw if the second stop had missed the listener.
+        await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), TestContext.Current.CancellationToken);
+        await ep.StopListeningAsync();
+    }
+
+    /// <summary>Holds up whoever logs a warning until it is released.</summary>
+    private sealed class BlockingLogger : ILogger<MemoryQueueEndPoint>
+    {
+        public TaskCompletionSource Blocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ManualResetEventSlim Release { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel != LogLevel.Warning) return;
+            Blocked.TrySetResult();
+            Release.Wait(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    [Fact]
+    public Task RestartAfterOneOfTwoStops_KeepsTheNewListener()
+        => OverlappingStopContract.RestartAfterOneOfTwoStops_KeepsTheNewListener(static () =>
+        {
+            var ep = new MemoryQueueEndPoint("stop-test");
+            // A message that waits for its time makes the first stop take longer than the second.
+            ep.PostDeferredAsync("later"u8.ToArray(), DateTimeOffset.UtcNow.AddHours(1), TestContext.Current.CancellationToken);
+            return ep;
+        });
 
     [Fact]
     public async Task PostAsync_And_ReadAsync_MultipleMessages_PreservesOrder()

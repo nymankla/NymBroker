@@ -60,10 +60,7 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
     public bool UsesNativeDeadLetter => _settings.UseNativeDeadLetter;
 
     public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
-    {
-        _listener.Start(handler, ct);
-        return Task.CompletedTask;
-    }
+        => _listener.StartListeningAsync(this, handler, ct);
 
     /// <summary>Stops polling and waits for the loop to finish, so no handler runs after this returns.</summary>
     public Task StopListeningAsync() => _listener.StopListeningAsync();
@@ -132,7 +129,7 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
     public Task<IHealthCheckResult> HealthCheckAsync(CancellationToken cancellationToken = default)
         => _listener.SelectOneAsync("MySQL", async ct => await OpenConnectionAsync(ct), cancellationToken);
 
-    public async ValueTask DisposeAsync() => await StopListeningAsync();
+    public async ValueTask DisposeAsync() => await _listener.StopForDisposeAsync();
 
     private async Task<IReadOnlyList<QueueMessage>> FinalizeAndClaimAsync(IReadOnlyList<QueueMessageOutcome> outcomes, CancellationToken ct)
     {

@@ -1,5 +1,6 @@
 using System.Text;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NymBroker.Endpoint.Sqlite;
 using NymBroker.Core.Endpoint;
@@ -219,6 +220,95 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
         var result = (await _ep.HealthCheckAsync(TestContext.Current.CancellationToken));
         Assert.True(result.IsHealthy);
     }
+
+    /// <summary>The second dispose returned at once, while the handler was still running.</summary>
+    [Fact]
+    public async Task Dispose_WhileDisposing_WaitsForTheHandler()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var ep = new SqliteEndPoint("two-disposes",
+            new SqliteSettings { ConnectionString = "Data Source=:memory:", AutoCreateTable = true, PollInterval = TimeSpan.Zero },
+            NullLogger<SqliteEndPoint>.Instance);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await ep.StartListeningAsync(async (_, _) =>
+        {
+            started.TrySetResult();
+            await release.Task;
+            return ProcessResult.Completed.Instance;
+        }, ct);
+        await ep.PostAsync("{}"u8.ToArray(), ct);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
+
+        var first = ep.DisposeAsync().AsTask();
+        var second = ep.DisposeAsync().AsTask();
+        await Task.WhenAny(first, second, Task.Delay(200, ct));
+        Assert.False(first.IsCompleted);
+        Assert.False(second.IsCompleted);
+
+        release.SetResult();
+        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(15), ct);
+        Assert.False((await ep.HealthCheckAsync(ct)).IsHealthy);
+    }
+
+    /// <summary>
+    /// Posts that overlap the dispose are stored, or throw <see cref="ObjectDisposedException"/>. They used the connection
+    /// while it was being closed, opened a new one that nothing closed, or were stored and threw.
+    /// </summary>
+    [Fact]
+    public async Task PostsWhileDisposing_AreStoredOrThrow()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(Path.GetTempPath(), $"nb_dispose_{Guid.NewGuid():N}.db");
+        SqliteEndPoint Create() => new("dispose-race", new SqliteSettings { ConnectionString = $"Data Source={file};Pooling=False", AutoCreateTable = true },
+            NullLogger<SqliteEndPoint>.Instance);
+        try
+        {
+            var stored = 0;
+            for (var round = 0; round < 30; round++)
+            {
+                var ep = Create();
+                using var together = new Barrier(5);
+                var posts = Enumerable.Range(0, 4).Select(_ => Task.Factory.StartNew(async () =>
+                {
+                    together.SignalAndWait(ct);
+                    return await Record.ExceptionAsync(() => ep.PostAsync("{}"u8.ToArray(), ct));
+                }, ct, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap()).ToArray();
+                together.SignalAndWait(ct);
+                await ep.DisposeAsync();
+
+                var failures = await Task.WhenAll(posts);
+                Assert.All(failures.Where(static f => f is not null), static f => Assert.IsType<ObjectDisposedException>(f));
+                stored += failures.Count(static f => f is null);
+            }
+
+            await using var after = Create();
+            Assert.Equal(stored, (await after.GetCountsAsync(ct)).Pending);
+        }
+        finally
+        {
+            // Fails on Windows when a connection was left open.
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task DisposeWhoseStopFails_StillClosesTheConnection()
+    {
+        var logger = new CapturingLogger<SqliteEndPoint>();
+        var ep = new SqliteEndPoint("failing-dispose",
+            new SqliteSettings { ConnectionString = "Data Source=:memory:", AutoCreateTable = true, PollInterval = TimeSpan.Zero }, logger);
+
+        await OverlappingStopContract.StopThatFails_StillWaitsForTheHandler(ep, static ep => ep.DisposeAsync().AsTask());
+
+        Assert.Contains(logger.Entries, static e => e.Level == LogLevel.Error && e.Exception is not null);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => ep.PostAsync("late"u8.ToArray(), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public Task StartsAtOnce_OnlyOneSucceeds()
+        => OverlappingStopContract.StartsAtOnce_OnlyOneSucceeds(static () => new SqliteEndPoint("start-test",
+            new SqliteSettings { ConnectionString = "Data Source=:memory:", AutoCreateTable = true }, NullLogger<SqliteEndPoint>.Instance));
 
     [Fact]
     public async Task StartListeningAsync_DeliversMessages()
