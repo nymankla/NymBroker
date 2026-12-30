@@ -23,9 +23,11 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
     private readonly bool _ownsClient;
     private readonly Lazy<ServiceBusSender> _sender;
     private readonly DeadLetterQueueRetries? _deadLetterQueueRetries;
+    // Held while the endpoint starts, stops or is disposed. Never disposed: a call that waited for the dispose still releases it.
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
     private ServiceBusProcessor? _processor;
+    private bool _disposed;   // only used while holding _lifecycleLock
 
     /// <summary>Creates the endpoint with a <see cref="ServiceBusClient"/> (one AMQP connection) of its own.</summary>
     public AzureServiceBusEndPoint(string name, AzureServiceBusSettings settings, ILogger<AzureServiceBusEndPoint> logger,
@@ -125,6 +127,7 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
         await _lifecycleLock.WaitAsync(ct);
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (_processor is not null)
                 throw new InvalidOperationException($"Azure Service Bus endpoint '{_name}' is already listening.");
 
@@ -181,20 +184,26 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
         await _lifecycleLock.WaitAsync();
         try
         {
-            if (_processor is null) return;
-            try
-            {
-                await _processor.StopProcessingAsync();
-            }
-            finally
-            {
-                await _processor.DisposeAsync();
-                _processor = null;
-            }
+            await StopProcessorAsync();
         }
         finally
         {
             _lifecycleLock.Release();
+        }
+    }
+
+    // Must be called while holding _lifecycleLock.
+    private async Task StopProcessorAsync()
+    {
+        if (_processor is null) return;
+        try
+        {
+            await _processor.StopProcessingAsync();
+        }
+        finally
+        {
+            await _processor.DisposeAsync();
+            _processor = null;
         }
     }
 
@@ -211,12 +220,20 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
 
     public async ValueTask DisposeAsync()
     {
-        await StopListeningAsync();
-        if (_sender.IsValueCreated)
-            await _sender.Value.DisposeAsync();
-        if (_ownsClient && _client.IsValueCreated)
-            await _client.Value.DisposeAsync();
-        _lifecycleLock.Dispose();
+        await _lifecycleLock.WaitAsync();
+        try
+        {
+            _disposed = true;
+            await StopProcessorAsync();
+            if (_sender.IsValueCreated)
+                await _sender.Value.DisposeAsync();
+            if (_ownsClient && _client.IsValueCreated)
+                await _client.Value.DisposeAsync();
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
     }
 
     private Task SettleAsync(ProcessResult result, ProcessMessageEventArgs args)

@@ -178,6 +178,18 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
     }
 
     [Fact]
+    public Task StopListening_WhileDisposing_Succeeds()
+        => OverlappingStopContract.CallWhileDisposing_Succeeds(CreateUnreachable, static ep => ep.StopListeningAsync());
+
+    [Fact]
+    public Task Dispose_TwiceAtOnce_Succeeds()
+        => OverlappingStopContract.CallWhileDisposing_Succeeds(CreateUnreachable, static ep => ep.DisposeAsync().AsTask());
+
+    [Fact]
+    public Task AfterDispose_StopAndDisposeDoNothing_AndStartThrows()
+        => OverlappingStopContract.AfterDispose_StopAndDisposeDoNothing_AndStartThrows(CreateUnreachable());
+
+    [Fact]
     public async Task HealthCheck_UnreachableNamespace_ReturnsUnhealthyWithoutThrowing()
     {
         var logger = new CapturingLogger<AzureServiceBusEndPoint>();
@@ -625,6 +637,9 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
     /// <summary>Nothing listens on port 1, so connections fail fast.</summary>
     private const string UnreachableConnectionString =
         "Endpoint=sb://127.0.0.1:1;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;";
+
+    private static AzureServiceBusEndPoint CreateUnreachable()
+        => new("SbTest", new AzureServiceBusSettings { ConnectionString = UnreachableConnectionString, QueueName = "q" }, new CapturingLogger<AzureServiceBusEndPoint>());
 
     private static void RequireServiceBus()
         => Assert.SkipUnless(!string.IsNullOrWhiteSpace(ConnectionString),
