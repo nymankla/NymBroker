@@ -64,6 +64,13 @@ public interface INymBroker
     /// <param name="ct">
     /// Cancels the start itself. It has no effect once the broker has started: stop it with <see cref="StopAsync"/>.
     /// </param>
+    /// <remarks>
+    /// Called from a message handler (a consumer, for example), it returns at once and the broker starts in the background, so a
+    /// handler can restart the broker by awaiting <see cref="StopAsync"/> and then this method: the start follows once the
+    /// handler has returned and the stop has finished. <paramref name="ct"/> has no effect then, and a failure is logged. A stop from outside a handler, such as the host's
+    /// when the application shuts down, wins: the broker then stays stopped.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Called by a message handler after a stop from outside a handler.</exception>
     Task StartAsync(CancellationToken ct = default);
 
     /// <summary>Stops the scheduled actions and the listeners, and waits for the messages being processed.</summary>
