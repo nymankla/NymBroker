@@ -44,6 +44,41 @@ internal static class OverlappingStopContract
         await Assert.ThrowsAsync<ObjectDisposedException>(() => ep.StartListeningAsync(Complete, Ct));
     }
 
+    /// <summary>
+    /// Two stops overlap, and the endpoint is started again as soon as one of them has returned. The other must leave that
+    /// listener running, and must not lose track of it: it could never be stopped then.
+    /// </summary>
+    public static Task RestartAfterOneOfTwoStops_KeepsTheNewListener(Func<IEndPointEventDriven> create)
+    {
+        return Task.WhenAll(Enumerable.Range(0, Rounds).Select(i => Task.Run(() => RoundAsync(awaitFirst: i % 2 == 0), Ct)));
+
+        async Task RoundAsync(bool awaitFirst)
+        {
+            var ep = create();
+            for (var i = 0; i < 20; i++)
+            {
+                await ep.StartListeningAsync(Complete, Ct);
+                var first = ep.StopListeningAsync();
+                var second = ep.StopListeningAsync();
+
+                await (awaitFirst ? first : second).WaitAsync(Timeout, Ct);
+                var handled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                await ep.StartListeningAsync((_, _) =>
+                {
+                    handled.TrySetResult();
+                    return Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
+                }, Ct);
+                await Task.WhenAll(first, second).WaitAsync(Timeout, Ct);
+
+                await ep.PostAsync("after the restart"u8.ToArray(), Ct);
+                await handled.Task.WaitAsync(Timeout, Ct);
+                // The endpoint still knows its listener, so a stop will reach it.
+                await Assert.ThrowsAsync<InvalidOperationException>(() => ep.StartListeningAsync(Complete, Ct));
+                await ep.StopListeningAsync().WaitAsync(Timeout, Ct);
+            }
+        }
+    }
+
     private static Task<ProcessResult> Complete(byte[] message, CancellationToken ct)
         => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance);
 }

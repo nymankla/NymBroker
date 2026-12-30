@@ -29,6 +29,16 @@ public sealed class MemoryEndPointAdditionalTests
     }
 
     [Fact]
+    public Task RestartAfterOneOfTwoStops_KeepsTheNewListener()
+        => OverlappingStopContract.RestartAfterOneOfTwoStops_KeepsTheNewListener(static () =>
+        {
+            var ep = new MemoryQueueEndPoint("stop-test");
+            // A message that waits for its time makes the first stop take longer than the second.
+            ep.PostDeferredAsync("later"u8.ToArray(), DateTimeOffset.UtcNow.AddHours(1), TestContext.Current.CancellationToken);
+            return ep;
+        });
+
+    [Fact]
     public async Task PostAsync_And_ReadAsync_MultipleMessages_PreservesOrder()
     {
         var ep = new MemoryQueueEndPoint("order-test");

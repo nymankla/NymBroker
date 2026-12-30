@@ -172,4 +172,12 @@ public sealed class FileEndPointQueueTests : IDisposable
         Assert.Empty(Directory.GetFiles(_folder));
         Assert.Empty(_logger.Entries);
     }
+
+    [Fact]
+    public Task RestartAfterOneOfTwoStops_KeepsTheNewListener()
+        => OverlappingStopContract.RestartAfterOneOfTwoStops_KeepsTheNewListener(() =>
+        {
+            var folder = Path.Combine(_folder, Guid.NewGuid().ToString("N"));
+            return new FileEndPoint("Files", new FileSettings { ReadPath = folder, PostPath = folder, IsAbsolutePath = true, PollInterval = TimeSpan.FromMilliseconds(50) }, _logger);
+        });
 }

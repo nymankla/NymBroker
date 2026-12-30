@@ -24,7 +24,9 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
     private readonly DirectoryInfo _postDir;
     private readonly RetryPolicy _fileReadyPolicy;
     private readonly string _name;
-    private Listener? _listener;
+    private volatile Listener? _listener;
+    // One stop at a time: another one waits for it, then finds its listener stopped.
+    private readonly SemaphoreSlim _stopLock = new(1, 1);
 
     public EndpointMode Mode { get; }
 
@@ -264,6 +266,22 @@ public sealed class FileEndPoint : IEndPointEventDriven, IDeferredEndPoint
     {
         if (_listener is not { } listener) return;
 
+        await _stopLock.WaitAsync();
+        try
+        {
+            // Not if the endpoint has started again since: this stop asked for the listener before that to end.
+            if (ReferenceEquals(_listener, listener))
+                await StopAsync(listener);
+        }
+        finally
+        {
+            _stopLock.Release();
+        }
+    }
+
+    // Must be called while holding _stopLock.
+    private async Task StopAsync(Listener listener)
+    {
         listener.StopQueueing();
         await listener.StopReadingAsync();
         await listener.Poll;

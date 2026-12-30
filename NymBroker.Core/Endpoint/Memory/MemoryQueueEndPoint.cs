@@ -25,7 +25,10 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
     private readonly DeferredQueue<DeferredMessage> _deferred;
     private volatile bool _stopped;
     private Channel<byte[]> _channel;
-    private Listener? _listener;
+    private volatile Listener? _listener;
+    // Held while the endpoint starts or stops. A stop also closes the channel of an endpoint that is not listening, so
+    // it must not run beside a start, which opens a new one.
+    private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
     public EndpointMode Mode { get; }
 
@@ -88,11 +91,30 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
 
     /// <summary>Starts reading on the thread pool and returns. After a stop, listening again takes up where it left off.</summary>
     /// <exception cref="InvalidOperationException">The endpoint is already listening.</exception>
-    public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
+    public async Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
+    {
+        ThrowIfListening();   // at once, also while a stop waits for the running handler
+        await _lifecycleLock.WaitAsync(CancellationToken.None);
+        try
+        {
+            ThrowIfListening();
+            Start(handler, ct);
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+    }
+
+    private void ThrowIfListening()
     {
         if (_listener is not null)
             throw new InvalidOperationException($"Memory endpoint '{_name}' is already listening.");
+    }
 
+    // Must be called while holding _lifecycleLock.
+    private void Start(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
+    {
         if (_stopped)
             Reopen();
 
@@ -100,7 +122,6 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
         var token = cancellation.Token;
         var reader = _channel.Reader;
         _listener = new Listener(cancellation, Task.Run(() => RunListenerAsync(handler, reader, token), CancellationToken.None));
-        return Task.CompletedTask;
     }
 
     // Messages left over from a stop without a listener move along; none are lost.
@@ -145,12 +166,29 @@ public sealed class MemoryQueueEndPoint : IEndPointEventDriven, IDeferredEndPoin
     /// </summary>
     public async Task StopListeningAsync()
     {
+        var listener = _listener;
+        await _lifecycleLock.WaitAsync();
+        try
+        {
+            // Not if the endpoint has started again since: this stop asked for the listener before that to end.
+            if (ReferenceEquals(_listener, listener))
+                await StopAsync(listener);
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+    }
+
+    // Must be called while holding _lifecycleLock.
+    private async Task StopAsync(Listener? listener)
+    {
         _stopped = true;
         if (!await _deferred.StopAsync(DeferredStopTimeout))
             _logger.LogWarning("Memory endpoint '{Name}' was still queueing a deferred message {Timeout} after it began to stop", _name, DeferredStopTimeout);
         _channel.Writer.TryComplete();
 
-        if (_listener is not { } listener) return;
+        if (listener is null) return;   // never started, or stopped already
 
         try
         {
