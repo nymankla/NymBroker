@@ -46,13 +46,10 @@ internal class QueueTableListener(string endpointName, ILeasedQueueSettings sett
         try
         {
             await StopAsync();
-            _state = LoopState.Expected;
         }
-        catch
+        finally
         {
-            // Only from Stopping: another stop may have ended the listener cleanly meanwhile.
-            Interlocked.CompareExchange(ref _state, LoopState.EndedUnexpectedly, LoopState.Stopping);
-            throw;
+            _state = LoopState.Expected;   // also when it throws: it has ended the loop by then
         }
     }
 

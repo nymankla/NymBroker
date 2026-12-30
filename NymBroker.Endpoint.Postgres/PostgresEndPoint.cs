@@ -37,7 +37,10 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
     private readonly Lazy<NpgsqlDataSource> _dataSource;
     // False when the data source was passed in (the builder's shared one, or the application's): its owner disposes it.
     private readonly bool _ownsDataSource;
-    private volatile bool _disposed;
+    // Makes a check of the two flags and what depends on it one step for DisposeAsync.
+    private readonly Lock _disposeLock = new();
+    private bool _disposing;   // no more starts
+    private bool _disposed;    // no more connections
 
     public EndpointMode Mode { get; }
 
@@ -88,7 +91,11 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
 
     public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
     {
-        _listener.Start(handler, ct);
+        lock (_disposeLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposing, this);
+            _listener.Start(handler, ct);
+        }
         return Task.CompletedTask;
     }
 
@@ -144,13 +151,14 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
 
     public async ValueTask DisposeAsync()
     {
+        lock (_disposeLock) _disposing = true;
         try
         {
             await StopListeningAsync();
         }
         finally
         {
-            _disposed = true;   // after the stop: a handler that it waits for may still post
+            lock (_disposeLock) _disposed = true;   // after the stop: a handler that it waits for may still post
             if (_ownsDataSource && _dataSource.IsValueCreated)
                 await _dataSource.Value.DisposeAsync();
         }
@@ -277,8 +285,13 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
     /// <summary>Throws once disposed, before it creates a data source that nothing would dispose.</summary>
     private Task<NpgsqlConnection> OpenConnectionAsync(CancellationToken ct)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        return _schema.OpenAsync(_dataSource.Value.CreateConnection(), ct);
+        NpgsqlDataSource dataSource;
+        lock (_disposeLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            dataSource = _dataSource.Value;   // creating it doesn't connect
+        }
+        return _schema.OpenAsync(dataSource.CreateConnection(), ct);
     }
 
     /// <summary>The data source this endpoint opens its connections from (tests check it is the shared one).</summary>

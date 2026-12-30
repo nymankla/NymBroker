@@ -66,6 +66,21 @@ public abstract class FailedMessageContractTests<TEndPoint> : IAsyncLifetime
         Assert.True((await ep.HealthCheckAsync(Ct)).IsHealthy);
     }
 
+    /// <summary>Not about failed messages either. A stop that throws has still ended the listener, as asked.</summary>
+    [Fact]
+    public async Task HealthCheck_WhenRestartedAfterAStopThatFailed_IsHealthy()
+    {
+        RequireDatabase();
+        var ep = EndPoint();
+        await OverlappingStopContract.StopThatFails_StillWaitsForTheHandler(ep, static ep => ep.StopListeningAsync());
+        Assert.True((await ep.HealthCheckAsync(Ct)).IsHealthy);
+
+        await ep.StartListeningAsync((_, _) => Task.FromResult<ProcessResult>(ProcessResult.Completed.Instance), Ct);
+
+        Assert.True((await ep.HealthCheckAsync(Ct)).IsHealthy);
+        await ep.StopListeningAsync();
+    }
+
     /// <summary>Not about failed messages either: every database must let instances create the table at the same time.</summary>
     [Fact]
     public async Task InstancesStartingTogether_CreateOneTable()

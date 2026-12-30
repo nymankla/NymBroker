@@ -44,7 +44,16 @@ public abstract class LeasedQueueListener
 
     /// <summary>What runs between <see cref="Start"/> and the end of <see cref="StopAsync"/>.</summary>
     /// <param name="Cleanup">Completed from the start when the listener deletes no old rows.</param>
-    private sealed record Listening(CancellationTokenSource Stop, Task Loop, Task Cleanup);
+    private sealed record Listening(CancellationTokenSource Stop, Task Loop, Task Cleanup)
+    {
+        private bool _stopRequested;
+
+        /// <summary>
+        /// True for the first stop only. That one cancels <see cref="Stop"/> and disposes it, so an overlapping stop can't
+        /// dispose it before it is cancelled.
+        /// </summary>
+        public bool TryRequestStop() => !Interlocked.Exchange(ref _stopRequested, true);
+    }
 
     /// <param name="endpointName">The endpoint's name, used in log messages.</param>
     /// <param name="settings">Batch size, poll interval, lease and retry limit.</param>
@@ -102,10 +111,16 @@ public abstract class LeasedQueueListener
     public async Task StopAsync()
     {
         if (_listening is not { } listening) return;
+        if (!listening.TryRequestStop())
+        {
+            await EndAsync(listening);
+            return;
+        }
 
+        using var stop = listening.Stop;
         try
         {
-            listening.Stop.Cancel();   // throws when a callback that a handler registered does
+            stop.Cancel();   // throws when a callback that a handler registered does
         }
         finally
         {
@@ -122,8 +137,7 @@ public abstract class LeasedQueueListener
         finally
         {
             // Another stop may have finished first, and the listener may even have started again since.
-            if (Interlocked.CompareExchange(ref _listening, null, listening) == listening)
-                listening.Stop.Dispose();
+            Interlocked.CompareExchange(ref _listening, null, listening);
         }
     }
 

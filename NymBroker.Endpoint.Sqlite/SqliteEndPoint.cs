@@ -23,11 +23,14 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
     private readonly SqliteSettings _settings;
     private readonly SqliteQueueSchema _schema;
     // Serializes all DB operations — ensures single-connection SQLite is never accessed concurrently.
+    // Never disposed: a post that waited for the dispose still releases it.
     private readonly SemaphoreSlim _dbLock = new(1, 1);
     private SqliteConnection? _connection;
     private SqlitePreparedCommands? _commands;
     private readonly QueueTableListener _listener;
-    private bool _disposed;
+    private readonly Lock _disposeLock = new();
+    private bool _disposed;   // guarded by _disposeLock: no more starts
+    private bool _closed;     // guarded by _dbLock: no more connections
 
     public EndpointMode Mode { get; }
 
@@ -51,7 +54,11 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
 
     public Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct)
     {
-        _listener.Start(handler, ct);
+        lock (_disposeLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _listener.Start(handler, ct);
+        }
         return Task.CompletedTask;
     }
 
@@ -180,8 +187,11 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-        _disposed = true;
+        lock (_disposeLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+        }
 
         try
         {
@@ -193,16 +203,25 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
         }
     }
 
+    // After the stop: a handler that it waits for may still post.
     private async Task CloseConnectionAsync()
     {
-        _commands?.Dispose();
-        _commands = null;
-        if (_connection is not null)
+        await _dbLock.WaitAsync();
+        try
         {
-            await _connection.DisposeAsync();
-            _connection = null;
+            _closed = true;
+            _commands?.Dispose();
+            _commands = null;
+            if (_connection is not null)
+            {
+                await _connection.DisposeAsync();
+                _connection = null;
+            }
         }
-        _dbLock.Dispose();
+        finally
+        {
+            _dbLock.Release();
+        }
     }
 
     // ── Data access ─────────────────────────────────────────────────────────
@@ -354,6 +373,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
     // Must be called while holding _dbLock.
     private async Task<(SqliteConnection Connection, SqlitePreparedCommands Commands)> EnsureConnectionAsync(CancellationToken ct)
     {
+        ObjectDisposedException.ThrowIf(_closed, this);
         if (_connection is not null && _commands is not null) return (_connection, _commands);
 
         var conn = await _schema.OpenAsync(new SqliteConnection(_settings.ConnectionString), ct);

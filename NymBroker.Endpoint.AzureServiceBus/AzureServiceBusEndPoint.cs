@@ -27,7 +27,9 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
     private ServiceBusProcessor? _processor;
-    private volatile bool _disposed;   // set while holding _lifecycleLock
+    private volatile bool _disposed;   // set while holding _lifecycleLock and _senderLock
+    // Makes the check of _disposed and the creation of the sender one step for DisposeAsync.
+    private readonly Lock _senderLock = new();
 
     /// <summary>Creates the endpoint with a <see cref="ServiceBusClient"/> (one AMQP connection) of its own.</summary>
     public AzureServiceBusEndPoint(string name, AzureServiceBusSettings settings, ILogger<AzureServiceBusEndPoint> logger,
@@ -66,8 +68,11 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
     {
         get
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            return _sender.Value;
+            lock (_senderLock)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                return _sender.Value;   // creating it doesn't connect
+            }
         }
     }
 
@@ -258,7 +263,7 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
     // Called after the stop: a handler that it waits for may still post.
     private async Task DisposeClientAsync()
     {
-        _disposed = true;
+        lock (_senderLock) _disposed = true;
         await using var clients = _ownClients;   // also when disposing the sender fails
         if (_sender.IsValueCreated)
             await _sender.Value.DisposeAsync();
@@ -343,7 +348,7 @@ public sealed class AzureServiceBusEndPoint : IEndPointEventDriven, IDeferredEnd
         }
 
         // Send-only topic endpoint: opening the sender link proves the namespace and topic are reachable.
-        using var batch = await _sender.Value.CreateMessageBatchAsync(ct);
+        using var batch = await Sender.CreateMessageBatchAsync(ct);
     }
 
     private string RequireSubscription()

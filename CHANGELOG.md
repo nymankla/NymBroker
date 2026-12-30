@@ -14,7 +14,9 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 - A RabbitMQ endpoint that was started while `DisposeAsync` waited for another stop kept its listener running after the dispose, and it could no longer be stopped. Starting an endpoint that is being disposed, or has been, now throws an `ObjectDisposedException`.
 - When a cancellation callback that a message handler had registered threw while a SQL, RabbitMQ or SQS endpoint was stopping, the stop threw at once without waiting for the handler. It now waits, settles the message, and then throws.
 - `RabbitMqEndPoint`, `AwsSqsEndPoint`, `AzureServiceBusEndPoint`, `SqliteEndPoint` and `PostgresEndPoint` left their connection open when stopping failed during `DisposeAsync`. The connection is now closed, and the failure is still thrown.
-- A post on a RabbitMQ endpoint that overlapped `DisposeAsync` could leave its channel open on the shared connection.
+- A SQL endpoint whose stop threw in this way was reported as unhealthy ("listener stopped unexpectedly"), also after it had been started again.
+- A post that overlapped `DisposeAsync` could leave something open: its channel on a RabbitMQ endpoint, its sender on an Azure Service Bus endpoint, or its connection on a SQLite or PostgreSQL endpoint. On SQLite, the post could also throw although the message was stored.
+- `SqliteEndPoint` and `PostgresEndPoint` could be started after they had been disposed, and the listener then logged an error at every poll. `StartListeningAsync` now throws an `ObjectDisposedException`.
 - Two starts of a Memory, File, RabbitMQ or SQL endpoint at the same time could both succeed, and one of the listeners could then never be stopped. The second now throws.
 - An `AzureServiceBusEndPoint` or `PostgresEndPoint` that had not used its connection before it was disposed opened one for a later post or health check, and nothing closed it. The post now throws an `ObjectDisposedException`, and the health check reports the endpoint as unhealthy.
 

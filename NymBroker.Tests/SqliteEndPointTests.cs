@@ -221,13 +221,49 @@ public sealed class SqliteEndPointTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task StopThatFails_StillWaitsForTheHandler()
-    {
-        await using var ep = new SqliteEndPoint("failing-stop",
-            new SqliteSettings { ConnectionString = "Data Source=:memory:", AutoCreateTable = true, PollInterval = TimeSpan.Zero },
-            NullLogger<SqliteEndPoint>.Instance);
+    public Task AfterDispose_StopAndDisposeDoNothing_AndStartThrows()
+        => OverlappingStopContract.AfterDispose_StopAndDisposeDoNothing_AndStartThrows(new SqliteEndPoint("disposed",
+            new SqliteSettings { ConnectionString = "Data Source=:memory:", AutoCreateTable = true }, NullLogger<SqliteEndPoint>.Instance));
 
-        await OverlappingStopContract.StopThatFails_StillWaitsForTheHandler(ep, static ep => ep.StopListeningAsync());
+    /// <summary>
+    /// Posts that overlap the dispose are stored, or throw <see cref="ObjectDisposedException"/>. They used the connection
+    /// while it was being closed, opened a new one that nothing closed, or were stored and threw.
+    /// </summary>
+    [Fact]
+    public async Task PostsWhileDisposing_AreStoredOrThrow()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(Path.GetTempPath(), $"nb_dispose_{Guid.NewGuid():N}.db");
+        SqliteEndPoint Create() => new("dispose-race", new SqliteSettings { ConnectionString = $"Data Source={file};Pooling=False", AutoCreateTable = true },
+            NullLogger<SqliteEndPoint>.Instance);
+        try
+        {
+            var stored = 0;
+            for (var round = 0; round < 30; round++)
+            {
+                var ep = Create();
+                using var together = new Barrier(5);
+                var posts = Enumerable.Range(0, 4).Select(_ => Task.Factory.StartNew(async () =>
+                {
+                    together.SignalAndWait(ct);
+                    return await Record.ExceptionAsync(() => ep.PostAsync("{}"u8.ToArray(), ct));
+                }, ct, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap()).ToArray();
+                together.SignalAndWait(ct);
+                await ep.DisposeAsync();
+
+                var failures = await Task.WhenAll(posts);
+                Assert.All(failures.Where(static f => f is not null), static f => Assert.IsType<ObjectDisposedException>(f));
+                stored += failures.Count(static f => f is null);
+            }
+
+            await using var after = Create();
+            Assert.Equal(stored, (await after.GetCountsAsync(ct)).Pending);
+        }
+        finally
+        {
+            // Fails on Windows when a connection was left open.
+            File.Delete(file);
+        }
     }
 
     [Fact]

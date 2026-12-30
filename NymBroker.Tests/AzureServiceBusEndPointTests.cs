@@ -230,6 +230,58 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
         await ep.StopListeningAsync().WaitAsync(Timeout, TestContext.Current.CancellationToken);
     }
 
+    /// <summary>On a shared client, nothing else would dispose the sender that the first post was creating.</summary>
+    [Fact]
+    public async Task DisposeWhileTheFirstPostOpensTheSender_ClosesTheSender()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = new SlowSenderClient();
+        var ep = new AzureServiceBusEndPoint("SbTest", new AzureServiceBusSettings { ConnectionString = UnreachableConnectionString, QueueName = "q" },
+            new CapturingLogger<AzureServiceBusEndPoint>(), EndpointMode.ReadWrite, new ServiceBusClients(_ => client));
+        var post = Task.Run(() => ep.PostAsync("first"u8.ToArray(), ct), ct);
+        Assert.True(client.CreatingSender.Wait(Timeout, ct));
+
+        var dispose = Task.Run(async () => await ep.DisposeAsync(), ct);
+        await Task.WhenAny(dispose, Task.Delay(300, ct));
+        client.MayCreateSender.Set();
+        await Task.WhenAll(post, dispose).WaitAsync(Timeout, ct);
+
+        Assert.True(client.Sender.Closed);
+    }
+
+    private sealed class SlowSenderClient : ServiceBusClient, IDisposable
+    {
+        public ManualResetEventSlim CreatingSender { get; } = new();
+        public ManualResetEventSlim MayCreateSender { get; } = new();
+        public FakeSender Sender { get; } = new();
+
+        public override ServiceBusSender CreateSender(string queueOrTopicName)
+        {
+            CreatingSender.Set();
+            MayCreateSender.Wait(Timeout);
+            return Sender;
+        }
+
+        public void Dispose()
+        {
+            CreatingSender.Dispose();
+            MayCreateSender.Dispose();
+        }
+    }
+
+    private sealed class FakeSender : ServiceBusSender
+    {
+        public bool Closed { get; private set; }
+
+        public override Task SendMessageAsync(ServiceBusMessage message, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public override Task CloseAsync(CancellationToken cancellationToken = default)
+        {
+            Closed = true;
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class FailingStopClient : ServiceBusClient
     {
         public bool FailsToClose { get; init; }
