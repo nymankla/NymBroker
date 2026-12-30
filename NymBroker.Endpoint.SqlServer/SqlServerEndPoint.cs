@@ -24,7 +24,7 @@ namespace NymBroker.Endpoint.SqlServer;
 public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredEndPoint, IQueueInspector, IQueueReplayer, IQueueFailedRemover, IAsyncDisposable
 {
     private readonly SqlServerSettings _settings;
-    private readonly AsyncOnce _schema = new();
+    private readonly SqlServerQueueSchema _schema;
     private readonly QueueTableListener _listener;
     private readonly string _insertSql;
     private readonly ConcurrentDictionary<int, string> _insertBatchSql = new();
@@ -42,6 +42,7 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
         QueueConnectionString.Require("SQL Server", name, settings.ConnectionString);
         Mode = mode;
         _settings = settings;
+        _schema = new SqlServerQueueSchema(settings);
         _insertSql = SqlServerQueueSql.InsertMessage(settings.TableName);
         _insertDeferredSql = SqlServerQueueSql.InsertDeferred(settings.TableName);
         _finalizeAndClaimSql = SqlServerQueueSql.FinalizeAndClaim(settings.TableName);
@@ -199,31 +200,10 @@ public sealed partial class SqlServerEndPoint : IEndPointEventDriven, IDeferredE
         cmd.Parameters.Add("@items", SqlDbType.NVarChar, -1).Value = items;
     }
 
-    private async Task<SqlConnection> OpenConnectionAsync(CancellationToken ct)
-    {
-        // SqlClient pools connections per connection string, so one connection per operation is cheap
-        // and keeps PostAsync safe to call concurrently (SqlConnection itself is not thread-safe).
-        var conn = new SqlConnection(_settings.ConnectionString);
-        try
-        {
-            await conn.OpenAsync(ct);
-            if (_settings.AutoCreateTable)
-                await _schema.RunAsync((Owner: this, Conn: conn), static (s, ct) => s.Owner.CreateSchemaAsync(s.Conn, ct), ct);
-            return conn;
-        }
-        catch
-        {
-            await conn.DisposeAsync();
-            throw;
-        }
-    }
-
-    private async Task CreateSchemaAsync(SqlConnection conn, CancellationToken ct)
-    {
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = SqlServerQueueSql.CreateSchema(_settings.TableName);
-        await cmd.ExecuteNonQueryAsync(ct);
-    }
+    // SqlClient pools connections per connection string, so one connection per operation is cheap
+    // and keeps PostAsync safe to call concurrently (SqlConnection itself is not thread-safe).
+    private Task<SqlConnection> OpenConnectionAsync(CancellationToken ct)
+        => _schema.OpenAsync(new SqlConnection(_settings.ConnectionString), ct);
 
     /// <summary>Messages <see cref="Start"/> to <see cref="Start"/> + <see cref="Count"/> of a batch.</summary>
     private readonly record struct BatchChunk(IReadOnlyList<byte[]> Messages, int Start, int Count);

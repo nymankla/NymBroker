@@ -22,7 +22,7 @@ Build and test one package at a time: endpoint, idempotency, scheduling, outbox.
 
 ### 1. Shared source and local infrastructure
 
-- `shared/<Db>/`: code that all four packages need (connection handling, identifier quoting). Add a `SharedSource` line in `Directory.Build.targets` with `EndsWith('.<Db>')`. Add the new name to the `shared\Inspection` condition. If the driver pools connections like SQL Server and MySQL, add it to the `shared\Stores\Pooled` condition; otherwise create `shared/Stores/<Db>/`. Update the table in [shared/README.md](../../../shared/README.md). Everything in `shared/` stays `internal`.
+- `shared/<Db>/`: code that all four packages need (connection handling, identifier quoting). Add a `SharedSource` line in `Directory.Build.targets` with `EndsWith('.<Db>')`. Add the new name to the `shared\Inspection` and `shared\Queue` conditions. If the driver pools connections like SQL Server and MySQL, add it to the `shared\Stores\Pooled` condition; otherwise create `shared/Stores/<Db>/`. Update the table in [shared/README.md](../../../shared/README.md). Everything in `shared/` stays `internal`.
 - `scripts/docker-compose.yml`: a service with `pull_policy: always`, a health check and a data volume, pinned to a major version. Add `scripts/setup-<db>.ps1` with `-Stop` / `-Logs` (copy `setup-mysql.ps1`), a line in `scripts/CLAUDE.md`, and in `scripts/test-all.ps1` both the setup script and a `NYMBROKER_<DB>_CS` variable.
 
 ### 2. Endpoint and idempotency store
@@ -53,7 +53,7 @@ Find the places with this search and add the new database to each:
 rg -l -i "mysql" -g "!NymBroker.*.MySql/**" -g "!shared/MySql/**" -g "!CHANGELOG.md" -g "!**/bin/**" -g "!**/obj/**" .
 ```
 
-- `NymBroker.slnx` and the project references in `NymBroker.Tests.csproj`; the cross-database tests (`LeasedQueueConcurrencyTests`, `RetentionTests`).
+- `NymBroker.slnx` and the project references in `NymBroker.Tests.csproj`; the cross-database tests (`LeasedQueueConcurrencyTests`, `RetentionTests`, a `<Db>FailedMessageTests`), and `SqlEndPointParityTests`, which fails when a SQL endpoint offers less or more than the others.
 - Each `.csproj`: `PackageId`, `PackageDescription`, `PackageTags`, `InternalsVisibleTo` for `NymBroker.Tests`, the same driver version in all four.
 - `PublicAPI.Shipped.txt` (only `#nullable enable`) and `PublicAPI.Unshipped.txt` in each project.
 - `samples/NymBroker.Benchmarks` (project reference and scenario).

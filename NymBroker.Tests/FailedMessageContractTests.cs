@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using NymBroker.Core.Consume;
@@ -28,7 +29,7 @@ public abstract class FailedMessageContractTests<TEndPoint> : IAsyncLifetime
     protected abstract void RequireDatabase();
 
     /// <summary>A new endpoint on this test's table, polling fast.</summary>
-    protected abstract TEndPoint CreateEndPoint(int maxRetryCount, TimeSpan lease);
+    protected abstract TEndPoint CreateEndPoint(int maxRetryCount, TimeSpan lease, bool autoCreateTable);
 
     /// <summary>Deletes every Failed row, as the retention cleanup does.</summary>
     protected abstract Task DeleteFailedRowsAsync();
@@ -39,9 +40,9 @@ public abstract class FailedMessageContractTests<TEndPoint> : IAsyncLifetime
     /// <summary>Drops the table (or deletes the database file).</summary>
     protected abstract ValueTask DropTableAsync();
 
-    protected TEndPoint EndPoint(int maxRetryCount = 5, int leaseSeconds = 300)
+    protected TEndPoint EndPoint(int maxRetryCount = 5, int leaseSeconds = 300, bool autoCreateTable = true)
     {
-        var endpoint = CreateEndPoint(maxRetryCount, TimeSpan.FromSeconds(leaseSeconds));
+        var endpoint = CreateEndPoint(maxRetryCount, TimeSpan.FromSeconds(leaseSeconds), autoCreateTable);
         _endpoints.Add(endpoint);
         return endpoint;
     }
@@ -63,6 +64,31 @@ public abstract class FailedMessageContractTests<TEndPoint> : IAsyncLifetime
 
         await ep.StopListeningAsync();
         Assert.True((await ep.HealthCheckAsync(Ct)).IsHealthy);
+    }
+
+    /// <summary>Not about failed messages either: every database must let instances create the table at the same time.</summary>
+    [Fact]
+    public async Task InstancesStartingTogether_CreateOneTable()
+    {
+        RequireDatabase();
+        TEndPoint[] instances = [.. Enumerable.Range(0, 8).Select(_ => EndPoint())];
+
+        await Task.WhenAll(instances.Select((ep, i) => Task.Run(() => ep.PostAsync(Encoding.UTF8.GetBytes($"m{i}"), Ct), Ct)));
+
+        Assert.All(await Task.WhenAll(instances.Select(ep => ep.GetCountsAsync(Ct))), c => Assert.Equal(instances.Length, c.Pending));
+    }
+
+    [Fact]
+    public async Task WithoutAutoCreateTable_PostFailsUntilTheTableExists()
+    {
+        RequireDatabase();
+        var ep = EndPoint(autoCreateTable: false);
+        await Assert.ThrowsAnyAsync<DbException>(() => ep.PostAsync("early"u8.ToArray(), Ct));
+
+        await EndPoint().GetCountsAsync(Ct);   // creates the table
+        await ep.PostAsync("m"u8.ToArray(), Ct);
+
+        Assert.Equal(1, (await ep.GetCountsAsync(Ct)).Pending);
     }
 
     /// <summary>
