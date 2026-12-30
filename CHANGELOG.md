@@ -4,6 +4,8 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+## [0.38.1] - 2026-12-30
+
 ### Fixed
 
 - `StopListeningAsync` of an endpoint, awaited by the handler of one of its own messages, never returned with the SQL, RabbitMQ, SQS and Service Bus endpoints, and took 40 seconds with Memory and File: the endpoint waited for the handler, and the handler for the endpoint. It now returns after 3 seconds at the latest, with a warning, and the endpoint finishes stopping once the handler has returned. `StartListeningAsync` there throws until then, because the endpoint is still listening.
