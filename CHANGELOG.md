@@ -4,6 +4,10 @@ Notable changes to NymBroker are documented here. This changelog follows [Keep a
 
 ## [Unreleased]
 
+### Fixed
+
+- Stopping a RabbitMQ endpoint twice at the same time, for example with `StopListeningAsync` and `DisposeAsync`, could throw an `ObjectDisposedException` or log a warning that the consume channel could not be closed. The second stop now waits until the first has finished. A start while a stop was still closing the channel could have its new channel closed; it now throws, as for any endpoint that is still listening.
+
 ## [0.38.0] - 2026-12-29
 
 ### Changed
