@@ -91,6 +91,16 @@ public abstract class FailedMessageContractTests<TEndPoint> : IAsyncLifetime
         Assert.Equal(1, (await ep.GetCountsAsync(Ct)).Pending);
     }
 
+    /// <summary>Not about failed messages either: every database has a listener to wait for.</summary>
+    [Fact]
+    public async Task StopAwaitedByAConsumer_ReturnsAndTheMessageIsCompleted()
+    {
+        RequireDatabase();
+        var ep = EndPoint();
+        await StopFromHandlerContract.AwaitedStop_ReturnsAndTheBrokerStops(ep);
+        Assert.Equal(new QueueCounts(0, 0, 0, 0, Completed: 1), await ep.GetCountsAsync(Ct));
+    }
+
     /// <summary>
     /// #271: two instances kept claiming the batch the other was working on, and no message was ever completed. Not about
     /// failed messages either: it needs every database's claim and finalize statements.

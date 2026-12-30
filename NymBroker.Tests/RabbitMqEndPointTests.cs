@@ -211,6 +211,14 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task StopAwaitedByAConsumer_ReturnsAndTheMessageIsCompleted()
+    {
+        RequireRabbitMq();
+        await StopFromHandlerContract.AwaitedStop_ReturnsAndTheBrokerStops(CreateEndPoint());
+        Assert.Equal(0u, await ReadyMessageCountAsync());
+    }
+
+    [Fact]
     public async Task StopListening_AcksThePendingBatch()
     {
         RequireRabbitMq();

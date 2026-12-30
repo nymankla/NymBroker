@@ -13,6 +13,10 @@ public interface IEndPointEventDriven : IEndPoint
     /// </param>
     Task StartListeningAsync(Func<byte[], CancellationToken, Task<ProcessResult>> handler, CancellationToken ct);
 
+    /// <summary>
+    /// Stops receiving and waits for the messages being handled. A handler must not await it for its own endpoint: each
+    /// would wait for the other. <see cref="INymBroker.StopAsync"/> can be called from a handler.
+    /// </summary>
     Task StopListeningAsync();
 
     /// <summary>
