@@ -31,6 +31,7 @@ services.AddNymBroker()
 - A cron action whose next occurrence is months away (`@yearly`) waits for it (up to 0.14.0, its loop stopped with an error when the wait was over about 49 days).
 - A run that throws is logged at `Error` and the schedule continues with the next occurrence. `StopAsync` never throws because of an action.
 - `StopAsync` cancels all actions at once and waits up to 30 seconds for the running ones. One that ignores `ct` and is still running then is abandoned with a warning, and the rest of the broker stops. It goes on in the background, so if the broker is started again it can overlap its own next run.
+- To stop the application from an action, call `IHostApplicationLifetime.StopApplication()`. `StopAsync` called from an action can't wait for that action: it returns after 3 seconds at the latest, logs a warning, and the broker finishes stopping once the action has returned. To restart the broker, await `StopAsync` and then `StartAsync` as the last thing the action does. Both work [as in a consumer](getting-started.md#the-brokers-lifetime).
 
 ### Cron syntax
 

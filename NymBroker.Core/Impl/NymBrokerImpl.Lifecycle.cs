@@ -34,7 +34,7 @@ internal sealed partial class NymBrokerImpl
     /// <summary>For the listeners: a stop during this call knows that it comes from a handler.</summary>
     private async Task<ProcessResult> ProcessReceivedAsync(byte[] raw, string sourceEndpoint, CancellationToken ct)
     {
-        using var handling = _lifecycle.Received.Enter(sourceEndpoint);
+        using var handling = _lifecycle.Handlers.EnterMessage(sourceEndpoint);
         return await ProcessAsync(raw, sourceEndpoint, ct);
     }
 
@@ -165,7 +165,7 @@ internal sealed partial class NymBrokerImpl
     /// start token on shutdown), and stopping itself takes no token.
     /// A listener that fails to stop does not keep the others running: each failure is logged, every listener is still
     /// stopped and the broker counts as stopped, then the failure is rethrown (several as an <see cref="AggregateException"/>).
-    /// A stop from inside a message handler can't wait for the end: the listener waits for that handler.
+    /// A stop from inside a message handler or a scheduled action can't wait for the end, because the end waits for that code.
     /// </remarks>
     public Task StopAsync(CancellationToken ct = default) => _lifecycle.StopAsync();
 

@@ -221,7 +221,7 @@ public sealed class StopFromHandlerTests : IAsyncDisposable
         release.SetResult();
         await stop.WaitAsync(Timeout, Ct);
 
-        await TestWait.UntilAsync(() => Task.FromResult(_logger.Entries.Any(e => e.Message.StartsWith("The broker does not start as a message handler had asked", StringComparison.Ordinal))), Timeout);
+        await TestWait.UntilAsync(() => Task.FromResult(_logger.Entries.Any(e => e.Message.StartsWith("The broker does not start as a message handler or scheduled action had asked", StringComparison.Ordinal))), Timeout);
         Assert.False(_broker.Describe().Started);
     }
 
@@ -284,10 +284,10 @@ public sealed class StopFromHandlerTests : IAsyncDisposable
         _consumer.Handle = _ => _broker.StopAsync(Ct).WaitAsync(Timeout, CancellationToken.None);   // bounded: a hang fails only this test
         await PostAndStartAsync("stop");
 
-        await TestWait.UntilAsync(() => Task.FromResult(_logger.Entries.Any(e => e.Message == "The stop that a message handler had asked for failed")), Timeout);
+        await TestWait.UntilAsync(() => Task.FromResult(_logger.Entries.Any(e => e.Message == "The stop that a message handler or scheduled action had asked for failed")), Timeout);
 
         Assert.Equal(1, StopWarnings);
-        Assert.Equal("broken", _logger.Entries.Single(e => e.Message == "The stop that a message handler had asked for failed").Exception!.Message);
+        Assert.Equal("broken", _logger.Entries.Single(e => e.Message == "The stop that a message handler or scheduled action had asked for failed").Exception!.Message);
     }
 
     private async Task PostAndStartAsync(params string[] texts)

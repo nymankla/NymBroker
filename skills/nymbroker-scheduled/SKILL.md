@@ -55,6 +55,7 @@ Register a `Jobs` endpoint (a durable one if a trigger must not be lost) and a c
 - The `IServiceProvider` is a **new scope per run**, so scoped services (a `DbContext`) are safe to resolve from it. Don't capture services from outside the lambda.
 - Each run is awaited before the next wait, so runs of one action never overlap. Pass `ct` to async calls; it is cancelled when the broker stops.
 - A run that throws is logged at `Error`; the schedule continues. `StopAsync` never throws because of an action.
+- To stop the application from an action, call `IHostApplicationLifetime.StopApplication()`. `broker.StopAsync()` called there can't wait for the action, so it returns after 3 seconds at the latest with a warning.
 - An invalid cron expression throws `FormatException` when the action is added (at `AddScheduledAction`, not at startup).
 
 ### Cron syntax
