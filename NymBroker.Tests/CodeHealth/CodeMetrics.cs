@@ -172,7 +172,8 @@ internal static class CodeMetrics
             var (cognitive, nesting) = Cognitive(body);
             var metrics = new MethodMetrics(source.File, source.Area,
                 m.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
-                m.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault()?.Identifier.Text ?? "",
+                // An extension block has no name; its members are shown with the class around it.
+                m.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault(t => t.Identifier.Text.Length > 0)?.Identifier.Text ?? "",
                 CodeIdentity.Name(m), LineCount(m), 1 + nodes.Count(IsDecisionPoint), cognitive, nesting, ParameterCount(m),
                 nodes.Count(n => n is AwaitExpressionSyntax), CodeIdentity.Of(m, source.Project));
             if (m is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax || !IsTrivial(metrics))

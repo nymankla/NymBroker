@@ -48,6 +48,8 @@ public sealed class CodeHealthGateTests
     [InlineData("static C() { }", ".cctor()")]
     [InlineData("public static C operator +(C a, C b) => a;", "op+(C, C)")]
     [InlineData("public static implicit operator string(C a) => \"\";", "op implicit string(C)")]
+    [InlineData("static C I<C>.operator +(C a, C b) => a;", "I<C>.op+(C, C)")]
+    [InlineData("static explicit I<C>.operator int(C a) => 1;", "I<C>.op explicit int(C)")]
     [InlineData("int P => _a ?? 0;", "P.get")]
     [InlineData("int I.P { set => _a ??= value; }", "I.P.set")]
     [InlineData("int this[string key] => _a ?? 0;", "this[string].get")]
@@ -67,10 +69,28 @@ public sealed class CodeHealthGateTests
             }
             """;
 
-        var ids = CodeMetrics.MeasureMethods(source, "P").Select(m => m.Id).Where(id => id.Contains("local:", StringComparison.Ordinal));
-
-        Assert.Equal(["P/C.M(int).local:Local()", "P/C.M(string).local:Local()", "P/C.P.get.local:Local()"], ids);
+        Assert.Equal(["P/C.M(int).local:Local()", "P/C.M(string).local:Local()", "P/C.P.get.local:Local()"], LocalFunctions(source));
     }
+
+    [Fact]
+    public void Identity_OfALocalFunction_InTwoBlocksOfOneMethod_HasANumber()
+    {
+        const string source = """
+            class C
+            {
+                void M()
+                {
+                    { void L() { void L() { } } }
+                    { void L() { } void L2() { } }
+                }
+            }
+            """;
+
+        Assert.Equal(["P/C.M().local:L()", "P/C.M().local:L().local:L()", "P/C.M().local:L()#2", "P/C.M().local:L2()"], LocalFunctions(source));
+    }
+
+    private static IEnumerable<string> LocalFunctions(string source)
+        => CodeMetrics.MeasureMethods(source, "P").Select(m => m.Id).Where(id => id.Contains("local:", StringComparison.Ordinal));
 
     [Fact]
     public void Identity_OfAnExtensionBlock_NamesItsReceiver()
@@ -83,7 +103,10 @@ public sealed class CodeHealthGateTests
             }
             """;
 
-        Assert.Equal(["P/E.extension(string).M()", "P/E.extension(int).M()"], CodeMetrics.MeasureMethods(source, "P").Select(m => m.Id));
+        var methods = CodeMetrics.MeasureMethods(source, "P");
+
+        Assert.Equal(["P/E.extension(string).M()", "P/E.extension(int).M()"], methods.Select(m => m.Id));
+        Assert.All(methods, m => Assert.Equal("E", m.Type));   // the block has no name to show
     }
 
     [Fact]

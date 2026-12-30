@@ -42,7 +42,16 @@ internal static partial class CodeIdentity
     {
         var parent = node.Ancestors().FirstOrDefault(IsPart);
         // An accessor's property is no part of its own: "P.get" already names it.
-        return (parent is null ? "" : Path(parent) + ".") + Part(node);
+        return (parent is null ? "" : Path(parent) + ".") + Part(node) + Ordinal(node, parent);
+    }
+
+    /// <summary>Two blocks of one method may each have a local function of the same name: the second one is <c>#2</c>.</summary>
+    private static string Ordinal(SyntaxNode node, SyntaxNode? parent)
+    {
+        if (node is not LocalFunctionStatementSyntax || parent is null) return "";
+        var before = parent.DescendantNodes().OfType<LocalFunctionStatementSyntax>().TakeWhile(l => l != node)
+            .Count(l => l.Ancestors().First(IsPart) == parent && Part(l) == Part(node));
+        return before == 0 ? "" : $"#{before + 1}";
     }
 
     private static bool IsPart(SyntaxNode n) => n is BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax or BaseMethodDeclarationSyntax
@@ -55,6 +64,8 @@ internal static partial class CodeIdentity
         TypeDeclarationSyntax t when t.Identifier.Text.Length == 0 => t.Keyword.Text + Arity(t.TypeParameterList) + Types(t.ParameterList),
         TypeDeclarationSyntax t => t.Identifier.Text + Arity(t.TypeParameterList),
         MethodDeclarationSyntax m => Explicit(m.ExplicitInterfaceSpecifier) + Name(m) + Arity(m.TypeParameterList) + Types(m.ParameterList),
+        OperatorDeclarationSyntax o => Explicit(o.ExplicitInterfaceSpecifier) + Name(o) + Types(o.ParameterList),
+        ConversionOperatorDeclarationSyntax c => Explicit(c.ExplicitInterfaceSpecifier) + Name(c) + Types(c.ParameterList),
         BaseMethodDeclarationSyntax m => Name(m) + Types(m.ParameterList),
         LocalFunctionStatementSyntax l => Name(l) + Arity(l.TypeParameterList) + Types(l.ParameterList),
         AccessorDeclarationSyntax { Parent.Parent: BasePropertyDeclarationSyntax p } a => Property(p) + "." + a.Keyword.Text,

@@ -108,7 +108,9 @@ public sealed class CodeHealthTests
     public void ProductionIdentities_AreUnique()
     {
         // Otherwise an exception could cover a method or type that it was not written for.
-        var repeated = ProductionMethods.Select(m => (m.Id, m.Location)).Concat(ProductionTypes.Select(t => (t.Id, Location: t.File)))
+        var repeated = ProductionMethods.Select(m => (m.Id, m.Location)).Concat(ProductionTypes
+                // A class may have two extension blocks for one receiver; an entry would name the class, never a block.
+                .Where(t => t.Name.Length > 0).Select(t => (t.Id, Location: t.File)))
             .GroupBy(x => x.Id).Where(g => g.Count() > 1)
             .Select(g => $"  {g.Key}: {string.Join(", ", g.Select(x => x.Location))}").ToList();
 

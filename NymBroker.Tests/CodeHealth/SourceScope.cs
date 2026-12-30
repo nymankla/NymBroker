@@ -23,6 +23,8 @@ internal static class SourceScope
     private static readonly string[] Symbols =
     [
         "RELEASE", "TRACE", "NET", "NETCOREAPP", $"NET{Environment.Version.Major}_0",
+        "NETCOREAPP1_0_OR_GREATER", "NETCOREAPP1_1_OR_GREATER", "NETCOREAPP2_0_OR_GREATER", "NETCOREAPP2_1_OR_GREATER",
+        "NETCOREAPP2_2_OR_GREATER", "NETCOREAPP3_0_OR_GREATER", "NETCOREAPP3_1_OR_GREATER",
         .. Enumerable.Range(5, Environment.Version.Major - 4).Select(v => $"NET{v}_0_OR_GREATER"),
     ];
 

@@ -66,7 +66,7 @@ public sealed class SourceScopeTests
             #if DEBUG
                 void AlsoLeftOut() { }
             #endif
-            #if RELEASE
+            #if RELEASE && NETCOREAPP3_1_OR_GREATER
                 void ShipsToo() { }
             #endif
             }

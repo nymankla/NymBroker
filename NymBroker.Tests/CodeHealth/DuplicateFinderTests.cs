@@ -73,7 +73,7 @@ public sealed class DuplicateFinderTests
         var report = Analyze(("A.cs", Lines("same", 20)), ("B.cs", Lines("same", 20)), ("C.cs", Lines("same", 20)[(Lines("same", 10).Length)..]));
 
         Assert.Equal(2, report.Duplicates.Count);
-        Assert.Equal([$"{Production}/A.cs:1-19", $"{Production}/B.cs:1-19"], report.Duplicates[0].Locations);
+        Assert.Equal([$"{Production}/A.cs:1-20", $"{Production}/B.cs:1-20"], report.Duplicates[0].Locations);
         Assert.Equal([$"{Production}/A.cs:11-20", $"{Production}/B.cs:11-20", $"{Production}/C.cs:1-10"], report.Duplicates[1].Locations);
         Assert.Equal(50, report.DuplicatedLines);
         Assert.Equal(100, report.DuplicationPercent);

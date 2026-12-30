@@ -65,17 +65,26 @@ internal static class DuplicateFinder
     private static string Location(string file, List<CodeLine> code, int index, int length)
         => $"{file}:{code[index].Number}-{code[index + length - 1].Number}";
 
-    /// <summary>Joins windows that start one line after each other in all their places; the length is in compared lines.</summary>
+    /// <summary>
+    /// Extends each window to the whole block that its places have in common, also where a part of the block has more
+    /// copies than the rest. Windows of the same block give the same result, which is returned once. The length is in
+    /// compared lines.
+    /// </summary>
     private static IEnumerable<(List<Place> Starts, int Length)> Join(List<List<Place>> repeated)
     {
-        var known = repeated.Select(places => Key(places, 0)).ToHashSet(StringComparer.Ordinal);
-        foreach (var places in repeated.Where(places => !known.Contains(Key(places, -1))))
+        var windowAt = repeated.SelectMany((places, window) => places.Select(p => (p, window))).ToDictionary(x => x.p, x => x.window);
+        return repeated.Select(places =>
         {
-            var more = 0;
-            while (known.Contains(Key(places, more + 1))) more++;
-            yield return (places, Window + more);
+            int first = 0, last = 0;
+            while (SameWindow(places, first - 1)) first--;
+            while (SameWindow(places, last + 1)) last++;
+            return (Starts: places.ConvertAll(p => p with { Index = p.Index + first }), Length: Window + last - first);
+        }).DistinctBy(b => string.Join(',', b.Starts));
+
+        bool SameWindow(List<Place> places, int offset)
+        {
+            var windows = places.Select(p => windowAt.GetValueOrDefault(p with { Index = p.Index + offset }, -1)).Distinct().ToList();
+            return windows is [not -1];
         }
     }
-
-    private static string Key(List<Place> places, int offset) => string.Join(',', places.Select(p => $"{p.File}:{p.Index + offset}"));
 }
