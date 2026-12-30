@@ -54,7 +54,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
     [Fact]
     public void ConnectionFactory_Tls_IsOffByDefault()
     {
-        var ssl = RabbitMqEndPoint.CreateConnectionFactory(new RabbitMqSettings()).Ssl;
+        var ssl = RabbitMqConnections.CreateConnectionFactory(new RabbitMqSettings()).Ssl;
 
         Assert.False(ssl.Enabled);
     }
@@ -62,7 +62,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
     [Fact]
     public void ConnectionFactory_Tls_VerifiesTheServerCertificate()
     {
-        var factory = RabbitMqEndPoint.CreateConnectionFactory(new RabbitMqSettings
+        var factory = RabbitMqConnections.CreateConnectionFactory(new RabbitMqSettings
         {
             HostName = "rabbit.internal",
             Port = 5671,
@@ -83,7 +83,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
     [Fact]
     public void ConnectionFactory_Tls_ServerNameOverride()
     {
-        var ssl = RabbitMqEndPoint.CreateConnectionFactory(new RabbitMqSettings
+        var ssl = RabbitMqConnections.CreateConnectionFactory(new RabbitMqSettings
         {
             HostName = "10.0.0.5", UseTls = true, TlsServerName = "rabbit.example.com"
         }).Ssl;
@@ -161,7 +161,7 @@ public sealed class RabbitMqEndPointTests : IAsyncLifetime
         for (var i = 0; i < 3; i++)
             await ep.PostAsync([(byte)i], TestContext.Current.CancellationToken);
         await WaitUntilAsync(() => Volatile.Read(ref handled) == 3);
-        await Task.Delay(RabbitMqEndPoint.IdleAckFlush * 3, TestContext.Current.CancellationToken);
+        await Task.Delay(RabbitMqConsumer.IdleAckFlush * 3, TestContext.Current.CancellationToken);
 
         var closed = ep.ConsumeChannel!;
         await CloseChannelFromServerAsync(ep);

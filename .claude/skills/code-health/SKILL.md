@@ -39,6 +39,7 @@ Report production code (Core, endpoints, stores, `shared/`) separately from `Nym
 | `NymBrokerBuilder` split (#281) (Dec 2026) | 1568 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 662 (`SqliteEndPoint`; `NymBrokerBuilder` 496) | 0.34 % |
 | Property code measured (#336: 21 more methods, none near a limit); duplicates compared by tokens (#338: 0.34 % → 0.41 %, the same code) (Dec 2026) | 1592 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 557 (`SqliteEndPoint`) | 0.41 % |
 | `SqliteEndPoint` split; the SQL endpoints open connections through `QueueTableSchema` (Dec 2026) | 1596 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 496 (`NymBrokerBuilder`) | 0.41 % |
+| `RabbitMqEndPoint` (495) split into `RabbitMqConsumer` and a thin endpoint (Dec 2026) | 1599 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 496 (`NymBrokerBuilder`) | 0.41 % |
 
 ## 3. Read before recommending
 

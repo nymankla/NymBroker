@@ -1,3 +1,5 @@
+using NymBroker.Core.Endpoint;
+
 namespace NymBroker.Endpoint.RabbitMq;
 
 public sealed class RabbitMqSettings
@@ -65,4 +67,22 @@ public sealed class RabbitMqSettings
     /// (<c>WithDeadLetterEndpoint</c>) and the message is acked.
     /// </summary>
     public bool UseNativeDeadLetter { get; set; } = true;
+
+    /// <summary>
+    /// Throws for settings the endpoint can't work with. An empty queue name would make RabbitMQ declare a new
+    /// server-named queue: posts would be confirmed and routed nowhere, and the listener would consume from an empty
+    /// queue, both without an error (#215).
+    /// </summary>
+    internal void Validate(string name, EndpointMode mode)
+    {
+        if (PrefetchCount is < 0 or > ushort.MaxValue)
+            throw new InvalidOperationException($"RabbitMQ endpoint '{name}': PrefetchCount must be between 0 and {ushort.MaxValue}.");
+        // 0 gave the unlimited reconnect policy no delay: a tight loop while the broker is down (#218).
+        if (ReconnectDelaySeconds < 1)
+            throw new InvalidOperationException($"RabbitMQ endpoint '{name}': ReconnectDelaySeconds must be at least 1.");
+        if (mode != EndpointMode.ReadOnly && string.IsNullOrWhiteSpace(WriteQueueName))
+            throw new InvalidOperationException($"RabbitMQ endpoint '{name}': WriteQueueName is required when the endpoint can write (mode {mode}); use EndpointMode.ReadOnly for an endpoint that only consumes.");
+        if (mode != EndpointMode.WriteOnly && string.IsNullOrWhiteSpace(ReadQueueName))
+            throw new InvalidOperationException($"RabbitMQ endpoint '{name}': ReadQueueName is required when the endpoint can read (mode {mode}); use EndpointMode.WriteOnly for an endpoint that only publishes.");
+    }
 }
