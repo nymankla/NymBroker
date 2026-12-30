@@ -383,6 +383,14 @@ public sealed class AzureServiceBusEndPointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task StopAwaitedByAConsumer_ReturnsAndTheMessageIsCompleted()
+    {
+        RequireServiceBus();
+        await StopFromHandlerContract.AwaitedStop_ReturnsAndTheBrokerStops(CreateEndPoint());
+        Assert.Null(await PeekAsync(SubQueue.None));
+    }
+
+    [Fact]
     public async Task StopListening_WhileHandlerRuns_WaitsAndCompletesTheMessage()
     {
         // #73: stopping must not leave a handled message unsettled (it would be delivered again).

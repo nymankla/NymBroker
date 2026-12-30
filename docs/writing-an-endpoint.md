@@ -295,7 +295,7 @@ The patterns every listening endpoint should copy:
    - Per message: call the handler through `EndpointHandler.InvokeAsync` (`NymBroker.Core.Endpoint`). It logs a handler exception at `Error` and returns `Retry`, and rethrows only an `OperationCanceledException` while your stop token is cancelled. A cancellation the handler raises itself, such as an HTTP timeout, is a failure, not a shutdown.
    - Loop: `catch (OperationCanceledException) when (token.IsCancellationRequested) { }`, because that is a clean shutdown, not an error.
    - Anything else that kills the loop → `LogCritical`.
-5. **Await the loop in `StopListeningAsync`,** so shutdown doesn't cut off a message mid-dispatch.
+5. **Await the loop in `StopListeningAsync`,** so shutdown doesn't cut off a message mid-dispatch. A handler that calls the broker's `StopAsync` is handled by the broker; your endpoint needs nothing for it.
 6. **Report a dead loop in `HealthCheck`.** A listener that has stopped while it should be running is unhealthy.
 
 ---

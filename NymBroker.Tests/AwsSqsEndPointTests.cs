@@ -158,6 +158,14 @@ public sealed class AwsSqsEndPointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task StopAwaitedByAConsumer_ReturnsAndTheMessageIsCompleted()
+    {
+        var queue = await CreateQueueAsync();
+        await StopFromHandlerContract.AwaitedStop_ReturnsAndTheBrokerStops(CreateEndPoint(queue));
+        Assert.Equal(0, await CountAsync(queue.Url));
+    }
+
+    [Fact]
     public void Encode_Envelope_IsSentAsTextUnchanged()
     {
         var bytes = Encoding.UTF8.GetBytes("""{"id":"1","message":{"text":"åäö 😀"}}""");

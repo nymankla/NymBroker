@@ -49,7 +49,8 @@ internal sealed record LoopStopTimeouts(TimeSpan Drain, TimeSpan AfterCancel)
             logger.LogInformation("{What} has finished the work that its stop did not wait for", what);
     }
 
-    private static async Task<bool> EndsWithinAsync(Task work, TimeSpan timeout)
+    /// <summary>Whether <paramref name="work"/> ends within <paramref name="timeout"/>; rethrows its failure.</summary>
+    public static async Task<bool> EndsWithinAsync(Task work, TimeSpan timeout)
     {
         try
         {

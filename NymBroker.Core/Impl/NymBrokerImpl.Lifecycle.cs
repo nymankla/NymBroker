@@ -13,6 +13,13 @@ internal sealed partial class NymBrokerImpl
     // it. A failed start faults the gate (they get Retry) and opens it again once everything is rolled back.
     private volatile Task _startGate = Task.CompletedTask;
     private bool _started;   // for the lifecycle methods, the health check and Describe
+    private readonly ReceivedMessageScope _received = new();
+
+    /// <summary>
+    /// How long a stop that a message handler asked for is waited for. Shorter than <see cref="ConsumerInvoker.StopGrace"/>, so
+    /// a consumer with a timeout can still finish. Settable for the tests.
+    /// </summary>
+    internal TimeSpan HandlerStopWait { get; set; } = TimeSpan.FromSeconds(3);
 
     public Task<ProcessResult> ProcessAsync(string raw, string? sourceEndpoint = null, CancellationToken ct = default)
         => ProcessAsync(Encoding.UTF8.GetBytes(raw), sourceEndpoint, ct);
@@ -24,6 +31,13 @@ internal sealed partial class NymBrokerImpl
 
     private async Task<ProcessResult> ProcessOnceStartedAsync(Task gate, byte[] raw, string? sourceEndpoint, CancellationToken ct)
         => await WaitForStartAsync(gate, sourceEndpoint, ct) ?? await _parts.Processor.ProcessAsync(raw, sourceEndpoint, ct);
+
+    /// <summary>For the listeners: a stop during this call knows that it comes from a handler.</summary>
+    private async Task<ProcessResult> ProcessReceivedAsync(byte[] raw, string sourceEndpoint, CancellationToken ct)
+    {
+        using var handling = _received.Enter(sourceEndpoint);
+        return await ProcessAsync(raw, sourceEndpoint, ct);
+    }
 
     /// <summary>
     /// Holds a message received while the broker is starting. Returns null once it has started, or Retry if the start
@@ -110,7 +124,7 @@ internal sealed partial class NymBrokerImpl
         try
         {
             _parts.Schedules.Start(starting.Token);
-            await _parts.Listeners.StartAsync(ProcessAsync, listening, starting.Token);
+            await _parts.Listeners.StartAsync(ProcessReceivedAsync, listening, starting.Token);
         }
         finally
         {
@@ -158,8 +172,26 @@ internal sealed partial class NymBrokerImpl
     /// cancels the start token on shutdown), and stopping itself takes no token.
     /// A listener that fails to stop does not keep the others running: each failure is logged, every listener is still
     /// stopped and the broker counts as stopped, then the failure is rethrown (several as an <see cref="AggregateException"/>).
+    /// A stop from inside a message handler can't wait for the end: the listener waits for that handler.
     /// </remarks>
-    public async Task StopAsync(CancellationToken ct = default)
+    public Task StopAsync(CancellationToken ct = default)
+        => _received.CurrentEndpoint is { } endpoint ? StopFromHandlerAsync(endpoint) : StopCompletelyAsync();
+
+    /// <summary>
+    /// Starts the stop and returns after <see cref="HandlerStopWait"/> at the latest, so the handler can return and the stop
+    /// can finish. It waits at all for a handler that only starts the stop, and whose caller then waits for the task.
+    /// </summary>
+    private async Task StopFromHandlerAsync(string endpoint)
+    {
+        var stop = StopCompletelyAsync();
+        if (await LoopStopTimeouts.EndsWithinAsync(stop, HandlerStopWait)) return;
+
+        _logger.LogWarning("StopAsync was called by the handler of a message from '{Endpoint}' and returns before the broker has stopped: if that handler awaits it, the broker can't stop until the handler has returned. The stop goes on in the background. To stop the application from a handler, call IHostApplicationLifetime.StopApplication()", endpoint);
+        _ = stop.ContinueWith(failed => _logger.LogError(failed.Exception!.GetBaseException(), "The stop that a message handler had asked for failed"),
+            CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private async Task StopCompletelyAsync()
     {
         await _lifecycleLock.WaitAsync(CancellationToken.None);
         List<Exception>? failures = null;
