@@ -292,6 +292,7 @@ public sealed class UdpEndPoint : IEndPointEventDriven, IAsyncDisposable
         finally
         {
             _listeningCts?.Dispose();
+            _listeningCts = null;   // a later stop must not cancel it
             _sender.Dispose();
         }
     }
