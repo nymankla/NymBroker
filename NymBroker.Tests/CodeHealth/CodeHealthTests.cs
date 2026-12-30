@@ -52,12 +52,7 @@ public sealed class CodeHealthTests
             " It is one atomic claim (update, else insert, with the duplicate-key race handled in T-SQL)."),
     ];
 
-    internal static readonly LargeType[] LargeTypes =
-    [
-        new("NymBroker.Endpoint.Sqlite/NymBroker.Endpoint.Sqlite.SqliteEndPoint", 557,
-            "Existing debt: the endpoint also holds its connection and schema migration, which can " +
-            "become a class of their own. Not done with #259, which is about the broker."),
-    ];
+    internal static readonly LargeType[] LargeTypes = [];
 
     /// <summary>Set to a file path to write the full JSON report (the code-health skill's summarize.js reads it).</summary>
     private const string ReportVariable = "NYMBROKER_CODE_HEALTH_REPORT";

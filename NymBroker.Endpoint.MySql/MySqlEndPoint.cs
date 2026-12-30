@@ -22,7 +22,7 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
 {
     private readonly MySqlSettings _settings;
     private readonly ILogger<MySqlEndPoint> _logger;
-    private readonly AsyncOnce _schema = new();
+    private readonly MySqlQueueSchema _schema;
     private readonly string _name;
     private readonly string _table;
     private readonly QueueTableListener _listener;
@@ -42,6 +42,7 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
         _name = name;
         Mode = mode;
         _settings = settings;
+        _schema = new MySqlQueueSchema(settings, logger);
         _logger = logger;
         _table = MySqlQueueSql.QuoteTableName(settings.TableName);
         _insertSql = MySqlQueueSql.InsertMessage(_table);
@@ -269,46 +270,10 @@ public sealed partial class MySqlEndPoint : IEndPointEventDriven, IDeferredEndPo
         }
     }
 
-    private async Task<MySqlConnection> OpenConnectionAsync(CancellationToken ct)
-    {
-        // MySqlConnector pools connections per connection string, so one connection per operation is cheap
-        // and keeps PostAsync safe to call concurrently (MySqlConnection itself is not thread-safe).
-        var conn = new MySqlConnection(_settings.ConnectionString);
-        try
-        {
-            await conn.OpenAsync(ct);
-            if (_settings.AutoCreateTable)
-                await _schema.RunAsync((Owner: this, Conn: conn), static (s, ct) => s.Owner.CreateSchemaAsync(s.Conn, ct), ct);
-            return conn;
-        }
-        catch
-        {
-            await conn.DisposeAsync();
-            throw;
-        }
-    }
-
-    private async Task CreateSchemaAsync(MySqlConnection conn, CancellationToken ct)
-    {
-        await using (var cmd = new MySqlCommand(MySqlQueueSql.CreateSchema(_table), conn))
-            await cmd.ExecuteNonQueryAsync(ct);
-
-        await using (var find = new MySqlCommand(MySqlQueueSql.FindCompletedAtIndex(_table), conn))
-        {
-            if (await find.ExecuteScalarAsync(ct) is not null)
-                return;
-        }
-
-        try
-        {
-            await using var add = new MySqlCommand(MySqlQueueSql.AddCompletedAtIndex(_table), conn);
-            await add.ExecuteNonQueryAsync(ct);
-        }
-        catch (MySqlException ex) when (ex.ErrorCode == MySqlErrorCode.DuplicateKeyName)
-        {
-            _logger.LogDebug("Another instance added the completed-at index to {Table} first", _table);
-        }
-    }
+    // MySqlConnector pools connections per connection string, so one connection per operation is cheap
+    // and keeps PostAsync safe to call concurrently (MySqlConnection itself is not thread-safe).
+    private Task<MySqlConnection> OpenConnectionAsync(CancellationToken ct)
+        => _schema.OpenAsync(new MySqlConnection(_settings.ConnectionString), ct);
 
     internal sealed record FinalizeItem(long Id, int Attempt, int Status, string? Error);
 }

@@ -22,7 +22,7 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
 {
     private readonly PostgresSettings _settings;
     private readonly ILogger<PostgresEndPoint> _logger;
-    private readonly AsyncOnce _schema = new();
+    private readonly PostgresQueueSchema _schema;
     private readonly string _name;
     private readonly Listener _listener;
     private readonly string _insertSql;
@@ -67,6 +67,7 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
         _name = name;
         Mode = mode;
         _settings = settings;
+        _schema = new PostgresQueueSchema(settings);
         _dataSource = dataSource;
         _ownsDataSource = ownsDataSource;
         _logger = logger;
@@ -265,38 +266,11 @@ public sealed partial class PostgresEndPoint : IEndPointEventDriven, IDeferredEn
         }
     }
 
-    private async Task<NpgsqlConnection> OpenConnectionAsync(CancellationToken ct)
-    {
-        var conn = await _dataSource.Value.OpenConnectionAsync(ct);
-        try
-        {
-            if (_settings.AutoCreateTable)
-                await _schema.RunAsync((Owner: this, Conn: conn), static (s, ct) => s.Owner.CreateSchemaAsync(s.Conn, ct), ct);
-            return conn;
-        }
-        catch
-        {
-            await conn.DisposeAsync();
-            throw;
-        }
-    }
+    private Task<NpgsqlConnection> OpenConnectionAsync(CancellationToken ct)
+        => _schema.OpenAsync(_dataSource.Value.CreateConnection(), ct);
 
     /// <summary>The data source this endpoint opens its connections from (tests check it is the shared one).</summary>
     internal NpgsqlDataSource DataSource => _dataSource.Value;
-
-    private async Task CreateSchemaAsync(NpgsqlConnection conn, CancellationToken ct)
-    {
-        // Key by unqualified name so qualified and search-path references to the same table coordinate.
-        await using var transaction = await conn.BeginTransactionAsync(ct);
-        await using (var schemaLock = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended('nymbroker:queue:' || CAST(@name AS name)::text, 0));", conn, transaction))
-        {
-            schemaLock.Parameters.AddWithValue("name", PostgresIdentifier.Split(_settings.TableName)[^1]);
-            await schemaLock.ExecuteNonQueryAsync(ct);
-        }
-        await using (var cmd = new NpgsqlCommand(PostgresQueueSql.CreateSchema(_settings.TableName), conn, transaction))
-            await cmd.ExecuteNonQueryAsync(ct);
-        await transaction.CommitAsync(ct);
-    }
 
     /// <summary>The shared queue loop over this table, plus waiting for a NOTIFY instead of the full poll interval when idle.</summary>
     private sealed class Listener(PostgresEndPoint owner) : QueueTableListener(owner._name, owner._settings, owner._logger,

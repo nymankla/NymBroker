@@ -26,7 +26,7 @@ What counts as production code, and how `#if` and generated files are treated: [
 Report production code (Core, endpoints, stores, `shared/`) separately from `NymBroker.Tests` and `samples/`; only production drives recommendations.
 
 - **Target bands and the gate** are the `Metrics` table and constants in `CodeHealthGate` (good / acceptable per metric, type size, duplication %); the gate is the top of the acceptable band. Anything above it that is not in `CodeHealthTests.Exceptions` fails the build — name it first.
-- **Exceptions**: each has a reason why splitting would make the code worse (shipped public API parameter lists, single SQL scripts). Check each is still needed and its ceiling still equals the method's value; never propose a new exception where a split works. `CodeHealthTests.LargeTypes` is the same kind of ratchet for the types that were too large when partial classes began to be added up; `SqliteEndPoint` in it is a candidate to split.
+- **Exceptions**: each has a reason why splitting would make the code worse (shipped public API parameter lists, single SQL scripts). Check each is still needed and its ceiling still equals the method's value; never propose a new exception where a split works. `CodeHealthTests.LargeTypes` is the same kind of ratchet for the types that were too large when partial classes began to be added up; it is empty today.
 - **Upper acceptable band** (close to the gate): the refactoring candidates. Count per metric how many methods are good / acceptable / warning (for parameters without constructors, which aren't gated on them); that shows whether a problem is a few hotspots or spread out. Compare with the baselines below.
 
 | When | Methods | Max lines | Max cc | Max cognitive | Max nesting | Largest type | Duplication |
@@ -38,6 +38,7 @@ Report production code (Core, endpoints, stores, `shared/`) separately from `Nym
 | `NymBrokerImpl` split (#259); partial classes added up (Dec 2026) | 1531 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 925 (`NymBrokerBuilder`; `NymBrokerImpl` 446) | 0.35 % |
 | `NymBrokerBuilder` split (#281) (Dec 2026) | 1568 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 662 (`SqliteEndPoint`; `NymBrokerBuilder` 496) | 0.34 % |
 | Property code measured (#336: 21 more methods, none near a limit); duplicates compared by tokens (#338: 0.34 % → 0.41 %, the same code) (Dec 2026) | 1592 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 557 (`SqliteEndPoint`) | 0.41 % |
+| `SqliteEndPoint` split; the SQL endpoints open connections through `QueueTableSchema` (Dec 2026) | 1596 | 30 (46 in an SQL exception) | 10 | 11 (`FileEndPoint.ProcessFilesAsync`) | 2 | 496 (`NymBrokerBuilder`) | 0.41 % |
 
 ## 3. Read before recommending
 

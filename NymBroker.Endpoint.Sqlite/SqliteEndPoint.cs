@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Data.Sqlite;
@@ -22,7 +21,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
     private const string ReadAsyncLeaseReturnedMessage = "Message lease returned by ReadAsync without acknowledgement.";
 
     private readonly SqliteSettings _settings;
-    private readonly ILogger<SqliteEndPoint> _logger;
+    private readonly SqliteQueueSchema _schema;
     // Serializes all DB operations — ensures single-connection SQLite is never accessed concurrently.
     private readonly SemaphoreSlim _dbLock = new(1, 1);
     private SqliteConnection? _connection;
@@ -38,7 +37,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
         SqliteQueueSql.ValidateTableName(settings.TableName);
         Mode = mode;
         _settings = settings;
-        _logger = logger;
+        _schema = new SqliteQueueSchema(settings, logger);
         _listener = new QueueTableListener(name, settings, logger, new QueueTableOperations(
             async (outcomes, ct) => await FinalizeAndClaimAsync(outcomes, claim: true, ct),
             (outcomes, ct) => FinalizeAndClaimAsync(outcomes, claim: false, ct),
@@ -346,15 +345,9 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
     {
         if (_connection is not null && _commands is not null) return (_connection, _commands);
 
-        var conn = new SqliteConnection(_settings.ConnectionString);
+        var conn = await _schema.OpenAsync(new SqliteConnection(_settings.ConnectionString), ct);
         try
         {
-            await conn.OpenAsync(ct);
-            await ApplyPragmasAsync(conn, ct);
-
-            if (_settings.AutoCreateTable)
-                await EnsureSchemaAsync(conn, ct);
-
             _commands = SqlitePreparedCommands.Create(conn, _settings.TableName);
             _connection = conn;
             return (_connection, _commands);
@@ -366,94 +359,7 @@ public sealed partial class SqliteEndPoint : IEndPointEventDriven, IDeferredEndP
         }
     }
 
-    private async Task ApplyPragmasAsync(SqliteConnection conn, CancellationToken ct)
-    {
-        var pragmas = new StringBuilder();
-        if (!IsInMemory(_settings.ConnectionString))
-        {
-            pragmas.Append(CultureInfo.InvariantCulture, $"PRAGMA journal_mode = {_settings.JournalMode.ToString().ToUpperInvariant()};");
-            pragmas.Append(CultureInfo.InvariantCulture, $"PRAGMA synchronous = {_settings.Synchronous.ToString().ToUpperInvariant()};");
-        }
-        pragmas.Append(CultureInfo.InvariantCulture, $"PRAGMA busy_timeout = {(long)Math.Max(0, _settings.BusyTimeout.TotalMilliseconds)};");
-        pragmas.Append("PRAGMA temp_store = MEMORY;");
-
-        await using var command = conn.CreateCommand();
-        command.CommandText = pragmas.ToString();
-        await command.ExecuteNonQueryAsync(ct);
-    }
-
-    internal static bool IsInMemory(string connectionString)
-    {
-        var builder = new SqliteConnectionStringBuilder(connectionString);
-        return builder.Mode == SqliteOpenMode.Memory
-               || string.Equals(builder.DataSource, ":memory:", StringComparison.OrdinalIgnoreCase)
-               || string.IsNullOrEmpty(builder.DataSource);
-    }
-
-    // ── Schema ──────────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Creates the table, or migrates an older one. The version is detected per table from its columns
-    /// (<c>PRAGMA user_version</c> is per database file, and one file may hold several endpoint tables);
-    /// <c>user_version</c> is still set to 2 once a table is at the current schema.
-    /// </summary>
-    private async Task EnsureSchemaAsync(SqliteConnection conn, CancellationToken ct)
-    {
-        await using var tx = BeginImmediate(conn);
-        var columns = await GetColumnTypesAsync(conn, _settings.TableName, tx, ct);
-        var isCurrent = columns.TryGetValue("Payload", out var payloadType)
-                        && string.Equals(payloadType, "BLOB", StringComparison.OrdinalIgnoreCase)
-                        && columns.ContainsKey("QueueId");
-        string? backup = null;
-        if (columns.Count == 0 || isCurrent)
-            await ExecuteAsync(conn, SqliteQueueSql.CreateTable(_settings.TableName), tx, ct);
-        else
-            backup = await MigrateAsync(conn, tx, columns.ContainsKey("QueueId") && columns.ContainsKey("MessageId"), ct);
-        await tx.CommitAsync(ct);
-
-        if (backup is not null)
-            _logger.LogInformation("Migrated SQLite queue table '{Table}' to schema version {Version}; the previous table was kept as '{Backup}'",
-                _settings.TableName, SqliteQueueSql.SchemaVersion, backup);
-    }
-
-    private async Task<string> MigrateAsync(SqliteConnection conn, SqliteTransaction tx, bool fromVersion1, CancellationToken ct)
-    {
-        var table = _settings.TableName;
-        var backup = $"{table}_{(fromVersion1 ? "v1" : "Legacy")}_{DateTime.UtcNow:yyyyMMddHHmmss}";
-
-        await ExecuteAsync(conn, $"ALTER TABLE {SqliteQueueSql.Quote(table)} RENAME TO {SqliteQueueSql.Quote(backup)}", tx, ct);
-        await ExecuteAsync(conn, SqliteQueueSql.DropVersion1Indexes(table), tx, ct);
-        await ExecuteAsync(conn, SqliteQueueSql.CreateTable(table), tx, ct);
-        await ExecuteAsync(conn, fromVersion1
-            ? SqliteQueueSql.CopyFromVersion1(table, backup)
-            : SqliteQueueSql.CopyFromLegacy(table, backup), tx, ct);
-        return backup;
-    }
-
-    private static async Task<Dictionary<string, string>> GetColumnTypesAsync(SqliteConnection conn, string table, SqliteTransaction tx, CancellationToken ct)
-    {
-        var columns = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        await using var command = conn.CreateCommand();
-        command.Transaction = tx;
-        command.CommandText = "SELECT name, type FROM pragma_table_info($table)";
-        command.Parameters.AddWithValue("$table", table);
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-            columns[reader.GetString(0)] = reader.GetString(1);
-        return columns;
-    }
-
-    private static async Task ExecuteAsync(SqliteConnection conn, string sql, SqliteTransaction? tx, CancellationToken ct)
-    {
-        await using var command = conn.CreateCommand();
-        command.CommandText = sql;
-        command.Transaction = tx;
-        await command.ExecuteNonQueryAsync(ct);
-    }
-
     /// <summary>16 bytes → the GUID; anything else (rows migrated from a TEXT id) → UTF-8 text. Only logged.</summary>
     private static string MessageIdText(byte[] messageId)
         => messageId.Length == 16 ? new Guid(messageId).ToString() : Encoding.UTF8.GetString(messageId);
-
-    // ── Types ───────────────────────────────────────────────────────────────
 }
